@@ -47,19 +47,19 @@ capture date in `#` header comments.
     
 1. **Introduction** — the floating panel appears in the corner.
 
-   ![Introduction](infographic/01-intro.png)
+   ![Introduction](infographic/out/01-intro.png)
 
 2. **Filtering** — the **Brand** and **General** tabs narrow the list to what you want.
 
-   ![Filtering](infographic/02-filtering.png)
+   ![Filtering](infographic/out/02-filtering.png)
 
 3. **Before & after** — uncheck a brand and the list updates instantly.
 
-   ![Before and after](infographic/03-before-after.png)
+   ![Before and after](infographic/out/03-before-after.png)
 
 4. **Extras** — right-click a brand to focus or hide it, and expand details in place.
 
-   ![Extras](infographic/04-extras.png)
+   ![Extras](infographic/out/04-extras.png)
 
 </details>
    

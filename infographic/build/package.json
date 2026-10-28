@@ -1,0 +1,10 @@
+{
+  "name": "cigarpage-infographic-build",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One-off build tooling to render the CigarPage infographic slides to PNG.",
+  "type": "module",
+  "dependencies": {
+    "playwright": "^1.62.1"
+  }
+}
