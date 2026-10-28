@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { packCount, normalizeSaleRow, normalizeCatalogHit, classifyTier } from '../scripts/lib/parsers.mjs';
+import { toCents } from '../scripts/lib/util.mjs';
 
 test('pack count parses labels and names', () => {
   assert.equal(packCount('5-PACK'), 5);
@@ -8,6 +9,18 @@ test('pack count parses labels and names', () => {
   assert.equal(packCount('10 CIGARS'), 10);
   assert.equal(packCount('4-Cigar Toro Sampler'), 4);
   assert.equal(packCount('Single'), null);
+  assert.equal(packCount('Earn 35 Cigar Points'), null);
+});
+
+test('money prefers a dollar amount over a leading count', () => {
+  assert.equal(toCents('2 for $25.00'), 2500);
+  assert.equal(toCents('Save $5.00'), 500);
+  assert.equal(toCents('$74.96 - $239.40'), 7496);
+});
+
+test('numeric zero stock is out of stock', () => {
+  const row = normalizeSaleRow({ productId: 1, pagePrice: '$10', inStock: 0 }, 0);
+  assert.equal(row.inStock, false);
 });
 
 test('sale row normalizes money, pack and per-cigar price', () => {
@@ -40,6 +53,13 @@ test('tier classification distinguishes fixed and percentage', () => {
   assert.equal(percent.qty4Ratio, 0.8);
 
   assert.equal(classifyTier([{ baseCents: 1000, qty2Cents: 900, qty4Cents: 800 }]).kind, 'unknown');
+
+  const uniform = classifyTier([
+    { baseCents: 2500, qty2Cents: 2250, qty4Cents: 1999 },
+    { baseCents: 2500, qty2Cents: 2250, qty4Cents: 1999 },
+  ]);
+  assert.equal(uniform.kind, 'fixed');
+  assert.equal(uniform.uniformBase, true);
 });
 
 test('catalog hit normalizes range price and categories', () => {

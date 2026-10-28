@@ -45,9 +45,9 @@ was gone; item `187165` still added at `$23.38`. Loader stock text is
 deal-specific, so only add success proves sellability.
 
 If a historical source is in the database but the page is gone, the stored
-`deal_group_id` can be used to re-fetch its rows. If the group itself was
-deleted, the loader returns `Invalid Product.` and only the historical rows
-remain.
+`deal_group_id` can be used to re-fetch its rows with the loader endpoint (the
+current scripts do not automate that step). If the group itself was deleted,
+the loader returns `Invalid Product.` and only the historical rows remain.
 
 ## Why a cart line is not enough
 

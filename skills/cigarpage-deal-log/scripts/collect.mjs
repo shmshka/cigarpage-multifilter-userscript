@@ -110,7 +110,7 @@ async function readBatchRows(client, count) {
 async function fetchSource(client, db, runId, source, opts) {
   const sourceRunId = insertSourceRun(db, {
     runId, sourceId: source.sourceId, requestedUrl: source.requestedUrl, finalUrl: source.url,
-    httpStatus: 200, title: source.title, dealGroupId: source.dealGroupId,
+    httpStatus: source.status ?? 200, title: source.title, dealGroupId: source.dealGroupId,
     dealCode: source.dealCode, layout: null,
   });
 
@@ -138,12 +138,28 @@ async function fetchSource(client, db, runId, source, opts) {
       }
       break;
     }
-    if (!summary) { error = `no loader response for counter ${counter}`; break; }
-    if (summary.status === 'NO_PARSER') { error = summary.message; break; }
-    if (summary.status === 'failed') { error = summary.message || 'loader failed'; break; }
+    if (!summary) {
+      error = `no loader response for counter ${counter}`;
+      upsertBatch(db, sourceRunId, { counter, status: 'failed', attempts, error });
+      break;
+    }
+    if (summary.status === 'NO_PARSER') {
+      error = summary.message;
+      upsertBatch(db, sourceRunId, { counter, status: 'failed', attempts, error });
+      break;
+    }
+    if (summary.status === 'failed') {
+      error = summary.message || 'loader failed';
+      upsertBatch(db, sourceRunId, { counter, status: 'failed', attempts, error });
+      break;
+    }
     if (!summary.rows) {
-      if (summary.eol) eol = true;
-      else error = `empty loader batch ${counter}`;
+      if (summary.eol && summary.status === 'items') {
+        eol = true;
+      } else {
+        error = summary.message || `empty loader batch ${counter} (${summary.status})`;
+        upsertBatch(db, sourceRunId, { counter, status: 'failed', attempts, error });
+      }
       break;
     }
 
@@ -219,7 +235,7 @@ async function fetchSource(client, db, runId, source, opts) {
 
   const layout = stats.tables && stats.grids ? 'mixed' : stats.grids ? 'grid' : stats.tables ? 'table' : 'unknown';
   finishSourceRun(db, sourceRunId, {
-    finalUrl: source.url, httpStatus: 200, title: source.title, dealGroupId: source.dealGroupId,
+    finalUrl: source.url, httpStatus: source.status ?? 200, title: source.title, dealGroupId: source.dealGroupId,
     dealCode: source.dealCode, layout, eol, batches, rowsLoaded: loadedSum,
     rowsParsed: rows.length, buttons, soldOut, uniqueProducts, anonymous,
     complete, error,
@@ -281,9 +297,11 @@ async function snapshotCatalog(client, db, runId, opts) {
       allHits.push(...result.hits);
       partitions += result.partitions;
     }
+    const invalid = allHits.filter(hit => !hit.objectID || !hit.name || !Number.isFinite(Number(hit.objectID)));
     const unique = new Set(allHits.map(h => String(h.objectID)));
-    const complete = allHits.length === total.nbHits && unique.size === allHits.length;
+    const complete = invalid.length === 0 && allHits.length === total.nbHits && unique.size === allHits.length;
     for (const hit of allHits) {
+      if (!hit.objectID || !hit.name || !Number.isFinite(Number(hit.objectID))) continue;
       const normalized = normalizeCatalogHit(hit);
       if (opts.keepRaw) normalized.rawJson = JSON.stringify(hit);
       if (normalized.productId) {
@@ -297,9 +315,9 @@ async function snapshotCatalog(client, db, runId, opts) {
     finishCatalogRun(db, catalogRunId, {
       nbHits: total.nbHits, partitions, hitsFetched: allHits.length,
       uniqueObjects: unique.size, complete,
-      error: complete ? null : `expected ${total.nbHits} hits, got ${allHits.length} (${unique.size} unique)`,
+      error: complete ? null : `expected ${total.nbHits} valid hits, got ${allHits.length} (${unique.size} unique, ${invalid.length} invalid)`,
     });
-    return { catalogRunId, nbHits: total.nbHits, hits: allHits.length, unique: unique.size, partitions, complete };
+    return { catalogRunId, nbHits: total.nbHits, hits: allHits.length, unique: unique.size, partitions, complete, invalid: invalid.length };
   } catch (error) {
     finishCatalogRun(db, catalogRunId, {
       nbHits: null, partitions: 0, hitsFetched: 0, uniqueObjects: 0, complete: false,
@@ -314,6 +332,7 @@ async function getFormKey(client, sourceUrl) {
   if (!key && sourceUrl) {
     await client.nav(sourceUrl);
     await client.wait('settle', 10);
+    await installPageGlobals(client);
     key = await client.evalJS(FORM_KEY_SOURCE + '()');
   }
   return key;
@@ -321,7 +340,7 @@ async function getFormKey(client, sourceUrl) {
 
 async function probeItems(client, db, runId, source, sourceRunId, formKey, items, tierKind, opts) {
   const results = [];
-  const chunkSize = 4;
+  const chunkSize = 2;
   let consecutiveFailures = 0;
   for (let i = 0; i < items.length; i += chunkSize) {
     const chunk = items.slice(i, i + chunkSize);
@@ -349,7 +368,10 @@ async function probeItems(client, db, runId, source, sourceRunId, formKey, items
       const unit = result.line ? toCents(result.line.price) : null;
       const total = result.line ? toCents(result.line.subtotal) : null;
       const subtotal = result.totals ? toCents(result.totals['Subtotal']) : null;
-      const success = result.add && result.add.status === 'SUCCESS' && Number.isFinite(unit) && result.cartLinesAfter === 0;
+      const lineQty = result.line && result.line.qty != null ? Number(result.line.qty) : null;
+      const success = result.add && result.add.status === 'SUCCESS' &&
+        Number.isFinite(unit) && result.linesBefore === 0 && result.linesAfter === 1 &&
+        result.cartLinesAfter === 0 && (lineQty == null || lineQty === Number(result.qty));
       insertProbe(db, {
         runId, sourceRunId, sourceId: source.sourceId, productId: result.productId,
         qty: result.qty, unitPriceCents: unit, lineTotalCents: total,
@@ -388,6 +410,7 @@ async function runProbes(client, db, runId, sourceResults, opts) {
   await installPageGlobals(client);
   let formKey = await getFormKey(client, first.url);
   if (!formKey) return { skipped: true, reason: 'no form_key on the source page' };
+  await installPageGlobals(client);
 
   const summary = [];
   for (const source of usable) {
@@ -398,18 +421,40 @@ async function runProbes(client, db, runId, sourceResults, opts) {
     ).all(source.sourceRunId);
     const limited = opts.limit > 0 ? items.slice(0, opts.limit) : items;
     const isLimited = limited.length < items.length;
+    const expected = limited.length;
     log(opts, `probe source ${source.slug}: ${limited.length} in-stock items${isLimited ? ' (limited smoke run)' : ''}`);
-    const qty1 = await probeItems(
+    let qty1 = await probeItems(
       client, db, runId, source, source.sourceRunId, formKey,
       limited.map(item => ({ ...item, qty: 1 })), 'qty1', opts,
     );
+    const retryItems = qty1.filter(r => !r.success);
+    if (retryItems.length) {
+      log(opts, `  retrying ${retryItems.length} failed qty-1 probe(s) once`);
+      await client.nav(first.url);
+      await client.wait('settle', 10);
+      await installPageGlobals(client);
+      formKey = (await getFormKey(client, first.url)) || formKey;
+      const retry = await probeItems(
+        client, db, runId, source, source.sourceRunId, formKey,
+        retryItems.map(r => ({ productId: r.productId, qty: 1 })), 'qty1', opts,
+      );
+      const byId = new Map(qty1.map(r => [r.productId, r]));
+      for (const row of retry) byId.set(row.productId, row);
+      qty1 = [...byId.values()];
+    }
     const ok = qty1.filter(r => r.success).length;
-    const failed = qty1.length - ok;
+    const failed = expected - ok;
 
     let tier = null;
     if (opts.tier !== 'none' && limited.length >= 2) {
-      const candidates = limited.filter(i => i.pagePriceCents > 0 && (i.maxQty == null || i.maxQty >= 4));
-      const sample = candidates.length >= 2 ? candidates.slice(0, 2) : limited.slice(0, 2);
+      const qty1ByProduct = new Map(qty1.filter(r => r.success).map(r => [r.productId, r.unitPriceCents]));
+      const candidates = limited.filter(i => qty1ByProduct.has(i.productId) && (i.maxQty == null || i.maxQty >= 4));
+      const pool = candidates.length >= 2 ? candidates : limited;
+      const sample = [pool[0]];
+      const firstBase = qty1ByProduct.get(pool[0].productId);
+      const different = pool.find(i => i.productId !== pool[0].productId && qty1ByProduct.get(i.productId) !== firstBase);
+      if (different) sample.push(different);
+      else if (pool[1]) sample.push(pool[1]);
       const tierResults = await probeItems(
         client, db, runId, source, source.sourceRunId, formKey,
         sample.flatMap(item => [
@@ -418,12 +463,11 @@ async function runProbes(client, db, runId, sourceResults, opts) {
         ]),
         'tier2', opts,
       );
-      const qty1ByProduct = new Map(qty1.map(r => [r.productId, r.unitPriceCents]));
       const samples = sample.map(item => {
         const q2 = tierResults.find(r => r.productId === item.productId && r.qty === 2 && r.success);
         const q4 = tierResults.find(r => r.productId === item.productId && r.qty === 4 && r.success);
         return {
-          baseCents: qty1ByProduct.get(item.productId) || item.pagePriceCents,
+          baseCents: qty1ByProduct.get(item.productId) ?? null,
           qty2Cents: q2 ? q2.unitPriceCents : null,
           qty4Cents: q4 ? q4.unitPriceCents : null,
         };
@@ -446,10 +490,12 @@ async function runProbes(client, db, runId, sourceResults, opts) {
           log(opts, `  tier is ${tier.kind}; probing every item at qty 2 and 4`);
           const full = await probeItems(
             client, db, runId, source, source.sourceRunId, formKey,
-            limited.flatMap(item => [
-              { productId: item.productId, qty: 2, tierKind: 'tier2' },
-              { productId: item.productId, qty: 4, tierKind: 'tier4' },
-            ]),
+            limited.flatMap(item => {
+              const out = [];
+              if (item.maxQty == null || item.maxQty >= 2) out.push({ productId: item.productId, qty: 2, tierKind: 'tier2' });
+              if (item.maxQty == null || item.maxQty >= 4) out.push({ productId: item.productId, qty: 4, tierKind: 'tier4' });
+              return out;
+            }),
             'tier2', opts,
           );
           tier.fullProbes = full.length;
@@ -457,7 +503,10 @@ async function runProbes(client, db, runId, sourceResults, opts) {
         }
       }
     }
-    summary.push({ source: source.slug, limited: isLimited, qty1: { ok, failed, total: qty1.length }, tier });
+    summary.push({
+      source: source.slug, limited: isLimited,
+      qty1: { ok, failed, total: expected, observed: qty1.length }, tier,
+    });
     await client.evalJS(CART_CLEAR_SOURCE + '()');
   }
   return { sources: summary };
@@ -484,10 +533,23 @@ async function main() {
     summary.discovery = {
       sources: discovery.sources.length,
       rejected: discovery.rejected.length,
+      rejections: discovery.rejected.slice(0, 20),
+      hubErrors: discovery.hubErrors || [],
       boundaries: discovery.boundaries,
     };
-    if (opts.maxSources > 0) discovery.sources = discovery.sources.slice(0, opts.maxSources);
+    let truncated = false;
+    if (opts.maxSources > 0 && discovery.sources.length > opts.maxSources) {
+      truncated = true;
+      discovery.sources = discovery.sources.slice(0, opts.maxSources);
+    }
+    summary.truncated = truncated;
     if (!discovery.sources.length) throw new Error('no deal sources found; pass --urls or check discovery');
+    if (opts.discover && !truncated) {
+      const seen = new Set(discovery.sources.map(s => normalizeUrl(s.url)));
+      for (const row of db.prepare('SELECT id, url FROM sources WHERE active = 1').all()) {
+        if (!seen.has(row.url)) setSourceActive(db, row.id, 0);
+      }
+    }
 
     const sourceResults = [];
     for (const source of discovery.sources) {
@@ -516,14 +578,20 @@ async function main() {
     }
 
     const sourcesComplete = sourceResults.every(s => s.complete);
-    const catalogComplete = !opts.algolia || (catalog && catalog.complete);
-    const probesComplete = opts.probe === 'none' || (probes && !probes.skipped && probes.sources.every(s => {
-      if (s.limited || s.qty1.failed !== 0) return false;
-      if (!s.tier || s.tier.kind === 'fixed') return true;
-      return (s.tier.fullFailed || 0) === 0;
-    }));
-    const ok = sourcesComplete && catalogComplete && probesComplete;
+    const catalogComplete = opts.algolia && catalog && catalog.complete;
+    const probesComplete = opts.probe === 'all' && opts.tier !== 'none' && probes && !probes.skipped &&
+      probes.sources.every(s => {
+        if (s.limited || s.qty1.failed !== 0 || s.qty1.total !== s.qty1.observed) return false;
+        if (!s.tier || s.tier.kind === 'fixed') return true;
+        return (s.tier.fullFailed || 0) === 0;
+      });
+    const discoveryIncomplete = (discovery.hubErrors || []).length > 0;
+    const ok = sourcesComplete && !truncated && !discoveryIncomplete && catalogComplete && probesComplete;
     summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
+    summary.options = {
+      discovery: opts.discover, urls: opts.urls, algolia: opts.algolia,
+      probe: opts.probe, tier: opts.tier, limit: opts.limit, maxSources: opts.maxSources,
+    };
     finishRun(db, runId, ok ? 'complete' : 'partial', summary);
     console.log(JSON.stringify(summary, null, 2));
     process.exitCode = ok ? 0 : 1;

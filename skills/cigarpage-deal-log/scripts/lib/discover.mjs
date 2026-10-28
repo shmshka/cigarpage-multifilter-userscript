@@ -49,9 +49,11 @@ export async function discoverSources(client, {
   for (const entry of config.manual.map(manualEntry).filter(Boolean)) add(entry.url, 'manual', entry.label);
 
   const hubList = hubs || config.hubs;
-  const linkResults = await client.evalJS(`${LIST_LINKS_SOURCE}(${JSON.stringify(hubList)})`);
+  const linkResult = await client.evalJS(`${LIST_LINKS_SOURCE}(${JSON.stringify(hubList)})`);
+  const linkResults = Array.isArray(linkResult) ? linkResult : (linkResult && linkResult.links) || [];
+  const hubErrors = Array.isArray(linkResult) ? [] : (linkResult && linkResult.errors) || [];
   const hubByFinal = new Map();
-  for (const link of Array.isArray(linkResults) ? linkResults : []) {
+  for (const link of linkResults) {
     const fromDeals = /\/deals\b/i.test(link.hub || '');
     add(link.url, fromDeals ? 'deals' : 'homepage', link.text || null);
     hubByFinal.set(link.url, link.hub);
@@ -89,6 +91,7 @@ export async function discoverSources(client, {
       requestedUrl: candidate.url,
       slug: slugFromUrl(finalUrl),
       title: info.title || null,
+      status: info.status ?? null,
       dealGroupId: groupId,
       dealCode: info.dealCode || null,
       discoveredFrom: candidate.discoveredFrom,
@@ -99,6 +102,7 @@ export async function discoverSources(client, {
   return {
     sources,
     rejected,
+    hubErrors,
     hubs: hubList,
     boundaries: {
       hubs: hubList,

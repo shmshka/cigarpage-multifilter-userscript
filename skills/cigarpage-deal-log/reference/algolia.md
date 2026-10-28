@@ -11,8 +11,9 @@ window.algoliaConfig.autocomplete.apiKey
 window.algoliaBundle.algoliasearch(appId, apiKey)
 ```
 
-The product index is **`LIVE_cp_products`**. The collector reads the application
-ID, key and index from the live page; it does not hardcode them.
+The product index is **`LIVE_cp_products`**. The collector reads the
+application ID and search key from the live page; the index name is currently
+fixed to `LIVE_cp_products` in `page-scripts.mjs`.
 
 A hit contains:
 

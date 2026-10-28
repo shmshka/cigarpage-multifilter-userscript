@@ -9,7 +9,7 @@ import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'schema.sql');
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const VIEWS = [
   'v_price_history', 'v_catalog_latest', 'v_best_price', 'v_probe_latest',
@@ -26,24 +26,49 @@ function migrate(db) {
     // v3: anonymous grid items (no product id) get a row_key; source_runs
     // records their count. Rebuild sale_items while keeping history.
     db.exec('PRAGMA foreign_keys = OFF');
-    for (const view of VIEWS) db.exec(`DROP VIEW IF EXISTS ${view}`);
-    db.exec('ALTER TABLE sale_items RENAME TO sale_items_old');
-    db.exec('ALTER TABLE source_runs ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
-    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
-    db.exec(`
-      INSERT INTO sale_items (
-        id, source_run_id, position, product_id, row_key, sku, name, pack_label,
-        pack_count, page_price_cents, msrp_cents, price_per_cigar_cents, in_stock,
-        max_qty, raw_json
-      )
-      SELECT
-        id, source_run_id, position, product_id, 'id:' || product_id, sku, name,
-        pack_label, pack_count, page_price_cents, msrp_cents, price_per_cigar_cents,
-        in_stock, max_qty, raw_json
-      FROM sale_items_old
-    `);
-    db.exec('DROP TABLE sale_items_old');
+    db.exec('BEGIN');
+    try {
+      for (const view of VIEWS) db.exec(`DROP VIEW IF EXISTS ${view}`);
+      db.exec('DROP INDEX IF EXISTS ix_sale_items_product');
+      db.exec('ALTER TABLE sale_items RENAME TO sale_items_old');
+      db.exec('ALTER TABLE source_runs ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
+      db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+      db.exec(`
+        INSERT INTO sale_items (
+          id, source_run_id, position, product_id, row_key, sku, name, pack_label,
+          pack_count, page_price_cents, msrp_cents, price_per_cigar_cents, in_stock,
+          max_qty, raw_json
+        )
+        SELECT
+          id, source_run_id, position, product_id,
+          CASE
+            WHEN product_id IS NOT NULL THEN 'id:' || product_id
+            WHEN sku IS NOT NULL AND sku <> '' THEN 'sku:' || sku
+            ELSE 'pos:' || id
+          END,
+          sku, name, pack_label, pack_count, page_price_cents, msrp_cents,
+          price_per_cigar_cents, in_stock, max_qty, raw_json
+        FROM sale_items_old
+      `);
+      db.exec('DROP TABLE sale_items_old');
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      db.exec('PRAGMA foreign_keys = ON');
+      throw error;
+    }
     db.exec('PRAGMA foreign_keys = ON');
+  } else if (version === 3) {
+    // v4: best/probe/history views are scoped to complete runs.
+    db.exec('BEGIN');
+    try {
+      for (const view of VIEWS) db.exec(`DROP VIEW IF EXISTS ${view}`);
+      db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
   } else {
     throw new Error(`Unsupported deal-log schema version ${version}; expected ${SCHEMA_VERSION}`);
   }
@@ -207,6 +232,12 @@ export function upsertSaleItem(db, fields) {
 }
 
 export function insertProbe(db, fields) {
+  const existing = db.prepare(
+    `SELECT id, success FROM price_probes
+     WHERE run_id = ? AND IFNULL(source_run_id, 0) = ? AND product_id = ?
+       AND qty = ? AND tier_kind = ?`
+  ).get(fields.runId, fields.sourceRunId ?? 0, fields.productId, fields.qty, fields.tierKind);
+  if (existing && existing.success && !fields.success) return Number(existing.id);
   const result = db.prepare(
     `INSERT OR REPLACE INTO price_probes (
        run_id, source_run_id, source_id, product_id, qty, unit_price_cents,

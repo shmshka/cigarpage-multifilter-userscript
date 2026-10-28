@@ -5,7 +5,7 @@ One SQLite file, default
 `.gitignore`). Node 26's built-in `node:sqlite` is used; there is no ORM.
 
 Money is stored as integer cents. Timestamps are ISO-8601 strings. The schema
-version is `PRAGMA user_version = 3`.
+version is `PRAGMA user_version = 4`.
 
 ## Tables
 
@@ -61,8 +61,9 @@ version is `PRAGMA user_version = 3`.
 | `v_catalog_latest` | latest complete catalog items |
 | `v_price_history` | sale-page and cart observations, with source |
 
-Partial runs are excluded from the "latest" views. A partial run is still
-visible through `runs` and its own rows for debugging.
+Partial runs are excluded from the "latest" views and from
+`v_probe_latest`/`v_best_price`/cart history. A partial run is still visible
+through `runs` and its own rows for debugging.
 
 ## Best-price semantics
 
@@ -77,6 +78,11 @@ visible through `runs` and its own rows for debugging.
    (`tier_rule_fixed`);
 6. otherwise returns `no_observation` rather than guessing.
 
+Probe-based best prices only use **complete** runs. The output includes
+`inStock` and `maxQty`; a qty above `maxQty` returns `max_qty_exceeded` rather
+than a tier price. Page and catalog fallbacks are labelled and may represent a
+sold-out item; read `inStock` before treating them as purchasable.
+
 `query.mjs history --product-id <id>` returns every sale-page and cart
 observation, plus the latest catalog records, newest first. Catalog prices are
 grouped-product minimums, not simple-item cart prices; they are labelled
@@ -84,6 +90,10 @@ grouped-product minimums, not simple-item cart prices; they are labelled
 
 `query.mjs items --source <slug>` includes anonymous rows with a blank product
 ID; those are page history, not replay targets.
+
+`query.mjs` opens an existing database and may migrate it to the current
+schema; it refuses to create a missing database. It is not a strictly
+read-only connection.
 
 ## Growth and maintenance
 
@@ -93,9 +103,12 @@ A daily run stores roughly:
 - the sale rows for each active source (hundreds to a few thousand);
 - one qty-1 probe per in-stock sale item, plus tier probes.
 
-With normalized fields and raw HTML off, expect a few hundred MB per year,
-not multiple GB. WAL mode and `busy_timeout` are enabled. Keep the database out
-of git.
+Measured during development: `test12` (206 sale rows + 2,802 catalog rows) is
+about 1.4 MB; a full 11-source run with probes is several MB. With normalized
+fields and raw HTML off, expect roughly **0.5–2 GB/year** at daily cadence,
+depending on source count and probe failures. WAL mode and `busy_timeout` are
+enabled. Keep the database out of git. There is no automatic pruning yet; plan
+a retention rule before the log is years old.
 
 Backup while idle:
 
@@ -103,7 +116,9 @@ Backup while idle:
 VACUUM INTO 'cigarpage-backup.sqlite';
 ```
 
-The schema is versioned. A v1/v2 database is migrated to v3 on open: the old
-`sale_items` table is rebuilt with `row_key`, `anonymous` is added to
-`source_runs`, and views are recreated. Keep a backup before upgrading a
-long-lived log.
+The schema is versioned. A v1/v2 database is migrated on open: the old
+`sale_items` table is rebuilt with `row_key` (including `sku:` and `pos:`
+fallbacks for anonymous rows), `anonymous` is added to `source_runs`, the lost
+sale-item index is recreated, and views are rebuilt. A v3 database only gets the
+v4 complete-run views. Migrations run in a transaction; keep a backup before
+upgrading a long-lived log.

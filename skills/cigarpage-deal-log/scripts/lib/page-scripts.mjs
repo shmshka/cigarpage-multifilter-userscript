@@ -56,8 +56,14 @@ function parseRows(html) {
     const sku = attr(btn, 'data-productsku') || (popSku ? clean(popSku[1]) : null);
     const priceTexts = [...node.querySelectorAll('.price')]
       .map(el => clean(el.innerText)).filter(Boolean);
+    const prices = priceTexts
+      .map(text => {
+        const match = text.replace(/,/g, '').match(/\$\s*(\d+(?:\.\d+)?)/);
+        return match ? Number(match[1]) : null;
+      })
+      .filter(value => Number.isFinite(value));
     const price = attr(btn, 'data-productprice') ||
-      priceTexts.find(text => /\$\s*[\d]/.test(text)) ||
+      (prices.length ? '$' + Math.min(...prices).toFixed(2) : '') ||
       clean(node.innerText.match(/Special Price:?\s*\$[\d,.]+/i)?.[0] || '');
     const soldOut = /sold out|out of stock/i.test(clean(node.innerText)) || !btn;
     const text = clean(node.innerText);
@@ -252,6 +258,7 @@ function cartAdd(params) {
 
 async function listHubLinks(urls) {
   const found = new Map();
+  const errors = [];
   for (const hub of urls) {
     try {
       const res = await fetch(hub, { credentials: 'same-origin', redirect: 'follow' });
@@ -273,9 +280,11 @@ async function listHubLinks(urls) {
           hub: res.url,
         });
       }
-    } catch {}
+    } catch (error) {
+      errors.push({ hub, error: String(error && error.message || error) });
+    }
   }
-  return [...found.values()];
+  return { links: [...found.values()], errors };
 }
 
 async function loadBatch(params) {
@@ -298,7 +307,7 @@ async function loadBatch(params) {
   try { json = JSON.parse(text); } catch {}
   if (!json) {
     window.__dealBatch = { rows: [], stats: {} };
-    return { httpStatus: res.status, status: 'HTML', rows: 0, eol: true, loadedCount: 0, message: text.slice(0, 200) };
+    return { httpStatus: res.status, status: 'HTML', rows: 0, eol: false, loadedCount: 0, message: text.slice(0, 200) };
   }
   if (!json.html) {
     window.__dealBatch = { rows: [], stats: {} };
@@ -306,7 +315,7 @@ async function loadBatch(params) {
       httpStatus: res.status,
       status: json.status || 'empty',
       rows: 0,
-      eol: true,
+      eol: json.status === 'items' && json.eol === true,
       loadedCount: json.loadedCount == null ? 0 : json.loadedCount,
       message: json.message || '',
     };

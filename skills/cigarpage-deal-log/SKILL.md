@@ -41,20 +41,26 @@ node skills/cigarpage-deal-log/scripts/collect.mjs \
 # Query.
 node skills/cigarpage-deal-log/scripts/query.mjs best --name "Toro 5pk" --qty 1
 node skills/cigarpage-deal-log/scripts/query.mjs history --product-id 143887
-node skills/cigarpage-deal-log/scripts/query.mjs items --source time-to-toro-time
+node skills/cigarpage-deal-log/scripts/query.mjs items --source time-to-toro-time.html
 node skills/cigarpage-deal-log/scripts/query.mjs sources
 node skills/cigarpage-deal-log/scripts/query.mjs runs
 
 # Replay one historical item into the guest cart (cart only).
 node skills/cigarpage-deal-log/scripts/replay.mjs add --product-id 187165
 # Probe the first few items of a previous sale.
-node skills/cigarpage-deal-log/scripts/replay.mjs probe --source time-to-toro-time --sample 3
+node skills/cigarpage-deal-log/scripts/replay.mjs probe --source time-to-toro-time.html --sample 3
 ```
 
 Defaults: database `skills/cigarpage-deal-log/.data/cigarpage.sqlite`, probes
-`all`, tier `classify`, Algolia on. `--limit` caps probes for a smoke run; it
-does not truncate the sale snapshot, and a limited run is reported as
-`partial`, never `complete`.
+`all`, tier `classify`, Algolia on. `--limit` caps qty-1 and tier probes to the
+first N items per source; it does not truncate the sale snapshot, and a limited
+run is reported as `partial`, never `complete`.
+
+Other flags: `--no-probe`, `--tier none`, `--no-algolia`, and `--max-sources N`
+are diagnostic/partial modes. A run using any of them is `partial` by design.
+`--json` is accepted for compatibility; output is JSON either way. `--quiet`
+suppresses progress on stderr. `--keep-raw` stores catalog hit JSON (sale rows
+remain normalized).
 
 ## Workflow
 
@@ -77,7 +83,8 @@ A candidate is a sale source only when its HTML contains
 `GroupedLoader.init(url, '<deal-group-id>', ...)`.
 
 Done when every candidate is either accepted with a numeric deal group ID or
-rejected with a reason, and the discovery boundary is reported.
+rejected with a reason, the discovery boundary is reported, and any hub fetch
+error is surfaced (a hub error makes the run partial).
 
 ### 3. Snapshot sales
 
@@ -115,16 +122,19 @@ the cart has zero lines.
 
 ### 6. Resolve the tier
 
-The tier is per deal group, not site-wide. The collector measures two items with
-different base prices at qty 2 and qty 4:
+The tier is per deal group, not site-wide. The collector measures two items at
+qty 2 and qty 4, preferring two **different successful qty-1 cart prices**:
 
-- **fixed** — same unit price across items; store the group rule;
+- **fixed** — same unit price across items; store the group rule. If every item
+  has the same base price, fixed and percentage rules produce identical unit
+  prices for the observed group, so the rule is stored as fixed with
+  `uniformBase: true`;
 - **percentage** — unit price scales with base price; probe **every** item at
   qty 2 and qty 4;
-- **unknown** — treat as percentage and probe every item.
+- **unknown** — probe every item at qty 2 and qty 4.
 
 Done when every source has a tier kind and, for non-fixed tiers, every in-stock
-item has qty 2 and qty 4 observations.
+item with a product ID has the required qty 2 and qty 4 observations.
 
 ### 7. Report
 
@@ -153,8 +163,9 @@ cart is empty.
 - Tier: fixed rule with evidence, or full qty-2/qty-4 probes.
 - Catalog: `2,802/2,802`-style equality of `nbHits`, fetched and unique.
 - Cart: zero lines before and after probes/replay.
-- Run status `complete` only when all of the above hold; otherwise `partial` or
-  `failed` with a reason.
+- Run status `complete` only when all of the above hold, no `--max-sources`
+  truncation occurred, and the run used Algolia + probes + tier classification.
+  Otherwise `partial` or `failed` with a reason.
 
 ## Failure and recovery
 

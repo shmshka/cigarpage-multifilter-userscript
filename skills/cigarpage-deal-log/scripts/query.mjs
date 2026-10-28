@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Read-only queries over the deal log. Default output is JSON so an agent can
-// consume it; --table prints a compact human table.
+// Queries over the deal log. Opening an older database may migrate it to the
+// current schema, so this is not strictly read-only. Default output is JSON so
+// an agent can consume it; --table prints a compact human table.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import { openDb } from './lib/db.mjs';
 import { money } from './lib/util.mjs';
 
@@ -78,6 +80,21 @@ function productSearch(db, text, limit) {
 }
 
 function bestForProduct(db, product, qty) {
+  const meta = db.prepare(`
+    SELECT in_stock, max_qty FROM v_sale_items_latest
+    WHERE product_id = ? ORDER BY source_run_id DESC LIMIT 1
+  `).get(product.product_id);
+  const base = {
+    ...product,
+    inStock: meta ? meta.in_stock : null,
+    maxQty: meta ? meta.max_qty : null,
+  };
+  if (meta && meta.max_qty != null && qty > meta.max_qty) {
+    return {
+      ...base, qty, unitPriceCents: null, unitPrice: null,
+      basis: 'max_qty_exceeded', source: null, observedAt: null,
+    };
+  }
   const probe = db.prepare(`
     SELECT unit_price_cents, probed_at, source_run_id, tier_kind
     FROM v_best_price WHERE product_id = ? AND qty = ?
@@ -88,7 +105,7 @@ function bestForProduct(db, product, qty) {
       ? db.prepare(`SELECT s.slug FROM source_runs sr JOIN sources s ON s.id = sr.source_id WHERE sr.id = ?`).get(probe.source_run_id)
       : null;
     return {
-      ...product, qty, unitPriceCents: probe.unit_price_cents,
+      ...base, qty, unitPriceCents: probe.unit_price_cents,
       unitPrice: money(probe.unit_price_cents), basis: 'cart_probe',
       source: source ? source.slug : null, observedAt: probe.probed_at,
     };
@@ -103,7 +120,7 @@ function bestForProduct(db, product, qty) {
     `).get(product.product_id);
     if (page && page.page_price_cents != null) {
       return {
-        ...product, qty, unitPriceCents: page.page_price_cents,
+        ...base, qty, unitPriceCents: page.page_price_cents,
         unitPrice: money(page.page_price_cents), basis: 'page_price',
         source: page.slug, observedAt: page.finished_at,
       };
@@ -117,7 +134,7 @@ function bestForProduct(db, product, qty) {
     `).get(product.product_id);
     if (catalog) {
       return {
-        ...product, qty, unitPriceCents: catalog.price_cents,
+        ...base, qty, unitPriceCents: catalog.price_cents,
         unitPrice: money(catalog.price_cents), basis: 'catalog_min',
         source: 'algolia', observedAt: catalog.finished_at,
       };
@@ -135,35 +152,38 @@ function bestForProduct(db, product, qty) {
     `).get(product.product_id, qty, qty);
     if (rule && rule.unit_price_cents != null) {
       return {
-        ...product, qty, unitPriceCents: rule.unit_price_cents,
+        ...base, qty, unitPriceCents: rule.unit_price_cents,
         unitPrice: money(rule.unit_price_cents), basis: 'tier_rule_fixed',
         source: rule.slug, observedAt: rule.finished_at,
       };
     }
   }
   return {
-    ...product, qty, unitPriceCents: null, unitPrice: null,
+    ...base, qty, unitPriceCents: null, unitPrice: null,
     basis: 'no_observation', source: null, observedAt: null,
   };
 }
 
 function history(db, productId) {
   const rows = db.prepare(`
-    SELECT channel, qty, unit_price_cents, source, observed_at
-    FROM v_price_history WHERE product_id = ? ORDER BY observed_at DESC
+    SELECT channel, qty, unit_price_cents, in_stock, source, observed_at
+    FROM v_price_history WHERE product_id = ?
   `).all(productId);
   const catalog = db.prepare(`
-    SELECT 'catalog' AS channel, NULL AS qty, price_cents AS unit_price_cents,
-           NULL AS source, NULL AS observed_at, name, url
-    FROM v_catalog_latest WHERE product_id = ? ORDER BY price_cents
+    SELECT 'catalog' AS channel, NULL AS qty, ci.price_cents AS unit_price_cents,
+           ci.in_stock, 'algolia' AS source, cr.finished_at AS observed_at, ci.name, ci.url
+    FROM v_catalog_latest ci
+    JOIN catalog_runs cr ON cr.id = ci.catalog_run_id
+    WHERE ci.product_id = ?
   `).all(productId);
-  return [...rows, ...catalog].map(r => ({
-    ...r, unitPrice: money(r.unit_price_cents),
-  }));
+  return [...rows, ...catalog]
+    .sort((a, b) => String(b.observed_at || '').localeCompare(String(a.observed_at || '')))
+    .map(r => ({ ...r, unitPrice: money(r.unit_price_cents) }));
 }
 
 function main() {
   const { command, opts } = parseArgs(process.argv.slice(2));
+  if (!existsSync(opts.db)) throw new Error(`database not found: ${opts.db} (run collect first)`);
   const db = open(opts.db);
   try {
     switch (command) {
@@ -183,12 +203,12 @@ function main() {
         if (!opts.name) throw new Error('best requires --name <text>');
         const products = productSearch(db, opts.name, opts.limit);
         const rows = products.map(p => bestForProduct(db, p, opts.qty));
-        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'basis', 'source', 'observedAt']);
+        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'basis', 'inStock', 'maxQty', 'source', 'observedAt']);
         break;
       }
       case 'history':
         if (!opts.productId) throw new Error('history requires --product-id <id>');
-        print(history(db, Number(opts.productId)), opts, ['channel', 'qty', 'unitPrice', 'source', 'observed_at']);
+        print(history(db, Number(opts.productId)), opts, ['channel', 'qty', 'unitPrice', 'in_stock', 'source', 'observed_at']);
         break;
       case 'catalog': {
         if (!opts.name) throw new Error('catalog requires --name <text>');

@@ -33,7 +33,7 @@ function seed(db, { complete = 1, price = 2500, sourceSuffix = '' } = {}) {
 
 test('migrates an in-memory database', () => {
   const db = openDb(':memory:');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sale_items'").get());
 });
 
@@ -46,7 +46,7 @@ test('latest views ignore partial runs', () => {
   assert.equal(latest[0].page_price_cents, 2500);
 });
 
-test('best price uses the minimum observed probe', () => {
+test('best price uses the minimum observed probe and ignores partial runs', () => {
   const db = openDb(':memory:');
   seed(db, { complete: 1, price: 2500 });
   const runId = startRun(db, 'test');
@@ -55,8 +55,40 @@ test('best price uses the minimum observed probe', () => {
     tierKind: 'qty1', success: 1, probedAt: '2026-10-28T00:00:00.000Z',
   });
   finishRun(db, runId, 'complete');
+  const partialRun = startRun(db, 'test');
+  insertProbe(db, {
+    runId: partialRun, productId: 111, qty: 1, unitPriceCents: 1000,
+    lineTotalCents: 1000, tierKind: 'qty1', success: 1,
+    probedAt: '2026-10-29T00:00:00.000Z',
+  });
+  finishRun(db, partialRun, 'partial');
   const best = db.prepare('SELECT * FROM v_best_price WHERE product_id=111 AND qty=1').get();
   assert.equal(best.unit_price_cents, 1999);
+});
+
+test('a later failed probe does not erase a successful observation', () => {
+  const db = openDb(':memory:');
+  const { runId, sourceId } = seed(db, { complete: 0, price: 2500 });
+  insertProbe(db, {
+    runId, sourceId, productId: 111, qty: 1, unitPriceCents: null,
+    tierKind: 'qty1', success: 0, error: 'timeout',
+  });
+  const row = db.prepare('SELECT success, unit_price_cents FROM price_probes WHERE product_id=111 AND qty=1').get();
+  assert.equal(row.success, 1);
+  assert.equal(row.unit_price_cents, 2500);
+});
+
+test('anonymous sale rows use a row key and a null product id', () => {
+  const db = openDb(':memory:');
+  const { sourceRunId } = seed(db, { complete: 0 });
+  upsertSaleItem(db, {
+    sourceRunId, position: 2, productId: null, rowKey: 'sku:K5-ANON',
+    sku: 'K5-ANON', name: 'Anonymous 5pk', packLabel: '5-PACK', packCount: 5,
+    pagePriceCents: 2500, inStock: 0,
+  });
+  const row = db.prepare("SELECT product_id, row_key FROM sale_items WHERE row_key='sku:K5-ANON'").get();
+  assert.equal(row.product_id, null);
+  assert.equal(row.row_key, 'sku:K5-ANON');
 });
 
 test('money and URL helpers', () => {

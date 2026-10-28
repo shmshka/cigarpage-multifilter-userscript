@@ -1,4 +1,4 @@
--- CigarPage deal log schema, version 1.
+-- CigarPage deal log schema, version 4.
 --
 -- Three independent fact streams share one file:
 --   source_runs + sale_items      what a sale page listed (page price, stock)
@@ -234,7 +234,7 @@ WITH ranked AS (
     ORDER BY pp.probed_at DESC, pp.id DESC
   ) AS rn
   FROM price_probes pp
-  WHERE pp.success = 1
+  WHERE pp.success = 1 AND pp.run_id IN (SELECT id FROM runs WHERE status = 'complete')
 )
 SELECT * FROM ranked WHERE rn = 1;
 
@@ -246,6 +246,7 @@ WITH ranked AS (
   ) AS rn
   FROM price_probes pp
   WHERE pp.success = 1 AND pp.unit_price_cents IS NOT NULL
+    AND pp.run_id IN (SELECT id FROM runs WHERE status = 'complete')
 )
 SELECT * FROM ranked WHERE rn = 1;
 
@@ -284,6 +285,7 @@ SELECT
   s.slug,
   pp.probed_at
 FROM price_probes pp
+JOIN runs r ON r.id = pp.run_id AND r.status = 'complete'
 LEFT JOIN source_runs sr ON sr.id = pp.source_run_id
 LEFT JOIN sources s ON s.id = COALESCE(pp.source_id, sr.source_id)
 JOIN products p ON p.product_id = pp.product_id

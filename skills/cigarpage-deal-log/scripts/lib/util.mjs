@@ -27,9 +27,12 @@ export function slugFromUrl(raw) {
 export function toCents(value) {
   if (value == null || value === '') return null;
   if (typeof value === 'number' && Number.isFinite(value)) return Math.round(value * 100);
-  const match = String(value).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  const text = String(value);
+  // Prefer the first dollar amount: "2 for $25.00" is 2500, not 200.
+  const dollar = text.match(/\$\s*(-?\d[\d,]*(?:\.\d+)?)/);
+  const match = dollar || text.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
   if (!match) return null;
-  return Math.round(parseFloat(match[0]) * 100);
+  return Math.round(parseFloat(String(match[0]).replace(/[$,]/g, '')) * 100);
 }
 
 export function fromCents(cents) {

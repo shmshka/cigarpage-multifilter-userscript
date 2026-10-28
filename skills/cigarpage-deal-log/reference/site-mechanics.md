@@ -52,7 +52,9 @@ Response:
   button client-side. Do not use it for collection.
 - Fetch counters manually. Do not trust the page's auto-loader: a failed batch
   can advance its counter and still end with `eol: true`.
-- Retry the **same** counter on 403/429/HTML. Never advance on error.
+- Retry the **same** counter on 403/429/HTML. Never advance on error. A
+  non-JSON response is **not** `eol`; after retries it must mark the source
+  partial with an error.
 - Reconcile `sum(loadedCount) == rows_parsed == unique row keys` and
   `buttons + sold_out == rows_parsed`.
 - Re-read counter 0 after the scan. If its hash changed, the listing changed
@@ -138,10 +140,12 @@ form_key=<page form key>&product=<numeric id>&related_product=&qty=1&isAjax=1
   group's price.
 - The Toro/`232082` group: 1 = `$25.00`, 2–3 = `$22.50`, 4+ = `$19.99`.
   Same-item quantities count, and distinct items from the same group also count.
-- Classify the tier with two items of different base prices. If the unit price
+- Classify the tier using two successful qty-1 cart prices. If the unit price
   is identical, the rule is fixed. If it scales with the base, it is a
   percentage; then probe every item at qty 2 and qty 4. If neither, treat as
-  unknown and probe every item.
+  unknown and probe every item. When every observed item has the same base
+  price, fixed and percentage rules coincide; the rule is stored as fixed with
+  `uniformBase: true`.
 
 ## Unlisted products and replay
 

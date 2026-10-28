@@ -5,6 +5,7 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 
 import { BladebroClient } from './lib/bladebro.mjs';
 import { openDb } from './lib/db.mjs';
@@ -44,7 +45,7 @@ function resolveItems(db, opts) {
     WHERE (s.slug = ? OR s.url LIKE ?) AND si.in_stock = 1
       AND si.product_id IS NOT NULL
     ORDER BY si.position LIMIT ?
-  `).all(opts.source, `%${opts.source}%`, Math.min(opts.sample || 10, MAX_BULK));
+  `).all(opts.source, `%${opts.source}%`, Math.min(opts.sample == null ? 10 : opts.sample, MAX_BULK));
   return rows.map(r => ({ productId: r.productId, qty: opts.qty || 1 }));
 }
 
@@ -67,6 +68,7 @@ async function main() {
     process.exitCode = 2;
     return;
   }
+  if (!existsSync(opts.db)) throw new Error(`database not found: ${opts.db} (run collect first)`);
   const db = openDb(opts.db);
   const items = resolveItems(db, opts);
   if (!items.length) throw new Error('no products selected');
@@ -80,17 +82,30 @@ async function main() {
     await client.wait('settle', 10);
     const state = await client.evalJS(`({challenge: /just a moment|verify you are human|attention required/i.test(document.body.innerText)})`);
     if (state.challenge) throw new Error('Cloudflare challenge; solve it in the bladebro window and retry');
-    const formKey = await getFormKey(client, db);
+    let formKey = await getFormKey(client, db);
     if (!formKey) throw new Error('no form_key on the Cigarpage page');
     await client.evalJS(CART_CLEAR_SOURCE + '()');
+    let consecutiveFailures = 0;
 
     for (const item of items) {
-      const before = await client.evalJS(CART_READ_SOURCE + '()');
-      if (before.lines.length) await client.evalJS(CART_CLEAR_SOURCE + '()');
-      const add = await client.evalJS(`${CART_ADD_SOURCE}(${JSON.stringify({ formKey, productId: item.productId, qty: item.qty })})`);
+      let before = await client.evalJS(CART_READ_SOURCE + '()');
+      if (before.lines.length) {
+        await client.evalJS(CART_CLEAR_SOURCE + '()');
+        before = await client.evalJS(CART_READ_SOURCE + '()');
+      }
+      if (before.lines.length) throw new Error(`cart did not clear before replaying ${item.productId}`);
+      let add = await client.evalJS(`${CART_ADD_SOURCE}(${JSON.stringify({ formKey, productId: item.productId, qty: item.qty })})`);
+      if (add.status === 'HTML') {
+        await client.nav('https://www.cigarpage.com/');
+        await client.wait('settle', 10);
+        formKey = (await getFormKey(client, db)) || formKey;
+        add = await client.evalJS(`${CART_ADD_SOURCE}(${JSON.stringify({ formKey, productId: item.productId, qty: item.qty })})`);
+      }
       const after = await client.evalJS(CART_READ_SOURCE + '()');
       const line = after.lines[0] || null;
-      const success = add.status === 'SUCCESS' && line && after.lines.length === 1;
+      const lineQty = line && line.qty != null ? Number(line.qty) : null;
+      const success = add.status === 'SUCCESS' && line && after.lines.length === 1 &&
+        (lineQty == null || lineQty === Number(item.qty));
       const unit = line ? toCents(line.price) : null;
       if (line && line.removeHref) {
         await client.evalJS(`fetch(${JSON.stringify(line.removeHref)}, {credentials:'same-origin'}).then(() => true)`);
@@ -102,7 +117,7 @@ async function main() {
         productId: item.productId, qty: item.qty, added: success,
         name: line ? line.name : null, sku: line ? line.sku : null,
         unitPriceCents: unit, unitPrice: money(unit),
-        priceChanged: null, cartLinesAfter: finalState.lines.length,
+        cartLinesAfter: finalState.lines.length,
         error: success ? null : add.message || 'not added',
       };
       insertReplayItem(db, {
@@ -116,11 +131,17 @@ async function main() {
         cartLinesBefore: before.lines.length, cartLinesAfter: finalState.lines.length,
       });
       results.push(row);
+      consecutiveFailures = success ? 0 : consecutiveFailures + 1;
       await new Promise(resolve => setTimeout(resolve, opts.pace));
+      if (consecutiveFailures >= 8) {
+        console.error('stopping replay after 8 consecutive failures');
+        break;
+      }
     }
     const final = await client.evalJS(CART_READ_SOURCE + '()');
-    finishReplay(db, replayId, results.some(r => r.added) ? 'complete' : 'partial');
-    const output = { ok: results.every(r => r.added && r.cartLinesAfter === 0), replayId, cartLines: final.lines.length, items: results };
+    const allOk = results.every(r => r.added && r.cartLinesAfter === 0) && final.lines.length === 0;
+    finishReplay(db, replayId, allOk ? 'complete' : (results.some(r => r.added) ? 'partial' : 'failed'));
+    const output = { ok: allOk, replayId, cartLines: final.lines.length, items: results };
     console.log(JSON.stringify(output, null, 2));
     process.exitCode = output.ok ? 0 : 1;
   } catch (error) {

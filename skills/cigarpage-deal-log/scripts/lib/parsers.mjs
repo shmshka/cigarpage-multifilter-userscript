@@ -8,7 +8,7 @@ const CIGAR_HYPHEN_RE = /(\d+)\s*-\s*cigars?\b/i;
 
 export function packCount(label) {
   if (!label) return null;
-  const text = String(label);
+  const text = String(label).replace(/earn\s+\d+\s+cigar\s+points?/gi, '');
   const boxed = text.match(/(?:box|pack|bundle|carton)\s+of\s+(\d+)/i);
   const match = boxed || text.match(PACK_RE) || text.match(CIGAR_HYPHEN_RE);
   if (!match) return null;
@@ -37,7 +37,7 @@ export function normalizeSaleRow(row, position) {
     pagePriceCents: priceCents,
     msrpCents: parsePriceCents(row.msrp),
     pricePerCigarCents: priceCents != null && count ? Math.round(priceCents / count) : null,
-    inStock: row.inStock !== false && !row.soldOut,
+    inStock: row.inStock !== false && row.inStock !== 0 && !row.soldOut,
     maxQty: row.maxQty == null ? null : Number(row.maxQty),
     rawJson: row.raw ? JSON.stringify(row.raw) : null,
   };
@@ -76,12 +76,16 @@ export function classifyTier(samples) {
 
   const q2 = new Set(usable.map(s => s.qty2Cents));
   const q4 = new Set(usable.map(s => s.qty4Cents));
+  const bases = new Set(usable.map(s => s.baseCents));
   if (q2.size === 1 && q4.size === 1) {
     return {
       kind: 'fixed',
+      uniformBase: bases.size === 1,
       qty2Cents: usable[0].qty2Cents,
       qty4Cents: usable[0].qty4Cents,
-      reason: 'same unit price across items',
+      reason: bases.size === 1
+        ? 'uniform base price; fixed and percentage rules coincide for every observed item'
+        : 'same unit price across items',
     };
   }
 

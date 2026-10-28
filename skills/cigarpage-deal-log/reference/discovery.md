@@ -36,7 +36,9 @@ list. Fifteen other candidates had no deal group and were rejected.
 
 There is no public "all deals" index or API. The skill reports this boundary
 explicitly; it does not claim to know about email-only or partner pages that
-are not linked from a configured hub or listed in `sources.json`.
+are not linked from a configured hub or listed in `sources.json`. A hub fetch
+error is recorded in `discovery.hubErrors` and makes the run `partial`; a full
+discovery run also deactivates sources it no longer sees.
 
 ## Adding a manual page
 
@@ -55,8 +57,9 @@ are not linked from a configured hub or listed in `sources.json`.
 }
 ```
 
-The URL is normalized (query string and fragment removed). Duplicate pages and
-pages sharing a deal group are rejected with a reason.
+The URL is normalized (query string and fragment removed). Duplicate URLs are
+silently deduped; a second URL sharing an accepted deal group is rejected with
+a reason.
 
 ## Candidate acceptance
 
