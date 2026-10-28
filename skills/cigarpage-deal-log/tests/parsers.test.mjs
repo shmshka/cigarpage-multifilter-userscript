@@ -10,6 +10,7 @@ test('pack count parses labels and names', () => {
   assert.equal(packCount('4-Cigar Toro Sampler'), 4);
   assert.equal(packCount('Single'), null);
   assert.equal(packCount('Earn 35 Cigar Points'), null);
+  assert.equal(packCount('WHEEL OF 30'), 30);
 });
 
 test('money prefers a dollar amount over a leading count', () => {

@@ -76,7 +76,7 @@ async function main() {
   if (items.length > MAX_BULK) throw new Error(`bulk replay is capped at ${MAX_BULK} items`);
 
   const replayId = startReplay(db, `${command} ${items.length} item(s)`);
-  const cartGuard = { owned: opts.clearCart };
+  const cartGuard = { owned: false };
   const client = new BladebroClient({ cwd: process.cwd() }).start();
   const results = [];
   try {
@@ -111,9 +111,9 @@ async function main() {
       const after = await client.evalJS(CART_READ_SOURCE + '()');
       const line = after.lines[0] || null;
       const lineQty = line && line.qty != null ? Number(line.qty) : null;
-      const success = add.status === 'SUCCESS' && line && after.lines.length === 1 &&
-        (lineQty == null || lineQty === Number(item.qty));
       const unit = line ? toCents(line.price) : null;
+      const success = add.status === 'SUCCESS' && line && after.lines.length === 1 &&
+        Number.isFinite(unit) && lineQty === Number(item.qty);
       if (line && line.removeHref) {
         await client.evalJS(`fetch(${JSON.stringify(line.removeHref)}, {credentials:'same-origin'}).then(() => true)`);
       } else if (after.lines.length) {

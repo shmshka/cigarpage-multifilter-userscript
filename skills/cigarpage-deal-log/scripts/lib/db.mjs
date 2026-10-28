@@ -31,7 +31,10 @@ function migrate(db) {
       for (const view of VIEWS) db.exec(`DROP VIEW IF EXISTS ${view}`);
       db.exec('DROP INDEX IF EXISTS ix_sale_items_product');
       db.exec('ALTER TABLE sale_items RENAME TO sale_items_old');
-      db.exec('ALTER TABLE source_runs ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
+      const sourceColumns = db.prepare("SELECT name FROM pragma_table_info('source_runs')").all();
+      if (!sourceColumns.some(column => column.name === 'anonymous')) {
+        db.exec('ALTER TABLE source_runs ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
+      }
       db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
       db.exec(`
         INSERT INTO sale_items (
@@ -51,6 +54,12 @@ function migrate(db) {
         FROM sale_items_old
       `);
       db.exec('DROP TABLE sale_items_old');
+      db.exec(`
+        UPDATE source_runs SET anonymous = (
+          SELECT COUNT(*) FROM sale_items si
+          WHERE si.source_run_id = source_runs.id AND si.product_id IS NULL
+        )
+      `);
       db.exec('COMMIT');
     } catch (error) {
       try { db.exec('ROLLBACK'); } catch {}
@@ -118,8 +127,12 @@ export function upsertSource(db, { url, title = null, discoveredFrom = 'urls', a
 }
 
 export function setSourceActive(db, sourceId, active) {
-  db.prepare('UPDATE sources SET active = ?, last_seen = ? WHERE id = ?')
-    .run(active ? 1 : 0, nowIso(), sourceId);
+  if (active) {
+    db.prepare('UPDATE sources SET active = 1, last_seen = ? WHERE id = ?')
+      .run(nowIso(), sourceId);
+  } else {
+    db.prepare('UPDATE sources SET active = 0 WHERE id = ?').run(sourceId);
+  }
 }
 
 export function insertSourceRun(db, fields) {

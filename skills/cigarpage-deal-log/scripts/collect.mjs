@@ -155,10 +155,13 @@ async function fetchSource(client, db, runId, source, opts) {
       break;
     }
     if (!summary.rows) {
-      if (summary.eol && summary.status === 'items') {
+      const cleanEnd = summary.eol && summary.status === 'items' &&
+        !summary.htmlLen && !summary.loadedCount;
+      if (cleanEnd) {
         eol = true;
       } else {
-        error = summary.message || `empty loader batch ${counter} (${summary.status})`;
+        error = summary.message ||
+          `loader batch ${counter} parsed zero rows (html ${summary.htmlLen || 0} bytes, loaded ${summary.loadedCount || 0})`;
         upsertBatch(db, sourceRunId, { counter, status: 'failed', attempts, error });
       }
       break;
@@ -188,7 +191,9 @@ async function fetchSource(client, db, runId, source, opts) {
   if (!error && eol && rows.length) {
     try {
       const check = await client.evalJS(`${LOAD_BATCH_SOURCE}(${JSON.stringify({ dealGroupId: source.dealGroupId, counter: 0 })})`);
-      if (check && check.rows) {
+      if (!check || check.status !== 'items' || !check.rows) {
+        error = `source consistency re-read failed (${check && check.status || 'no response'})`;
+      } else {
         const checkRows = await readBatchRows(client, check.rows);
         if (sha256(JSON.stringify(checkRows)) !== firstHash) error = 'source changed during fetch; retry this source';
       }
@@ -212,6 +217,7 @@ async function fetchSource(client, db, runId, source, opts) {
   const soldOut = uniqueRows.length - buttons;
   const uniqueProducts = new Set(uniqueRows.filter(r => Number(r.productId) > 0).map(r => Number(r.productId))).size;
   const anonymous = uniqueRows.length - uniqueProducts;
+  if (!error && rows.length === 0) error = 'source returned no rows';
   const complete = !error && eol && rows.length > 0 &&
     rows.length === loadedSum && rows.length === uniqueRows.length;
 
@@ -298,11 +304,16 @@ async function snapshotCatalog(client, db, runId, opts) {
       allHits.push(...result.hits);
       partitions += result.partitions;
     }
-    const invalid = allHits.filter(hit => !hit.objectID || !hit.name || !Number.isFinite(Number(hit.objectID)));
+    const validId = value => {
+      const id = Number(value);
+      return Number.isInteger(id) && id > 0;
+    };
+    const invalid = allHits.filter(hit =>
+      !validId(hit.objectID) || !String(hit.name || '').trim());
     const unique = new Set(allHits.map(h => String(h.objectID)));
     const complete = invalid.length === 0 && allHits.length === total.nbHits && unique.size === allHits.length;
     for (const hit of allHits) {
-      if (!hit.objectID || !hit.name || !Number.isFinite(Number(hit.objectID))) continue;
+      if (!validId(hit.objectID) || !String(hit.name || '').trim()) continue;
       const normalized = normalizeCatalogHit(hit);
       if (opts.keepRaw) normalized.rawJson = JSON.stringify(hit);
       if (normalized.productId) {
@@ -372,7 +383,7 @@ async function probeItems(client, db, runId, source, sourceRunId, formKey, items
       const lineQty = result.line && result.line.qty != null ? Number(result.line.qty) : null;
       const success = result.add && result.add.status === 'SUCCESS' &&
         Number.isFinite(unit) && result.linesBefore === 0 && result.linesAfter === 1 &&
-        result.cartLinesAfter === 0 && (lineQty == null || lineQty === Number(result.qty));
+        result.cartLinesAfter === 0 && lineQty === Number(result.qty);
       insertProbe(db, {
         runId, sourceRunId, sourceId: source.sourceId, productId: result.productId,
         qty: result.qty, unitPriceCents: unit, lineTotalCents: total,
@@ -523,7 +534,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const db = openDb(opts.db);
   const runId = startRun(db, 'collect', VERSION);
-  const cartGuard = { owned: opts.clearCart };
+  const cartGuard = { owned: false };
   const client = new BladebroClient({ cwd: process.cwd() }).start();
   let summary = { ok: false, runId, db: opts.db };
   try {
@@ -543,8 +554,11 @@ async function main() {
       rejected: discovery.rejected.length,
       rejections: discovery.rejected.slice(0, 20),
       hubErrors: discovery.hubErrors || [],
+      discoveryErrors: discovery.discoveryErrors || [],
       boundaries: discovery.boundaries,
     };
+    const discoveryIncomplete = (discovery.hubErrors || []).length > 0 ||
+      (discovery.discoveryErrors || []).length > 0;
     let truncated = false;
     if (opts.maxSources > 0 && discovery.sources.length > opts.maxSources) {
       truncated = true;
@@ -552,7 +566,7 @@ async function main() {
     }
     summary.truncated = truncated;
     if (!discovery.sources.length) throw new Error('no deal sources found; pass --urls or check discovery');
-    if (opts.discover && !truncated) {
+    if (opts.discover && !truncated && !discoveryIncomplete) {
       const seen = new Set(discovery.sources.map(s => normalizeUrl(s.url)));
       for (const row of db.prepare('SELECT id, url FROM sources WHERE active = 1').all()) {
         if (!seen.has(row.url)) setSourceActive(db, row.id, 0);
@@ -593,12 +607,12 @@ async function main() {
         if (!s.tier || s.tier.kind === 'fixed') return true;
         return (s.tier.fullFailed || 0) === 0;
       });
-    const discoveryIncomplete = (discovery.hubErrors || []).length > 0;
     const ok = sourcesComplete && !truncated && !discoveryIncomplete && catalogComplete && probesComplete;
     summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
     summary.options = {
       discovery: opts.discover, urls: opts.urls, algolia: opts.algolia,
       probe: opts.probe, tier: opts.tier, limit: opts.limit, maxSources: opts.maxSources,
+      clearCart: opts.clearCart,
     };
     finishRun(db, runId, ok ? 'complete' : 'partial', summary);
     console.log(JSON.stringify(summary, null, 2));

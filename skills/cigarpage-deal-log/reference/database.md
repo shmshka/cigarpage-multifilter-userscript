@@ -11,7 +11,7 @@ version is `PRAGMA user_version = 4`.
 
 | Table | Purpose |
 |---|---|
-| `runs` | one manual collection/replay run: mode, status, summary |
+| `runs` | one manual collection run: mode, status, summary |
 | `sources` | sale page URL, slug, discovery provenance, active flag |
 | `source_runs` | one fetch of one source; deal group, layout, counts, complete |
 | `source_run_batches` | loader counter, loaded count, row count, payload hash |
@@ -21,7 +21,7 @@ version is `PRAGMA user_version = 4`.
 | `tier_rules` | group-level fixed/percentage rule with evidence |
 | `catalog_runs` | one Algolia snapshot completeness record |
 | `catalog_items` | visible catalog products, including price range and categories |
-| `cart_actions` | audit of every add/remove probe or replay |
+| `cart_actions` | audit of probe/replay add attempts |
 | `replays` / `replay_items` | a replay batch and its per-product results |
 
 ### Product identity and row keys
@@ -61,9 +61,11 @@ version is `PRAGMA user_version = 4`.
 | `v_catalog_latest` | latest complete catalog items |
 | `v_price_history` | sale-page and cart observations, with source |
 
-Partial runs are excluded from the "latest" views and from
-`v_probe_latest`/`v_best_price`/cart history. A partial run is still visible
-through `runs` and its own rows for debugging.
+Sale/catalog latest views require the individual source run or catalog run to
+be complete; probe/best/cart-history views require the overall run status to be
+`complete`. A run that is partial only because probes were skipped can still
+supply the latest valid sale and catalog snapshots. Partial/failed runs remain
+visible through `runs` for debugging.
 
 ## Best-price semantics
 
@@ -83,9 +85,10 @@ Probe-based best prices only use **complete** runs. The output includes
 than a tier price. Page and catalog fallbacks are labelled and may represent a
 sold-out item; read `inStock` before treating them as purchasable.
 
-`query.mjs history --product-id <id>` returns every sale-page and cart
-observation, plus the latest catalog records, newest first. Catalog prices are
-grouped-product minimums, not simple-item cart prices; they are labelled
+`query.mjs history --product-id <id>` returns every sale-page and **probe**
+cart observation, plus the latest catalog records, newest first. Replay attempts
+live in `replay_items`/`cart_actions`, not in `v_price_history`. Catalog prices
+are grouped-product minimums, not simple-item cart prices; they are labelled
 `catalog`.
 
 `query.mjs items --source <slug>` includes anonymous rows with a blank product
@@ -118,7 +121,12 @@ VACUUM INTO 'cigarpage-backup.sqlite';
 
 The schema is versioned. A v1/v2 database is migrated on open: the old
 `sale_items` table is rebuilt with `row_key` (including `sku:` and `pos:`
-fallbacks for anonymous rows), `anonymous` is added to `source_runs`, the lost
-sale-item index is recreated, and views are rebuilt. A v3 database only gets the
-v4 complete-run views. Migrations run in a transaction; keep a backup before
-upgrading a long-lived log.
+fallbacks for anonymous rows), `anonymous` is added to `source_runs` if absent
+and recomputed from the rebuilt rows, the lost sale-item index is recreated,
+and views are rebuilt. A v3 database only gets the v4 complete-run views.
+Migrations run in a transaction; keep a backup before upgrading a long-lived
+log.
+
+Runs created before the completeness hardening (commit `6ff27ff`) may carry
+`complete` despite a limited or missing probe set. Re-collect those sources
+rather than trusting their probe-based best prices.

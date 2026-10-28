@@ -10,7 +10,8 @@ export function packCount(label) {
   if (!label) return null;
   const text = String(label).replace(/earn\s+\d+\s+cigar\s+points?/gi, '');
   const boxed = text.match(/(?:box|pack|bundle|carton)\s+of\s+(\d+)/i);
-  const match = boxed || text.match(PACK_RE) || text.match(CIGAR_HYPHEN_RE);
+  const wheel = text.match(/wheel\s+of\s+(\d+)/i);
+  const match = boxed || wheel || text.match(PACK_RE) || text.match(CIGAR_HYPHEN_RE);
   if (!match) return null;
   const n = Number.parseInt(match[1], 10);
   return Number.isFinite(n) && n > 0 ? n : null;

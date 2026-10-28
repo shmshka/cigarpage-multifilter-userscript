@@ -140,16 +140,20 @@ function bestForProduct(db, product, qty) {
       };
     }
   } else {
-    const rule = db.prepare(`
+    const item = db.prepare(`
+      SELECT source_run_id FROM v_sale_items_latest
+      WHERE product_id = ? ORDER BY source_run_id DESC LIMIT 1
+    `).get(product.product_id);
+    const rule = item ? db.prepare(`
       SELECT tr.unit_price_cents, tr.kind, sr.finished_at, s.slug
-      FROM v_sale_items_latest si
-      JOIN source_runs sr ON sr.id = si.source_run_id
+      FROM source_runs sr
       JOIN sources s ON s.id = sr.source_id
       JOIN tier_rules tr ON tr.source_run_id = sr.id
-      WHERE si.product_id = ? AND tr.kind = 'fixed'
+      WHERE sr.source_id = (SELECT source_id FROM source_runs WHERE id = ?)
+        AND tr.kind = 'fixed'
         AND tr.min_qty <= ? AND (tr.max_qty IS NULL OR ? <= tr.max_qty)
-      ORDER BY sr.finished_at DESC LIMIT 1
-    `).get(product.product_id, qty, qty);
+      ORDER BY sr.finished_at DESC, tr.id DESC LIMIT 1
+    `).get(item.source_run_id, qty, qty) : null;
     if (rule && rule.unit_price_cents != null) {
       return {
         ...base, qty, unitPriceCents: rule.unit_price_cents,
@@ -197,7 +201,7 @@ function main() {
       }
       case 'items':
         if (!opts.source) throw new Error('items requires --source <slug-or-url>');
-        print(itemRows(db, opts.source), opts, ['name', 'sku', 'pack_label', 'page_price_cents', 'price_per_cigar_cents', 'in_stock', 'position']);
+        print(itemRows(db, opts.source), opts, ['product_id', 'name', 'sku', 'pack_label', 'page_price_cents', 'price_per_cigar_cents', 'in_stock', 'position']);
         break;
       case 'best': {
         if (!opts.name) throw new Error('best requires --name <text>');

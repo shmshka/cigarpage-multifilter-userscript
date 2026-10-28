@@ -72,10 +72,10 @@ run is reported as `partial`, never `complete`.
 | `--keep-raw` | store catalog hit JSON for debugging |
 | `--json` / `--quiet` | JSON is always the result; quiet hides progress |
 
-`--no-probe`, `--tier none`, `--no-algolia`, and `--max-sources N` are
-diagnostic/partial modes. A run using any of them is `partial` by design;
-`--limit` is also partial. `--keep-raw` currently stores catalog hit JSON only;
-sale rows remain normalized.
+`--no-probe`, `--tier none`, and `--no-algolia` always make the run `partial`.
+`--max-sources` and `--limit` make it `partial` only when they actually remove
+data (the cap binds or the limit cuts items). `--keep-raw` currently stores
+catalog hit JSON only; sale rows remain normalized.
 
 ## Workflow
 
@@ -154,7 +154,9 @@ item with a product ID has the required qty 2 and qty 4 observations.
 ### 7. Report
 
 The collector prints a JSON summary and exits 0 only for a complete run. A
-partial or failed run is valid history but is excluded from the "latest" views.
+partial or failed run is valid history. Sale/catalog latest views require their
+individual source/catalog run to be complete; probe-based best prices and cart
+history require an overall complete run.
 
 Done when the summary has source counts, catalog counts, probe counts, tier
 kinds, and a concrete reason for any partial result.
@@ -213,8 +215,9 @@ Read only the file needed for the branch:
 ## Hard rules
 
 - Cart add/read/remove only. Never checkout, pay, or place an order.
-- The run aborts if the cart already has lines; pass `--clear-cart` explicitly
-  if clearing someone else's cart is intended. Leave the cart empty afterwards.
+- Probe/replay runs abort if the cart already has lines; pass `--clear-cart`
+  explicitly if clearing someone else's cart is intended. Leave the cart empty
+  afterwards. A `--no-probe` snapshot does not touch the cart.
 - Do not modify `skills/decode-cigarpage-sale/`, `cigarpage-filter.user.js`,
   `decoded/`, or `decoded/index.json`.
 - Do not store credentials; no login is required.

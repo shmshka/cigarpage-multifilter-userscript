@@ -61,22 +61,27 @@ export async function discoverSources(client, {
 
   const sources = [];
   const rejected = [];
+  const discoveryErrors = [];
   const seenGroups = new Map();
   for (const candidate of candidates.values()) {
     let info;
     try {
       info = await client.evalJS(`${PAGE_INFO_SOURCE}(${JSON.stringify(candidate.url)})`);
     } catch (error) {
-      rejected.push({ url: candidate.url, reason: String(error && error.message || error) });
+      const reason = String(error && error.message || error);
+      rejected.push({ url: candidate.url, reason });
+      discoveryErrors.push({ url: candidate.url, reason });
       continue;
     }
     if (!info || !info.dealGroupId) {
-      rejected.push({
-        url: candidate.url,
-        status: info && info.status,
-        title: info && info.title,
-        reason: 'no GroupedLoader.init deal group',
-      });
+      const status = info && info.status;
+      const reason = 'no GroupedLoader.init deal group';
+      rejected.push({ url: candidate.url, status, title: info && info.title, reason });
+      if (info && info.challenge) {
+        discoveryErrors.push({ url: candidate.url, status, reason: 'Cloudflare challenge' });
+      } else if (status === 403 || status === 429 || (status && status >= 500)) {
+        discoveryErrors.push({ url: candidate.url, status, reason: `HTTP ${status}` });
+      }
       continue;
     }
     const finalUrl = normalizeUrl(info.finalUrl || candidate.url);
@@ -103,6 +108,7 @@ export async function discoverSources(client, {
     sources,
     rejected,
     hubErrors,
+    discoveryErrors,
     hubs: hubList,
     boundaries: {
       hubs: hubList,

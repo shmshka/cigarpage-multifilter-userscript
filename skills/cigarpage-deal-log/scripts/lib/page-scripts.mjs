@@ -111,12 +111,13 @@ function pageInfo(url) {
   return fetch(url, { credentials: 'same-origin', redirect: 'follow' }).then(async res => {
     const text = await res.text();
     const doc = new DOMParser().parseFromString(text, 'text/html');
-    const init = text.match(/GroupedLoader\.init\(\s*['"][^'"]+['"]\s*,\s*['"](\d+)['"]/);
+    const init = text.match(/GroupedLoader\.init\(\s*['"][^'"]+['"]\s*,\s*['"]?(\d+)['"]?/);
     const sku = text.match(/"AddedItemSKU"\s*:\s*"([^"]+)"/);
     return {
       status: res.status,
       finalUrl: res.url,
       title: doc.title || '',
+      challenge: /just a moment|verify you are human|attention required|checking your browser/i.test(text),
       dealGroupId: init ? init[1] : null,
       dealCode: sku ? sku[1] : null,
     };
@@ -263,6 +264,14 @@ async function listHubLinks(urls) {
     try {
       const res = await fetch(hub, { credentials: 'same-origin', redirect: 'follow' });
       const html = await res.text();
+      if (!res.ok) {
+        errors.push({ hub, status: res.status, error: `HTTP ${res.status}` });
+        continue;
+      }
+      if (/just a moment|verify you are human|attention required|checking your browser/i.test(html)) {
+        errors.push({ hub, status: res.status, error: 'Cloudflare challenge' });
+        continue;
+      }
       const doc = new DOMParser().parseFromString(html, 'text/html');
       for (const a of doc.querySelectorAll('a[href]')) {
         const href = a.href;
@@ -317,6 +326,7 @@ async function loadBatch(params) {
       rows: 0,
       eol: json.status === 'items' && json.eol === true,
       loadedCount: json.loadedCount == null ? 0 : json.loadedCount,
+      htmlLen: 0,
       message: json.message || '',
     };
   }
@@ -331,6 +341,7 @@ async function loadBatch(params) {
     rows: parsed.rows.length,
     eol: Boolean(json.eol),
     loadedCount: json.loadedCount == null ? parsed.rows.length : json.loadedCount,
+    htmlLen: json.html.length,
     stats: parsed.stats,
     message: json.message || '',
   };

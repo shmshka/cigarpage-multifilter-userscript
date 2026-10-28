@@ -5,8 +5,9 @@
 --   price_probes + tier_rules     what the cart actually charged (observed)
 --   catalog_runs + catalog_items  what the visible Algolia catalog contained
 --
--- Money is stored as integer cents. "Latest" views use only complete runs so a
--- partial fetch can never masquerade as the current state.
+-- Money is stored as integer cents. Sale/catalog latest views use their
+-- source-run/catalog-run completeness; probe/best views require an overall
+-- complete run so a limited or partial probe pass cannot masquerade as truth.
 
 PRAGMA foreign_keys = ON;
 

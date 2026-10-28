@@ -14,8 +14,9 @@ node skills/cigarpage-deal-log/scripts/replay.mjs probe --source time-to-toro-ti
 ```
 
 The default database is `skills/cigarpage-deal-log/.data/cigarpage.sqlite`.
-Bulk replay is capped at 50 items; keep `--sample` small unless the user asks
-for more.
+Bulk replay is capped at 50 items; `--sample` values above 50 are clamped, and a
+comma-separated `--product-id` list above 50 is rejected. Keep samples small
+unless the user asks for more.
 
 ## What is recorded
 

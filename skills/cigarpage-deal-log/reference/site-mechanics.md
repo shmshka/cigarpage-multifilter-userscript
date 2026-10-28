@@ -121,8 +121,9 @@ form_key=<page form key>&product=<numeric id>&related_product=&qty=1&isAjax=1
 - Unknown product: `{"status":"ERROR","message":"The product could not be found."}`.
 - SKU-only: the endpoint ignores `sku`; it always needs the numeric `product`.
 - A valid `form_key` comes from `input[name="form_key"]` on a sale/product page.
-  If the response is HTML instead of JSON, the key/session is stale; refresh
-  and retry once, then mark the run partial.
+  If the response is HTML instead of JSON, the key/session is stale. Qty-1
+  probes refresh the page/key and retry once; other probe batches record the
+  failure and leave the run partial.
 - Cart read: `GET /checkout/cart/`. Lines are `#shopping-cart-table tbody tr`;
   the first `.cart-price .price` is the unit price, the second is the line
   subtotal; totals are in `#shopping-cart-totals-table`.
