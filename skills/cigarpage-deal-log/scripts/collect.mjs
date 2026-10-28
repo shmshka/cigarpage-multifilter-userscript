@@ -1,0 +1,532 @@
+#!/usr/bin/env node
+// Daily (agent-run) collector for CigarPage sale pages and the visible Algolia
+// catalog. See SKILL.md for the manual workflow and completion checklist.
+
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+
+import { BladebroClient } from './lib/bladebro.mjs';
+import {
+  openDb, startRun, finishRun, upsertSource, setSourceActive, insertSourceRun, finishSourceRun,
+  upsertBatch, upsertProduct, upsertSaleItem, insertProbe, insertTierRule,
+  insertCatalogRun, finishCatalogRun, upsertCatalogItem, insertCartAction,
+} from './lib/db.mjs';
+import { discoverSources } from './lib/discover.mjs';
+import { normalizeSaleRow, normalizeCatalogHit, classifyTier } from './lib/parsers.mjs';
+import { toCents, money, normalizeUrl } from './lib/util.mjs';
+import {
+  PARSE_ROWS_SOURCE, PAGE_INFO_SOURCE, LOAD_BATCH_SOURCE, LIST_LINKS_SOURCE,
+  CART_READ_SOURCE, CART_CLEAR_SOURCE, CART_ADD_SOURCE, FORM_KEY_SOURCE,
+  ALGOLIA_SOURCE, PROBE_BATCH_SOURCE,
+} from './lib/page-scripts.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SKILL_ROOT = path.resolve(HERE, '..');
+const DEFAULT_DB = path.join(SKILL_ROOT, '.data', 'cigarpage.sqlite');
+const DEFAULT_CONFIG = path.join(SKILL_ROOT, 'sources.json');
+const VERSION = '1.0.0';
+
+function parseArgs(argv) {
+  const opts = {
+    urls: [], discover: false, db: DEFAULT_DB, config: DEFAULT_CONFIG,
+    probe: 'all', tier: 'classify', algolia: true, limit: 0, maxSources: 0,
+    pace: 350, json: false, keepRaw: false, quiet: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith('--')) throw new Error(`Unexpected argument: ${token}`);
+    const name = token.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const next = argv[i + 1];
+    switch (name) {
+      case 'url':
+      case 'urls': {
+        if (!next || next.startsWith('--')) throw new Error(`Missing value for ${token}`);
+        opts.urls.push(...next.split(',').map(s => s.trim()).filter(Boolean));
+        i++;
+        break;
+      }
+      case 'db':
+      case 'config':
+      case 'probe':
+      case 'tier':
+      case 'limit':
+      case 'maxSources':
+      case 'pace': {
+        if (!next || next.startsWith('--')) throw new Error(`Missing value for ${token}`);
+        opts[name] = ['limit', 'maxSources', 'pace'].includes(name) ? Number(next) : next;
+        i++;
+        break;
+      }
+      case 'discover': opts.discover = true; break;
+      case 'noAlgolia': opts.algolia = false; break;
+      case 'noProbe': opts.probe = 'none'; break;
+      case 'json': opts.json = true; break;
+      case 'keepRaw': opts.keepRaw = true; break;
+      case 'quiet': opts.quiet = true; break;
+      default: throw new Error(`Unknown option ${token}`);
+    }
+  }
+  if (opts.urls.length === 0 && !opts.discover) opts.discover = true;
+  if (!['all', 'none'].includes(opts.probe)) throw new Error('--probe must be all or none');
+  if (!['classify', 'none'].includes(opts.tier)) throw new Error('--tier must be classify or none');
+  opts.db = path.resolve(opts.db);
+  opts.config = path.resolve(opts.config);
+  return opts;
+}
+
+const log = (opts, ...args) => { if (!opts.quiet) console.error(...args); };
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function sha256(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+async function pageState(client) {
+  return client.evalJS(`({
+    title: document.title,
+    url: location.href,
+    challenge: /just a moment|attention required|verify you are human|checking your browser/i.test(document.body ? document.body.innerText : ''),
+    hasFormKey: !!document.querySelector('input[name="form_key"]'),
+    hasAlgolia: !!window.algoliaBundle
+  })`);
+}
+
+async function installPageGlobals(client) {
+  await client.evalJS(`window.__parseDealRows = ${PARSE_ROWS_SOURCE}; window.__cartRead = ${CART_READ_SOURCE}; window.__cartAdd = ${CART_ADD_SOURCE}; window.__cartClear = ${CART_CLEAR_SOURCE}; true`);
+}
+
+async function readBatchRows(client, count) {
+  const rows = [];
+  for (let i = 0; i < count; i += 40) {
+    const chunk = await client.evalJS(`window.__dealBatch.rows.slice(${i}, ${Math.min(count, i + 40)})`);
+    if (!Array.isArray(chunk)) throw new Error('deal row chunk was not an array');
+    rows.push(...chunk);
+  }
+  return rows;
+}
+
+async function fetchSource(client, db, runId, source, opts) {
+  const sourceRunId = insertSourceRun(db, {
+    runId, sourceId: source.sourceId, requestedUrl: source.requestedUrl, finalUrl: source.url,
+    httpStatus: 200, title: source.title, dealGroupId: source.dealGroupId,
+    dealCode: source.dealCode, layout: null,
+  });
+
+  let rows = [];
+  let loadedSum = 0;
+  let batches = 0;
+  let eol = false;
+  let firstHash = null;
+  let error = null;
+  let stats = { tables: 0, grids: 0, missingId: 0 };
+
+  for (let counter = 0; counter < 100; counter++) {
+    let summary = null;
+    let attempts = 0;
+    while (attempts < 4) {
+      attempts++;
+      try {
+        summary = await client.evalJS(`${LOAD_BATCH_SOURCE}(${JSON.stringify({ dealGroupId: source.dealGroupId, counter })})`);
+      } catch (err) {
+        summary = { httpStatus: 0, status: 'EVAL_ERROR', rows: 0, eol: false, message: String(err && err.message || err) };
+      }
+      if (summary.status === 'HTML' || summary.httpStatus === 403 || summary.httpStatus === 429 || summary.status === 'EVAL_ERROR') {
+        await sleep(1200 * attempts);
+        continue;
+      }
+      break;
+    }
+    if (!summary) { error = `no loader response for counter ${counter}`; break; }
+    if (summary.status === 'NO_PARSER') { error = summary.message; break; }
+    if (summary.status === 'failed') { error = summary.message || 'loader failed'; break; }
+    if (!summary.rows) {
+      if (summary.eol) eol = true;
+      else error = `empty loader batch ${counter}`;
+      break;
+    }
+
+    const batchRows = await readBatchRows(client, summary.rows);
+    const hash = sha256(JSON.stringify(batchRows));
+    if (counter === 0) firstHash = hash;
+    if (summary.stats) {
+      stats.tables += summary.stats.tables || 0;
+      stats.grids += summary.stats.grids || 0;
+      stats.missingId += summary.stats.missingId || 0;
+    }
+    upsertBatch(db, sourceRunId, {
+      counter, status: 'ok', loadedCount: summary.loadedCount, rows: batchRows.length,
+      sha256: hash, attempts,
+    });
+    rows.push(...batchRows);
+    loadedSum += summary.loadedCount == null ? batchRows.length : summary.loadedCount;
+    batches++;
+    eol = Boolean(summary.eol);
+    if (eol) break;
+  }
+
+  // The loader can skip a failed batch and still report eol. A re-read of the
+  // first batch detects items inserted at the top while the scan was running.
+  if (!error && eol && rows.length) {
+    try {
+      const check = await client.evalJS(`${LOAD_BATCH_SOURCE}(${JSON.stringify({ dealGroupId: source.dealGroupId, counter: 0 })})`);
+      if (check && check.rows) {
+        const checkRows = await readBatchRows(client, check.rows);
+        if (sha256(JSON.stringify(checkRows)) !== firstHash) error = 'source changed during fetch; retry this source';
+      }
+    } catch (err) {
+      error = `source consistency check failed: ${String(err && err.message || err)}`;
+    }
+  }
+
+  const byKey = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const id = Number(row.productId);
+    const rowKey = Number.isFinite(id) && id > 0
+      ? `id:${id}`
+      : row.sku ? `sku:${row.sku}` : `pos:${i}`;
+    if (!byKey.has(rowKey)) byKey.set(rowKey, { ...row, rowKey });
+  }
+  const uniqueRows = [...byKey.values()];
+  const buttons = uniqueRows.filter(r => r.inStock).length;
+  const soldOut = uniqueRows.length - buttons;
+  const uniqueProducts = new Set(uniqueRows.filter(r => Number(r.productId) > 0).map(r => Number(r.productId))).size;
+  const anonymous = uniqueRows.length - uniqueProducts;
+  const complete = !error && eol && rows.length > 0 &&
+    rows.length === loadedSum && rows.length === uniqueRows.length;
+
+  for (let i = 0; i < uniqueRows.length; i++) {
+    const row = uniqueRows[i];
+    const normalized = normalizeSaleRow(row, i);
+    if (normalized.productId) {
+      upsertProduct(db, {
+        productId: normalized.productId, sku: normalized.sku, name: normalized.name,
+        url: null,
+      });
+    }
+    upsertSaleItem(db, {
+      sourceRunId, position: i, productId: normalized.productId, rowKey: row.rowKey,
+      sku: normalized.sku, name: normalized.name, packLabel: normalized.packLabel,
+      packCount: normalized.packCount, pagePriceCents: normalized.pagePriceCents,
+      msrpCents: normalized.msrpCents, pricePerCigarCents: normalized.pricePerCigarCents,
+      inStock: normalized.inStock, maxQty: normalized.maxQty,
+      rawJson: opts.keepRaw ? normalized.rawJson : null,
+    });
+  }
+
+  const layout = stats.tables && stats.grids ? 'mixed' : stats.grids ? 'grid' : stats.tables ? 'table' : 'unknown';
+  finishSourceRun(db, sourceRunId, {
+    finalUrl: source.url, httpStatus: 200, title: source.title, dealGroupId: source.dealGroupId,
+    dealCode: source.dealCode, layout, eol, batches, rowsLoaded: loadedSum,
+    rowsParsed: rows.length, buttons, soldOut, uniqueProducts, anonymous,
+    complete, error,
+  });
+  setSourceActive(db, source.sourceId, 1);
+
+  return {
+    sourceRunId, sourceId: source.sourceId, url: source.url, slug: source.slug,
+    dealGroupId: source.dealGroupId, complete, eol, batches, rows: rows.length,
+    loaded: loadedSum, unique: uniqueRows.length, buttons, soldOut, uniqueProducts,
+    anonymous, layout, error,
+  };
+}
+
+async function algoliaQuery(client, { page = 0, hitsPerPage = 100, numericFilters = null } = {}) {
+  const result = await client.evalJS(`${ALGOLIA_SOURCE}(${JSON.stringify({ page, hitsPerPage, numericFilters })})`);
+  if (result && result.error) throw new Error(result.error);
+  return result;
+}
+
+async function fetchPriceRange(client, min, max, depth = 0) {
+  if (depth > 12) throw new Error(`Algolia partition too deep at ${min}-${max}`);
+  const first = await algoliaQuery(client, {
+    page: 0, hitsPerPage: 100,
+    numericFilters: [`price.USD.default>=${min}`, `price.USD.default<${max}`],
+  });
+  if (!first.nbHits) return { hits: [], partitions: 0 };
+  if (first.nbHits > 1000) {
+    const mid = (min + max) / 2;
+    const left = await fetchPriceRange(client, min, mid, depth + 1);
+    const right = await fetchPriceRange(client, mid, max, depth + 1);
+    return { hits: [...left.hits, ...right.hits], partitions: left.partitions + right.partitions };
+  }
+  const pages = Math.ceil(first.nbHits / 100);
+  const hits = [...first.hits];
+  for (let p = 1; p < pages; p++) {
+    const result = await algoliaQuery(client, {
+      page: p, hitsPerPage: 100,
+      numericFilters: [`price.USD.default>=${min}`, `price.USD.default<${max}`],
+    });
+    hits.push(...result.hits);
+  }
+  if (hits.length !== first.nbHits) {
+    throw new Error(`Algolia partition ${min}-${max}: expected ${first.nbHits} hits, got ${hits.length}`);
+  }
+  return { hits, partitions: 1 };
+}
+
+async function snapshotCatalog(client, db, runId, opts) {
+  const started = new Date().toISOString();
+  const catalogRunId = insertCatalogRun(db, { runId, indexName: 'LIVE_cp_products' });
+  try {
+    const total = await algoliaQuery(client, { hitsPerPage: 1 });
+    const ranges = [[0, 10000]];
+    const allHits = [];
+    let partitions = 0;
+    for (const [min, max] of ranges) {
+      const result = await fetchPriceRange(client, min, max);
+      allHits.push(...result.hits);
+      partitions += result.partitions;
+    }
+    const unique = new Set(allHits.map(h => String(h.objectID)));
+    const complete = allHits.length === total.nbHits && unique.size === allHits.length;
+    for (const hit of allHits) {
+      const normalized = normalizeCatalogHit(hit);
+      if (opts.keepRaw) normalized.rawJson = JSON.stringify(hit);
+      upsertCatalogItem(db, { catalogRunId, ...normalized });
+    }
+    finishCatalogRun(db, catalogRunId, {
+      nbHits: total.nbHits, partitions, hitsFetched: allHits.length,
+      uniqueObjects: unique.size, complete,
+      error: complete ? null : `expected ${total.nbHits} hits, got ${allHits.length} (${unique.size} unique)`,
+    });
+    return { catalogRunId, nbHits: total.nbHits, hits: allHits.length, unique: unique.size, partitions, complete };
+  } catch (error) {
+    finishCatalogRun(db, catalogRunId, {
+      nbHits: null, partitions: 0, hitsFetched: 0, uniqueObjects: 0, complete: false,
+      error: String(error && error.message || error),
+    });
+    return { catalogRunId, complete: false, error: String(error && error.message || error) };
+  }
+}
+
+async function getFormKey(client, sourceUrl) {
+  let key = await client.evalJS(FORM_KEY_SOURCE + '()');
+  if (!key && sourceUrl) {
+    await client.nav(sourceUrl);
+    await client.wait('settle', 10);
+    key = await client.evalJS(FORM_KEY_SOURCE + '()');
+  }
+  return key;
+}
+
+async function probeItems(client, db, runId, source, sourceRunId, formKey, items, tierKind, opts) {
+  const results = [];
+  const chunkSize = 4;
+  let consecutiveFailures = 0;
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    let batch;
+    try {
+      batch = await client.evalJS(`${PROBE_BATCH_SOURCE}(${JSON.stringify({
+        formKey, paceMs: opts.pace,
+        items: chunk.map(item => ({ productId: item.productId, qty: item.qty, tierKind: item.tierKind || tierKind })),
+      })})`);
+    } catch (error) {
+      batch = chunk.map(item => ({
+        productId: item.productId, qty: item.qty, tierKind: item.tierKind || tierKind,
+        add: { status: 'EVAL_ERROR', message: String(error && error.message || error) },
+        line: null, cartLinesAfter: null,
+      }));
+    }
+    if (!Array.isArray(batch)) {
+      batch = chunk.map(item => ({
+        productId: item.productId, qty: item.qty, tierKind: item.tierKind || tierKind,
+        add: { status: 'EVAL_ERROR', message: 'probe batch returned no array' },
+        line: null, cartLinesAfter: null,
+      }));
+    }
+    for (const result of batch) {
+      const unit = result.line ? toCents(result.line.price) : null;
+      const total = result.line ? toCents(result.line.subtotal) : null;
+      const subtotal = result.totals ? toCents(result.totals['Subtotal']) : null;
+      const success = result.add && result.add.status === 'SUCCESS' && Number.isFinite(unit) && result.cartLinesAfter === 0;
+      insertProbe(db, {
+        runId, sourceRunId, sourceId: source.sourceId, productId: result.productId,
+        qty: result.qty, unitPriceCents: unit, lineTotalCents: total,
+        cartSubtotalCents: subtotal, tierKind: result.tierKind || tierKind, success,
+        error: success ? null : (result.add && result.add.message) || 'probe failed',
+        cartLinesBefore: result.linesBefore, cartLinesAfter: result.cartLinesAfter,
+      });
+      insertCartAction(db, {
+        runId, action: 'probe', productId: result.productId, qty: result.qty,
+        httpStatus: result.add && result.add.httpStatus, resultStatus: success ? 'success' : 'error',
+        message: result.add && result.add.message, unitPriceCents: unit,
+        cartLinesBefore: result.linesBefore, cartLinesAfter: result.cartLinesAfter,
+      });
+      results.push({ ...result, unitPriceCents: unit, success });
+      if (success) consecutiveFailures = 0;
+      else consecutiveFailures++;
+      if (result.cartLinesAfter !== 0) {
+        await client.evalJS(CART_CLEAR_SOURCE + '()');
+      }
+    }
+    log(opts, `  probe ${tierKind} ${Math.min(i + chunk.length, items.length)}/${items.length}`);
+    if (consecutiveFailures >= 8) {
+      log(opts, '  aborting probes after 8 consecutive failures');
+      break;
+    }
+  }
+  return results;
+}
+
+async function runProbes(client, db, runId, sourceResults, opts) {
+  const usable = sourceResults.filter(s => s.complete && s.buttons > 0);
+  if (!usable.length) return { skipped: true, reason: 'no complete source with in-stock items' };
+  const first = usable[0];
+  await client.nav(first.url);
+  await client.wait('settle', 10);
+  await installPageGlobals(client);
+  let formKey = await getFormKey(client, first.url);
+  if (!formKey) return { skipped: true, reason: 'no form_key on the source page' };
+
+  const summary = [];
+  for (const source of usable) {
+    const items = db.prepare(
+      `SELECT product_id AS productId, page_price_cents AS pagePriceCents, max_qty AS maxQty
+       FROM sale_items WHERE source_run_id = ? AND in_stock = 1 ORDER BY position`
+    ).all(source.sourceRunId);
+    const limited = opts.limit > 0 ? items.slice(0, opts.limit) : items;
+    log(opts, `probe source ${source.slug}: ${limited.length} in-stock items`);
+    const qty1 = await probeItems(
+      client, db, runId, source, source.sourceRunId, formKey,
+      limited.map(item => ({ ...item, qty: 1 })), 'qty1', opts,
+    );
+    const ok = qty1.filter(r => r.success).length;
+    const failed = qty1.length - ok;
+
+    let tier = null;
+    if (opts.tier !== 'none' && limited.length >= 2) {
+      const candidates = limited.filter(i => i.pagePriceCents > 0 && (i.maxQty == null || i.maxQty >= 4));
+      const sample = candidates.length >= 2 ? candidates.slice(0, 2) : limited.slice(0, 2);
+      const tierResults = await probeItems(
+        client, db, runId, source, source.sourceRunId, formKey,
+        sample.flatMap(item => [
+          { productId: item.productId, qty: 2, tierKind: 'tier2' },
+          { productId: item.productId, qty: 4, tierKind: 'tier4' },
+        ]),
+        'tier2', opts,
+      );
+      const bases = new Map(limited.map(i => [i.productId, i.pagePriceCents]));
+      const samples = sample.map(item => {
+        const q2 = tierResults.find(r => r.productId === item.productId && r.qty === 2 && r.success);
+        const q4 = tierResults.find(r => r.productId === item.productId && r.qty === 4 && r.success);
+        return {
+          baseCents: bases.get(item.productId),
+          qty2Cents: q2 ? q2.unitPriceCents : null,
+          qty4Cents: q4 ? q4.unitPriceCents : null,
+        };
+      });
+      tier = classifyTier(samples);
+      if (tier.kind === 'fixed') {
+        insertTierRule(db, { sourceRunId: source.sourceRunId, minQty: 2, maxQty: 3, unitPriceCents: tier.qty2Cents, kind: 'fixed', evidence: { samples } });
+        insertTierRule(db, { sourceRunId: source.sourceRunId, minQty: 4, maxQty: null, unitPriceCents: tier.qty4Cents, kind: 'fixed', evidence: { samples } });
+      } else {
+        insertTierRule(db, {
+          sourceRunId: source.sourceRunId, minQty: 2, maxQty: 3, unitPriceCents: null,
+          kind: tier.kind, evidence: { samples, ratios: tier },
+        });
+        insertTierRule(db, {
+          sourceRunId: source.sourceRunId, minQty: 4, maxQty: null, unitPriceCents: null,
+          kind: tier.kind, evidence: { samples, ratios: tier },
+        });
+        if (tier.kind === 'percent' || tier.kind === 'unknown') {
+          log(opts, `  tier is ${tier.kind}; probing every item at qty 2 and 4`);
+          const full = await probeItems(
+            client, db, runId, source, source.sourceRunId, formKey,
+            limited.flatMap(item => [
+              { productId: item.productId, qty: 2, tierKind: 'tier2' },
+              { productId: item.productId, qty: 4, tierKind: 'tier4' },
+            ]),
+            'tier2', opts,
+          );
+          tier.fullProbes = full.length;
+        }
+      }
+    }
+    summary.push({ source: source.slug, qty1: { ok, failed, total: qty1.length }, tier });
+    await client.evalJS(CART_CLEAR_SOURCE + '()');
+  }
+  return { sources: summary };
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const db = openDb(opts.db);
+  const runId = startRun(db, 'collect', VERSION);
+  const client = new BladebroClient({ cwd: process.cwd() }).start();
+  let summary = { ok: false, runId, db: opts.db };
+  try {
+    await client.nav('https://www.cigarpage.com/');
+    await client.wait('settle', 10);
+    const state = await pageState(client);
+    if (state.challenge) throw new Error(`Cloudflare challenge on ${state.url}; solve it in the bladebro window and rerun`);
+    await installPageGlobals(client);
+
+    const discovery = await discoverSources(client, {
+      configPath: opts.discover ? opts.config : null,
+      explicitUrls: opts.urls,
+      hubs: opts.discover ? null : [],
+    });
+    summary.discovery = {
+      sources: discovery.sources.length,
+      rejected: discovery.rejected.length,
+      boundaries: discovery.boundaries,
+    };
+    if (opts.maxSources > 0) discovery.sources = discovery.sources.slice(0, opts.maxSources);
+    if (!discovery.sources.length) throw new Error('no deal sources found; pass --urls or check discovery');
+
+    const sourceResults = [];
+    for (const source of discovery.sources) {
+      log(opts, `source ${source.slug} (${source.dealGroupId})`);
+      const sourceId = upsertSource(db, {
+        url: source.url, title: source.title, discoveredFrom: source.discoveredFrom, active: 1,
+      });
+      source.sourceId = sourceId;
+      const result = await fetchSource(client, db, runId, source, opts);
+      sourceResults.push(result);
+      log(opts, `  ${result.complete ? 'complete' : 'partial'}: ${result.rows} rows, ${result.unique} unique, ${result.soldOut} sold out${result.error ? ` (${result.error})` : ''}`);
+    }
+
+    let catalog = null;
+    if (opts.algolia) {
+      await client.nav('https://www.cigarpage.com/');
+      await client.wait('settle', 10);
+      await installPageGlobals(client);
+      catalog = await snapshotCatalog(client, db, runId, opts);
+      log(opts, `catalog: ${catalog.complete ? 'complete' : 'partial'} ${catalog.hits}/${catalog.nbHits} (${catalog.partitions} partitions)`);
+    }
+
+    let probes = null;
+    if (opts.probe === 'all' && sourceResults.some(s => s.complete && s.buttons > 0)) {
+      probes = await runProbes(client, db, runId, sourceResults, opts);
+    }
+
+    const sourcesComplete = sourceResults.every(s => s.complete);
+    const catalogComplete = !opts.algolia || (catalog && catalog.complete);
+    const probesComplete = opts.probe === 'none' || (probes && !probes.skipped && probes.sources.every(s => s.qty1.failed === 0));
+    const ok = sourcesComplete && catalogComplete && probesComplete;
+    summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
+    finishRun(db, runId, ok ? 'complete' : 'partial', summary);
+    console.log(JSON.stringify(summary, null, 2));
+    process.exitCode = ok ? 0 : 1;
+  } catch (error) {
+    summary = { ...summary, ok: false, status: 'failed', error: String(error && error.message || error) };
+    finishRun(db, runId, 'failed', summary);
+    console.error(`deal-log failed: ${summary.error}`);
+    console.log(JSON.stringify(summary, null, 2));
+    process.exitCode = 1;
+  } finally {
+    try { await client.evalJS(CART_CLEAR_SOURCE + '()'); } catch {}
+    client.stop();
+    db.close();
+  }
+}
+
+main().catch(error => {
+  console.error(error && error.stack || error);
+  process.exit(1);
+});

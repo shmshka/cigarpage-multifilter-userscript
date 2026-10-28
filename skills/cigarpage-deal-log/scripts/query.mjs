@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+// Read-only queries over the deal log. Default output is JSON so an agent can
+// consume it; --table prints a compact human table.
+
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './lib/db.mjs';
+import { money } from './lib/util.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_DB = path.resolve(HERE, '..', '.data', 'cigarpage.sqlite');
+
+function parseArgs(argv) {
+  const [command, ...rest] = argv;
+  const opts = { db: DEFAULT_DB, qty: 1, limit: 20, table: false };
+  for (let i = 0; i < rest.length; i++) {
+    const token = rest[i];
+    if (!token.startsWith('--')) throw new Error(`Unexpected argument: ${token}`);
+    const name = token.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const next = rest[i + 1];
+    if (name === 'table') { opts.table = true; continue; }
+    if (!next || next.startsWith('--')) throw new Error(`Missing value for ${token}`);
+    opts[name] = ['qty', 'limit'].includes(name) ? Number(next) : next;
+    i++;
+  }
+  return { command, opts };
+}
+
+function open(dbPath) {
+  return openDb(dbPath);
+}
+
+function print(rows, opts, columns = null) {
+  if (!opts.table) {
+    console.log(JSON.stringify(rows, null, 2));
+    return;
+  }
+  if (!rows.length) { console.log('(none)'); return; }
+  const cols = columns || Object.keys(rows[0]);
+  console.log(cols.join('\t'));
+  for (const row of rows) console.log(cols.map(c => row[c] ?? '').join('\t'));
+}
+
+function sourceRows(db) {
+  return db.prepare(`
+    SELECT s.id, s.slug, s.url, s.discovered_from, s.last_seen, s.active,
+           sr.deal_group_id, sr.finished_at, sr.rows_parsed, sr.buttons, sr.sold_out, sr.complete
+    FROM sources s
+    LEFT JOIN v_latest_complete_source sr ON sr.source_id = s.id
+    ORDER BY s.last_seen DESC
+  `).all();
+}
+
+function itemRows(db, source) {
+  const base = `
+    SELECT si.product_id, si.name, si.sku, si.pack_label, si.pack_count,
+           si.page_price_cents, si.price_per_cigar_cents, si.in_stock, si.position,
+           si.source_run_id, s.slug, s.url, sr.deal_group_id
+    FROM sale_items si
+    JOIN source_runs sr ON sr.id = si.source_run_id
+    JOIN sources s ON s.id = sr.source_id
+    WHERE sr.complete = 1 AND sr.id = (
+      SELECT MAX(sr2.id) FROM source_runs sr2 WHERE sr2.source_id = sr.source_id AND sr2.complete = 1
+    )`;
+  if (source) {
+    return db.prepare(base + ` AND (s.slug = ? OR s.url LIKE ?) ORDER BY si.position`).all(source, `%${source}%`);
+  }
+  return db.prepare(base + ` ORDER BY s.slug, si.position`).all();
+}
+
+function productSearch(db, text, limit) {
+  const term = `%${text}%`;
+  return db.prepare(`
+    SELECT product_id, sku, name FROM products
+    WHERE name LIKE ? OR sku LIKE ?
+    ORDER BY name LIMIT ?
+  `).all(term, term, limit);
+}
+
+function bestForProduct(db, product, qty) {
+  const probe = db.prepare(`
+    SELECT unit_price_cents, probed_at, source_run_id, tier_kind
+    FROM v_best_price WHERE product_id = ? AND qty = ?
+    ORDER BY unit_price_cents ASC, probed_at DESC LIMIT 1
+  `).get(product.product_id, qty);
+  if (probe) {
+    const source = probe.source_run_id
+      ? db.prepare(`SELECT s.slug FROM source_runs sr JOIN sources s ON s.id = sr.source_id WHERE sr.id = ?`).get(probe.source_run_id)
+      : null;
+    return {
+      ...product, qty, unitPriceCents: probe.unit_price_cents,
+      unitPrice: money(probe.unit_price_cents), basis: 'cart_probe',
+      source: source ? source.slug : null, observedAt: probe.probed_at,
+    };
+  }
+  if (qty === 1) {
+    const page = db.prepare(`
+      SELECT si.page_price_cents, sr.finished_at, s.slug
+      FROM v_sale_items_latest si
+      JOIN source_runs sr ON sr.id = si.source_run_id
+      JOIN sources s ON s.id = sr.source_id
+      WHERE si.product_id = ? ORDER BY sr.finished_at DESC LIMIT 1
+    `).get(product.product_id);
+    if (page && page.page_price_cents != null) {
+      return {
+        ...product, qty, unitPriceCents: page.page_price_cents,
+        unitPrice: money(page.page_price_cents), basis: 'page_price',
+        source: page.slug, observedAt: page.finished_at,
+      };
+    }
+  } else {
+    const rule = db.prepare(`
+      SELECT tr.unit_price_cents, tr.kind, sr.finished_at, s.slug
+      FROM v_sale_items_latest si
+      JOIN source_runs sr ON sr.id = si.source_run_id
+      JOIN sources s ON s.id = sr.source_id
+      JOIN tier_rules tr ON tr.source_run_id = sr.id
+      WHERE si.product_id = ? AND tr.kind = 'fixed'
+        AND tr.min_qty <= ? AND (tr.max_qty IS NULL OR ? <= tr.max_qty)
+      ORDER BY sr.finished_at DESC LIMIT 1
+    `).get(product.product_id, qty, qty);
+    if (rule && rule.unit_price_cents != null) {
+      return {
+        ...product, qty, unitPriceCents: rule.unit_price_cents,
+        unitPrice: money(rule.unit_price_cents), basis: 'tier_rule_fixed',
+        source: rule.slug, observedAt: rule.finished_at,
+      };
+    }
+  }
+  return {
+    ...product, qty, unitPriceCents: null, unitPrice: null,
+    basis: 'no_observation', source: null, observedAt: null,
+  };
+}
+
+function history(db, productId) {
+  const rows = db.prepare(`
+    SELECT channel, qty, unit_price_cents, source, observed_at
+    FROM v_price_history WHERE product_id = ? ORDER BY observed_at DESC
+  `).all(productId);
+  const catalog = db.prepare(`
+    SELECT 'catalog' AS channel, NULL AS qty, price_cents AS unit_price_cents,
+           NULL AS source, NULL AS observed_at, name, url
+    FROM v_catalog_latest WHERE product_id = ? ORDER BY price_cents
+  `).all(productId);
+  return [...rows, ...catalog].map(r => ({
+    ...r, unitPrice: money(r.unit_price_cents),
+  }));
+}
+
+function main() {
+  const { command, opts } = parseArgs(process.argv.slice(2));
+  const db = open(opts.db);
+  try {
+    switch (command) {
+      case 'sources':
+        print(sourceRows(db), opts, ['slug', 'deal_group_id', 'last_seen', 'active', 'rows_parsed', 'buttons', 'sold_out', 'complete']);
+        break;
+      case 'runs': {
+        const rows = db.prepare('SELECT id, started_at, finished_at, mode, status, summary_json FROM runs ORDER BY id DESC LIMIT ?').all(opts.limit);
+        print(rows, opts, ['id', 'started_at', 'finished_at', 'mode', 'status']);
+        break;
+      }
+      case 'items':
+        if (!opts.source) throw new Error('items requires --source <slug-or-url>');
+        print(itemRows(db, opts.source), opts, ['name', 'sku', 'pack_label', 'page_price_cents', 'price_per_cigar_cents', 'in_stock', 'position']);
+        break;
+      case 'best': {
+        if (!opts.name) throw new Error('best requires --name <text>');
+        const products = productSearch(db, opts.name, opts.limit);
+        const rows = products.map(p => bestForProduct(db, p, opts.qty));
+        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'basis', 'source', 'observedAt']);
+        break;
+      }
+      case 'history':
+        if (!opts.productId) throw new Error('history requires --product-id <id>');
+        print(history(db, Number(opts.productId)), opts, ['channel', 'qty', 'unitPrice', 'source', 'observed_at']);
+        break;
+      case 'catalog': {
+        if (!opts.name) throw new Error('catalog requires --name <text>');
+        const term = `%${opts.name}%`;
+        const rows = db.prepare(`
+          SELECT object_id, name, url, price_cents, price_max_cents, in_stock, categories_json
+          FROM v_catalog_latest WHERE name LIKE ? ORDER BY price_cents LIMIT ?
+        `).all(term, opts.limit);
+        print(rows, opts, ['object_id', 'name', 'price_cents', 'price_max_cents', 'in_stock']);
+        break;
+      }
+      default:
+        console.error('Commands: sources | runs | items --source <slug> | best --name <text> [--qty N] | history --product-id <id> | catalog --name <text>');
+        process.exitCode = 2;
+    }
+  } finally {
+    db.close();
+  }
+}
+
+main();

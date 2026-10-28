@@ -27,8 +27,12 @@ function parseRows(html) {
         if (value) return value;
       }
     }
-    const text = clean(node.innerText);
-    const match = text.match(/(\d+)\s*[- ]?\s*(?:PACK|PK)\b/i) || text.match(/(\d+)\s+CIGARS?\b/i);
+    const nameText = clean(
+      node.querySelector('.cigar-alt-name')?.innerText ||
+      node.querySelector('.item-name')?.innerText ||
+      ''
+    );
+    const match = nameText.match(/(\d+)\s*[- ]?\s*(?:cigars?|pack|pk)\b/i);
     return match ? match[0] : null;
   }
   function maxQty(node) {
@@ -40,7 +44,7 @@ function parseRows(html) {
     const btn = node.querySelector('button.addToCart');
     const prod = node.querySelector('[data-productid]');
     const id = attr(btn, 'data-productid') || attr(prod, 'data-productid');
-    if (!id) { missingId++; return; }
+    if (!id) missingId++;
     const name = clean(
       node.querySelector('.cigar-alt-name')?.innerText ||
       node.querySelector('.item-name')?.innerText ||
@@ -50,14 +54,16 @@ function parseRows(html) {
     const popContent = attr(pop, 'data-content') || '';
     const popSku = popContent.match(/SKU:\s*<\/b>\s*([^<]+)/i) || popContent.match(/SKU:\s*([A-Za-z0-9-]+)/i);
     const sku = attr(btn, 'data-productsku') || (popSku ? clean(popSku[1]) : null);
+    const priceTexts = [...node.querySelectorAll('.price')]
+      .map(el => clean(el.innerText)).filter(Boolean);
     const price = attr(btn, 'data-productprice') ||
-      clean(node.querySelector('.price')?.innerText) ||
-      clean(node.innerText.match(/Special Price:\s*\$[\d,.]+/i)?.[0] || '');
+      priceTexts.find(text => /\$\s*[\d]/.test(text)) ||
+      clean(node.innerText.match(/Special Price:?\s*\$[\d,.]+/i)?.[0] || '');
     const soldOut = /sold out|out of stock/i.test(clean(node.innerText)) || !btn;
     const text = clean(node.innerText);
     const msrpMatch = text.match(/MSRP\s*\$?([\d,.]+)/i);
     rows.push({
-      productId: Number(id),
+      productId: id ? Number(id) : null,
       sku,
       name,
       pagePrice: price,
@@ -71,12 +77,11 @@ function parseRows(html) {
 
   for (const tr of doc.querySelectorAll('tr')) {
     if (tr.querySelector('th')) continue;
-    if (!tr.querySelector('button.addToCart') && !tr.querySelector('[data-productid]')) continue;
+    if (!tr.querySelector('button.addToCart') && !tr.querySelector('[data-productid]') && !tr.querySelector('.cigar-alt-name')) continue;
     tables++;
     parseNode(tr);
   }
   for (const card of doc.querySelectorAll('.default-item, .productGridItem, .grid-item')) {
-    if (!card.querySelector('button.addToCart') && !card.querySelector('[data-productid]')) continue;
     grids++;
     parseNode(card);
   }
@@ -151,10 +156,12 @@ function cartRead() {
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const lines = [...doc.querySelectorAll('#shopping-cart-table tbody tr')].map(tr => {
         const remove = tr.querySelector('.btn-remove');
+        const prices = [...tr.querySelectorAll('.cart-price .price')].map(el => String(el.textContent || '').trim());
         return {
           name: String(tr.querySelector('.cart-product-name')?.textContent || '').replace(/\s+/g, ' ').trim(),
           sku: remove ? remove.getAttribute('data-productsku') : null,
-          price: String(tr.querySelector('.cart-price .price')?.textContent || '').replace(/\s+/g, ' ').trim(),
+          price: prices[0] || null,
+          subtotal: prices.length > 1 ? prices[prices.length - 1] : null,
           qty: tr.querySelector('input.qty') ? tr.querySelector('input.qty').value : null,
           removeHref: remove ? remove.getAttribute('href') : null,
         };
@@ -178,10 +185,12 @@ function cartClear() {
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const lines = [...doc.querySelectorAll('#shopping-cart-table tbody tr')].map(tr => {
         const remove = tr.querySelector('.btn-remove');
+        const prices = [...tr.querySelectorAll('.cart-price .price')].map(el => String(el.textContent || '').trim());
         return {
           name: String(tr.querySelector('.cart-product-name')?.textContent || '').replace(/\s+/g, ' ').trim(),
           sku: remove ? remove.getAttribute('data-productsku') : null,
-          price: String(tr.querySelector('.cart-price .price')?.textContent || '').replace(/\s+/g, ' ').trim(),
+          price: prices[0] || null,
+          subtotal: prices.length > 1 ? prices[prices.length - 1] : null,
           qty: tr.querySelector('input.qty') ? tr.querySelector('input.qty').value : null,
           removeHref: remove ? remove.getAttribute('href') : null,
         };
@@ -241,10 +250,120 @@ function cartAdd(params) {
   });
 }
 
-function firstBatchHash() {
-  const row = document.querySelector('table.cigar-grid tbody tr, .default-item');
-  if (!row) return null;
-  return row.outerHTML;
+async function listHubLinks(urls) {
+  const found = new Map();
+  for (const hub of urls) {
+    try {
+      const res = await fetch(hub, { credentials: 'same-origin', redirect: 'follow' });
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      for (const a of doc.querySelectorAll('a[href]')) {
+        const href = a.href;
+        if (!href || !href.startsWith('https://www.cigarpage.com/')) continue;
+        const u = new URL(href);
+        const path = u.pathname;
+        const isDealExtension = /\.html?$/.test(path) || /easteregg/i.test(path);
+        if (!isDealExtension) continue;
+        if (/\/(customer|checkout|catalog|media|js|skin|brands|samplers|humidors|other|cigars|contact|page-plus|rewardpoints)\b/.test(path)) continue;
+        const clean = u.origin + u.pathname;
+        if (found.has(clean)) continue;
+        found.set(clean, {
+          url: clean,
+          text: String(a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+          hub: res.url,
+        });
+      }
+    } catch {}
+  }
+  return [...found.values()];
+}
+
+async function loadBatch(params) {
+  const res = await fetch('/grouped_loader/ajax/getItems/', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    },
+    body: new URLSearchParams({
+      product_id: String(params.dealGroupId),
+      deal_salable: '1',
+      preview: '0',
+      counter: String(params.counter),
+    }).toString(),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!json) {
+    window.__dealBatch = { rows: [], stats: {} };
+    return { httpStatus: res.status, status: 'HTML', rows: 0, eol: true, loadedCount: 0, message: text.slice(0, 200) };
+  }
+  if (!json.html) {
+    window.__dealBatch = { rows: [], stats: {} };
+    return {
+      httpStatus: res.status,
+      status: json.status || 'empty',
+      rows: 0,
+      eol: true,
+      loadedCount: json.loadedCount == null ? 0 : json.loadedCount,
+      message: json.message || '',
+    };
+  }
+  if (!window.__parseDealRows) {
+    return { httpStatus: res.status, status: 'NO_PARSER', rows: 0, eol: true, loadedCount: 0, message: 'parser not installed' };
+  }
+  const parsed = window.__parseDealRows(json.html);
+  window.__dealBatch = parsed;
+  return {
+    httpStatus: res.status,
+    status: json.status,
+    rows: parsed.rows.length,
+    eol: Boolean(json.eol),
+    loadedCount: json.loadedCount == null ? parsed.rows.length : json.loadedCount,
+    stats: parsed.stats,
+    message: json.message || '',
+  };
+}
+
+async function probeBatch(params) {
+  const results = [];
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (const item of params.items) {
+    let before = await window.__cartRead();
+    if (before.lines.length) {
+      await window.__cartClear();
+      before = await window.__cartRead();
+    }
+    const add = await window.__cartAdd({
+      formKey: params.formKey,
+      productId: item.productId,
+      qty: item.qty,
+    });
+    const after = await window.__cartRead();
+    const line = after.lines[0] || null;
+    const result = {
+      productId: item.productId,
+      qty: item.qty,
+      tierKind: item.tierKind,
+      add,
+      line,
+      linesBefore: before.lines.length,
+      linesAfter: after.lines.length,
+      totals: after.totals,
+    };
+    if (line && line.removeHref) {
+      await fetch(line.removeHref, { credentials: 'same-origin' });
+    } else if (after.lines.length) {
+      await window.__cartClear();
+    }
+    const finalState = await window.__cartRead();
+    result.cartLinesAfter = finalState.lines.length;
+    results.push(result);
+    await sleep(params.paceMs || 300);
+  }
+  return results;
 }
 
 export const PARSE_ROWS_SOURCE = `(${parseRows})`;
@@ -254,3 +373,6 @@ export const FORM_KEY_SOURCE = `(${formKey})`;
 export const CART_READ_SOURCE = `(${cartRead})`;
 export const CART_CLEAR_SOURCE = `(${cartClear})`;
 export const CART_ADD_SOURCE = `(${cartAdd})`;
+export const LIST_LINKS_SOURCE = `(${listHubLinks})`;
+export const LOAD_BATCH_SOURCE = `(${loadBatch})`;
+export const PROBE_BATCH_SOURCE = `(${probeBatch})`;

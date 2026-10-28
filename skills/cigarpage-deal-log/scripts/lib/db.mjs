@@ -9,16 +9,44 @@ import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'schema.sql');
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 3;
+
+const VIEWS = [
+  'v_price_history', 'v_catalog_latest', 'v_best_price', 'v_probe_latest',
+  'v_sale_items_latest', 'v_latest_complete_catalog', 'v_latest_complete_source',
+];
 
 function migrate(db) {
   const row = db.prepare('PRAGMA user_version').get();
   const version = Number(row.user_version || 0);
   if (version === SCHEMA_VERSION) return;
-  if (version !== 0) {
+  if (version === 0) {
+    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+  } else if (version === 1 || version === 2) {
+    // v3: anonymous grid items (no product id) get a row_key; source_runs
+    // records their count. Rebuild sale_items while keeping history.
+    db.exec('PRAGMA foreign_keys = OFF');
+    for (const view of VIEWS) db.exec(`DROP VIEW IF EXISTS ${view}`);
+    db.exec('ALTER TABLE sale_items RENAME TO sale_items_old');
+    db.exec('ALTER TABLE source_runs ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
+    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+    db.exec(`
+      INSERT INTO sale_items (
+        id, source_run_id, position, product_id, row_key, sku, name, pack_label,
+        pack_count, page_price_cents, msrp_cents, price_per_cigar_cents, in_stock,
+        max_qty, raw_json
+      )
+      SELECT
+        id, source_run_id, position, product_id, 'id:' || product_id, sku, name,
+        pack_label, pack_count, page_price_cents, msrp_cents, price_per_cigar_cents,
+        in_stock, max_qty, raw_json
+      FROM sale_items_old
+    `);
+    db.exec('DROP TABLE sale_items_old');
+    db.exec('PRAGMA foreign_keys = ON');
+  } else {
     throw new Error(`Unsupported deal-log schema version ${version}; expected ${SCHEMA_VERSION}`);
   }
-  db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 }
 
@@ -95,7 +123,7 @@ export function finishSourceRun(db, sourceRunId, fields) {
     `UPDATE source_runs SET
        final_url = ?, http_status = ?, title = ?, deal_group_id = ?, deal_code = ?,
        layout = ?, eol = ?, batches = ?, rows_loaded = ?, rows_parsed = ?,
-       buttons = ?, sold_out = ?, unique_products = ?, complete = ?, error = ?,
+       buttons = ?, sold_out = ?, unique_products = ?, anonymous = ?, complete = ?, error = ?,
        finished_at = ?
      WHERE id = ?`
   ).run(
@@ -112,6 +140,7 @@ export function finishSourceRun(db, sourceRunId, fields) {
     fields.buttons ?? 0,
     fields.soldOut ?? 0,
     fields.uniqueProducts ?? 0,
+    fields.anonymous ?? 0,
     fields.complete ? 1 : 0,
     fields.error ?? null,
     nowIso(),
@@ -147,21 +176,23 @@ export function upsertProduct(db, { productId, sku = null, name = null, url = nu
 }
 
 export function upsertSaleItem(db, fields) {
+  if (!fields.rowKey) throw new Error('upsertSaleItem requires rowKey');
   db.prepare(
     `INSERT INTO sale_items (
-       source_run_id, position, product_id, sku, name, pack_label, pack_count,
+       source_run_id, position, product_id, row_key, sku, name, pack_label, pack_count,
        page_price_cents, msrp_cents, price_per_cigar_cents, in_stock, max_qty, raw_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(source_run_id, product_id) DO UPDATE SET
-       position = excluded.position, sku = excluded.sku, name = excluded.name,
-       pack_label = excluded.pack_label, pack_count = excluded.pack_count,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(source_run_id, row_key) DO UPDATE SET
+       position = excluded.position, product_id = excluded.product_id, sku = excluded.sku,
+       name = excluded.name, pack_label = excluded.pack_label, pack_count = excluded.pack_count,
        page_price_cents = excluded.page_price_cents, msrp_cents = excluded.msrp_cents,
        price_per_cigar_cents = excluded.price_per_cigar_cents, in_stock = excluded.in_stock,
        max_qty = excluded.max_qty, raw_json = excluded.raw_json`
   ).run(
     fields.sourceRunId,
     fields.position ?? null,
-    fields.productId,
+    fields.productId ?? null,
+    fields.rowKey,
     fields.sku ?? null,
     fields.name ?? null,
     fields.packLabel ?? null,

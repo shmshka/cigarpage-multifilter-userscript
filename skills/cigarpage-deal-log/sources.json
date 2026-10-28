@@ -1,0 +1,12 @@
+{
+  "hubs": [
+    "https://www.cigarpage.com/",
+    "https://www.cigarpage.com/deals"
+  ],
+  "manual": [
+    {
+      "url": "https://www.cigarpage.com/cigar-refuge-cigar-deals.html",
+      "label": "Cigar Refuge partner page (not linked from the hubs as of 2026-10-28)"
+    }
+  ]
+}

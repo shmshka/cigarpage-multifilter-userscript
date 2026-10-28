@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS source_runs (
   buttons         INTEGER NOT NULL DEFAULT 0,
   sold_out        INTEGER NOT NULL DEFAULT 0,
   unique_products INTEGER NOT NULL DEFAULT 0,
+  anonymous       INTEGER NOT NULL DEFAULT 0,
   complete        INTEGER NOT NULL DEFAULT 0 CHECK (complete IN (0, 1)),
   error           TEXT,
   started_at      TEXT NOT NULL,
@@ -82,7 +83,8 @@ CREATE TABLE IF NOT EXISTS sale_items (
   id                   INTEGER PRIMARY KEY,
   source_run_id        INTEGER NOT NULL REFERENCES source_runs(id) ON DELETE CASCADE,
   position             INTEGER,
-  product_id           INTEGER NOT NULL REFERENCES products(product_id) ON DELETE CASCADE,
+  product_id           INTEGER REFERENCES products(product_id) ON DELETE CASCADE,
+  row_key              TEXT NOT NULL,
   sku                  TEXT,
   name                 TEXT,
   pack_label           TEXT,
@@ -93,7 +95,7 @@ CREATE TABLE IF NOT EXISTS sale_items (
   in_stock             INTEGER NOT NULL DEFAULT 1 CHECK (in_stock IN (0, 1)),
   max_qty              INTEGER,
   raw_json             TEXT,
-  UNIQUE(source_run_id, product_id)
+  UNIQUE(source_run_id, row_key)
 );
 
 CREATE TABLE IF NOT EXISTS price_probes (
@@ -283,6 +285,6 @@ SELECT
   pp.probed_at
 FROM price_probes pp
 LEFT JOIN source_runs sr ON sr.id = pp.source_run_id
-LEFT JOIN sources s ON s.id = pp.source_id
+LEFT JOIN sources s ON s.id = COALESCE(pp.source_id, sr.source_id)
 JOIN products p ON p.product_id = pp.product_id
 WHERE pp.success = 1 AND pp.unit_price_cents IS NOT NULL;

@@ -4,12 +4,13 @@
 import { toCents } from './util.mjs';
 
 const PACK_RE = /(\d+)\s*(?:-|\s)?(?:pack|pk|cigars?|count|ct)\b/i;
+const CIGAR_HYPHEN_RE = /(\d+)\s*-\s*cigars?\b/i;
 
 export function packCount(label) {
   if (!label) return null;
   const text = String(label);
   const boxed = text.match(/(?:box|pack|bundle|carton)\s+of\s+(\d+)/i);
-  const match = boxed || text.match(PACK_RE);
+  const match = boxed || text.match(PACK_RE) || text.match(CIGAR_HYPHEN_RE);
   if (!match) return null;
   const n = Number.parseInt(match[1], 10);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -24,10 +25,11 @@ export function parsePriceCents(value) {
 // path uses the same money and pack rules.
 export function normalizeSaleRow(row, position) {
   const priceCents = parsePriceCents(row.pagePrice);
-  const count = packCount(row.packLabel);
+  const count = packCount(row.packLabel) ?? packCount(row.name);
+  const productId = Number(row.productId);
   return {
     position,
-    productId: Number(row.productId),
+    productId: Number.isFinite(productId) && productId > 0 ? productId : null,
     sku: row.sku || null,
     name: row.name || null,
     packLabel: row.packLabel || null,

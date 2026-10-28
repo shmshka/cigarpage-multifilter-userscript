@@ -15,7 +15,7 @@ function seed(db, { complete = 1, price = 2500, sourceSuffix = '' } = {}) {
   });
   upsertProduct(db, { productId: 111, sku: 'K5-TEST', name: 'Test Toro 5pk', url: null });
   upsertSaleItem(db, {
-    sourceRunId, position: 1, productId: 111, sku: 'K5-TEST', name: 'Test Toro 5pk',
+    sourceRunId, position: 1, productId: 111, rowKey: 'id:111', sku: 'K5-TEST', name: 'Test Toro 5pk',
     packLabel: '5-PACK', packCount: 5, pagePriceCents: 2500, inStock: 1,
   });
   finishSourceRun(db, sourceRunId, {
@@ -33,7 +33,7 @@ function seed(db, { complete = 1, price = 2500, sourceSuffix = '' } = {}) {
 
 test('migrates an in-memory database', () => {
   const db = openDb(':memory:');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sale_items'").get());
 });
 

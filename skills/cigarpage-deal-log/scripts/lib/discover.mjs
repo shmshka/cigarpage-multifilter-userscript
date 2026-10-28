@@ -1,0 +1,109 @@
+// Finds active sale pages from the public hubs and the manual list. The
+// product sitemap is deliberately not used: it contains product pages, not
+// deal pages, and none of the active sales appeared in it.
+//
+// Discovery is bounded by the configured hubs. The skill documents that
+// boundary instead of claiming every email-only page is covered.
+
+import { readFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { LIST_LINKS_SOURCE, PAGE_INFO_SOURCE } from './page-scripts.mjs';
+import { normalizeUrl, slugFromUrl } from './util.mjs';
+
+export const DEFAULT_HUBS = [
+  'https://www.cigarpage.com/',
+  'https://www.cigarpage.com/deals',
+];
+
+export function loadSourcesConfig(configPath) {
+  if (!configPath || !existsSync(configPath)) return { hubs: DEFAULT_HUBS, manual: [] };
+  const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  return {
+    hubs: Array.isArray(parsed.hubs) && parsed.hubs.length ? parsed.hubs : DEFAULT_HUBS,
+    manual: Array.isArray(parsed.manual) ? parsed.manual : [],
+  };
+}
+
+function manualEntry(entry) {
+  if (typeof entry === 'string') return { url: entry, label: null };
+  if (!entry || !entry.url) return null;
+  return { url: entry.url, label: entry.label || null };
+}
+
+export async function discoverSources(client, {
+  configPath = null,
+  explicitUrls = [],
+  hubs = null,
+} = {}) {
+  const config = loadSourcesConfig(configPath);
+  const candidates = new Map();
+
+  const add = (rawUrl, discoveredFrom, label = null) => {
+    let url;
+    try { url = normalizeUrl(rawUrl); } catch { return; }
+    if (candidates.has(url)) return;
+    candidates.set(url, { url, discoveredFrom, label });
+  };
+
+  for (const url of explicitUrls) add(url, 'urls');
+  for (const entry of config.manual.map(manualEntry).filter(Boolean)) add(entry.url, 'manual', entry.label);
+
+  const hubList = hubs || config.hubs;
+  const linkResults = await client.evalJS(`${LIST_LINKS_SOURCE}(${JSON.stringify(hubList)})`);
+  const hubByFinal = new Map();
+  for (const link of Array.isArray(linkResults) ? linkResults : []) {
+    const fromDeals = /\/deals\b/i.test(link.hub || '');
+    add(link.url, fromDeals ? 'deals' : 'homepage', link.text || null);
+    hubByFinal.set(link.url, link.hub);
+  }
+
+  const sources = [];
+  const rejected = [];
+  const seenGroups = new Map();
+  for (const candidate of candidates.values()) {
+    let info;
+    try {
+      info = await client.evalJS(`${PAGE_INFO_SOURCE}(${JSON.stringify(candidate.url)})`);
+    } catch (error) {
+      rejected.push({ url: candidate.url, reason: String(error && error.message || error) });
+      continue;
+    }
+    if (!info || !info.dealGroupId) {
+      rejected.push({
+        url: candidate.url,
+        status: info && info.status,
+        title: info && info.title,
+        reason: 'no GroupedLoader.init deal group',
+      });
+      continue;
+    }
+    const finalUrl = normalizeUrl(info.finalUrl || candidate.url);
+    const groupId = String(info.dealGroupId);
+    if (seenGroups.has(groupId)) {
+      rejected.push({ url: candidate.url, reason: `same deal group as ${seenGroups.get(groupId)}` });
+      continue;
+    }
+    seenGroups.set(groupId, finalUrl);
+    sources.push({
+      url: finalUrl,
+      requestedUrl: candidate.url,
+      slug: slugFromUrl(finalUrl),
+      title: info.title || null,
+      dealGroupId: groupId,
+      dealCode: info.dealCode || null,
+      discoveredFrom: candidate.discoveredFrom,
+      label: candidate.label,
+    });
+  }
+
+  return {
+    sources,
+    rejected,
+    hubs: hubList,
+    boundaries: {
+      hubs: hubList,
+      manual: config.manual.length,
+      note: 'Only pages reachable from these hubs plus the manual list are discovered.',
+    },
+  };
+}
