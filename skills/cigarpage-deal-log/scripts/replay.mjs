@@ -42,6 +42,7 @@ function resolveItems(db, opts) {
     FROM v_sale_items_latest si
     JOIN sources s ON s.id = si.source_id
     WHERE (s.slug = ? OR s.url LIKE ?) AND si.in_stock = 1
+      AND si.product_id IS NOT NULL
     ORDER BY si.position LIMIT ?
   `).all(opts.source, `%${opts.source}%`, Math.min(opts.sample || 10, MAX_BULK));
   return rows.map(r => ({ productId: r.productId, qty: opts.qty || 1 }));

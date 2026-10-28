@@ -108,6 +108,20 @@ function bestForProduct(db, product, qty) {
         source: page.slug, observedAt: page.finished_at,
       };
     }
+    const catalog = db.prepare(`
+      SELECT ci.price_cents, cr.finished_at
+      FROM v_catalog_latest ci
+      JOIN catalog_runs cr ON cr.id = ci.catalog_run_id
+      WHERE ci.product_id = ? AND ci.price_cents IS NOT NULL
+      ORDER BY ci.price_cents LIMIT 1
+    `).get(product.product_id);
+    if (catalog) {
+      return {
+        ...product, qty, unitPriceCents: catalog.price_cents,
+        unitPrice: money(catalog.price_cents), basis: 'catalog_min',
+        source: 'algolia', observedAt: catalog.finished_at,
+      };
+    }
   } else {
     const rule = db.prepare(`
       SELECT tr.unit_price_cents, tr.kind, sr.finished_at, s.slug

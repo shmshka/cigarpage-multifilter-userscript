@@ -286,6 +286,12 @@ async function snapshotCatalog(client, db, runId, opts) {
     for (const hit of allHits) {
       const normalized = normalizeCatalogHit(hit);
       if (opts.keepRaw) normalized.rawJson = JSON.stringify(hit);
+      if (normalized.productId) {
+        upsertProduct(db, {
+          productId: normalized.productId, sku: null, name: normalized.name,
+          url: normalized.url,
+        });
+      }
       upsertCatalogItem(db, { catalogRunId, ...normalized });
     }
     finishCatalogRun(db, catalogRunId, {
@@ -387,10 +393,12 @@ async function runProbes(client, db, runId, sourceResults, opts) {
   for (const source of usable) {
     const items = db.prepare(
       `SELECT product_id AS productId, page_price_cents AS pagePriceCents, max_qty AS maxQty
-       FROM sale_items WHERE source_run_id = ? AND in_stock = 1 ORDER BY position`
+       FROM sale_items WHERE source_run_id = ? AND in_stock = 1
+         AND product_id IS NOT NULL ORDER BY position`
     ).all(source.sourceRunId);
     const limited = opts.limit > 0 ? items.slice(0, opts.limit) : items;
-    log(opts, `probe source ${source.slug}: ${limited.length} in-stock items`);
+    const isLimited = limited.length < items.length;
+    log(opts, `probe source ${source.slug}: ${limited.length} in-stock items${isLimited ? ' (limited smoke run)' : ''}`);
     const qty1 = await probeItems(
       client, db, runId, source, source.sourceRunId, formKey,
       limited.map(item => ({ ...item, qty: 1 })), 'qty1', opts,
@@ -410,17 +418,18 @@ async function runProbes(client, db, runId, sourceResults, opts) {
         ]),
         'tier2', opts,
       );
-      const bases = new Map(limited.map(i => [i.productId, i.pagePriceCents]));
+      const qty1ByProduct = new Map(qty1.map(r => [r.productId, r.unitPriceCents]));
       const samples = sample.map(item => {
         const q2 = tierResults.find(r => r.productId === item.productId && r.qty === 2 && r.success);
         const q4 = tierResults.find(r => r.productId === item.productId && r.qty === 4 && r.success);
         return {
-          baseCents: bases.get(item.productId),
+          baseCents: qty1ByProduct.get(item.productId) || item.pagePriceCents,
           qty2Cents: q2 ? q2.unitPriceCents : null,
           qty4Cents: q4 ? q4.unitPriceCents : null,
         };
       });
       tier = classifyTier(samples);
+      tier.failed = tierResults.filter(r => !r.success).length;
       if (tier.kind === 'fixed') {
         insertTierRule(db, { sourceRunId: source.sourceRunId, minQty: 2, maxQty: 3, unitPriceCents: tier.qty2Cents, kind: 'fixed', evidence: { samples } });
         insertTierRule(db, { sourceRunId: source.sourceRunId, minQty: 4, maxQty: null, unitPriceCents: tier.qty4Cents, kind: 'fixed', evidence: { samples } });
@@ -444,10 +453,11 @@ async function runProbes(client, db, runId, sourceResults, opts) {
             'tier2', opts,
           );
           tier.fullProbes = full.length;
+          tier.fullFailed = full.filter(r => !r.success).length;
         }
       }
     }
-    summary.push({ source: source.slug, qty1: { ok, failed, total: qty1.length }, tier });
+    summary.push({ source: source.slug, limited: isLimited, qty1: { ok, failed, total: qty1.length }, tier });
     await client.evalJS(CART_CLEAR_SOURCE + '()');
   }
   return { sources: summary };
@@ -507,7 +517,11 @@ async function main() {
 
     const sourcesComplete = sourceResults.every(s => s.complete);
     const catalogComplete = !opts.algolia || (catalog && catalog.complete);
-    const probesComplete = opts.probe === 'none' || (probes && !probes.skipped && probes.sources.every(s => s.qty1.failed === 0));
+    const probesComplete = opts.probe === 'none' || (probes && !probes.skipped && probes.sources.every(s => {
+      if (s.limited || s.qty1.failed !== 0) return false;
+      if (!s.tier || s.tier.kind === 'fixed') return true;
+      return (s.tier.fullFailed || 0) === 0;
+    }));
     const ok = sourcesComplete && catalogComplete && probesComplete;
     summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
     finishRun(db, runId, ok ? 'complete' : 'partial', summary);

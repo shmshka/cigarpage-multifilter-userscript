@@ -1,0 +1,165 @@
+# CigarPage site mechanics
+
+Verified against the live site on 2026-10-28. Re-verify when the storefront
+changes.
+
+## Sale pages and deal groups
+
+A sale page is a CigarPage page whose HTML contains:
+
+```js
+GroupedLoader.init(
+  'https://www.cigarpage.com/grouped_loader/ajax/getItems/',
+  '232082',
+  { itemType: 'cigar', delay: 1, preview: 0, maxTry: 5 }
+);
+```
+
+The second argument is the **deal group ID**. It is the durable key: a page can
+return 404 while the group still returns its rows. Example: group `213730` from
+`toro-fiver-catnip-action.html` still returned 206 rows after the page was gone.
+
+Sale pages are not product pages. `GroupedLoader.init` is the reliable marker;
+a regular product page does not have it.
+
+## Loader
+
+```
+POST https://www.cigarpage.com/grouped_loader/ajax/getItems/
+Content-Type: application/x-www-form-urlencoded; charset=UTF-8
+X-Requested-With: XMLHttpRequest
+
+product_id=<deal group id>&deal_salable=1&preview=0&counter=<n>
+```
+
+Response:
+
+```json
+{
+  "status": "items",
+  "html": "<tr>… or <div class=\"default-item\">…",
+  "loadedCount": 100,
+  "eol": false
+}
+```
+
+- About 100 rows per batch; the last batch can be smaller.
+- `eol: true` ends the scan; an extra counter usually returns empty HTML.
+- Invalid group: `{"status":"failed","message":"Invalid Product."}`.
+- `deal_salable` controls the deal HTML, not whether the deal is live. Ended
+  groups can still return `1`.
+- `preview=1` does not change the listing; it only disables the page's Add
+  button client-side. Do not use it for collection.
+- Fetch counters manually. Do not trust the page's auto-loader: a failed batch
+  can advance its counter and still end with `eol: true`.
+- Retry the **same** counter on 403/429/HTML. Never advance on error.
+- Reconcile `sum(loadedCount) == rows_parsed == unique row keys` and
+  `buttons + sold_out == rows_parsed`.
+- Re-read counter 0 after the scan. If its hash changed, the listing changed
+  mid-run; mark the source partial rather than merging two states.
+
+## Row layouts
+
+Two layouts share the same product fields.
+
+### Table rows
+
+```html
+<tr>
+  <div class="cigar-alt-name">Name</div>
+  <div class="cigar-attr-row">
+    <span class="cigar-attr-label">Pack</span>
+    <span class="cigar-attr-value">5-PACK</span>
+  </div>
+  <button class="addToCart"
+          data-productid="143887"
+          data-productsku="K5-SOG6050"
+          data-productname="Name"
+          data-productprice="25.00">Add</button>
+  <!-- sold out: no button; data-productid on .prodDetailsBtn -->
+</tr>
+```
+
+### Grid cards
+
+```html
+<div class="default-item">
+  <div class="item-name">Name</div>
+  <div class="price">Special Price</div>
+  <span class="price">$35.00</span>
+  <select name="super_group[228705]" data-productid="228705">…</select>
+  <button data-productid="228705" class="addToCart">Add</button>
+</div>
+```
+
+- In grid cards the price is often the **second** `.price` element; the first
+  can be the literal text "Special Price".
+- Some grid cards are sold out and carry **no product ID** at all (only a
+  `.popoverBtn` with `SKU:` in `data-content`). Store them with a `row_key`
+  (`sku:<sku>` or `pos:<n>`); they are history, not replayable.
+- Table sold-out rows normally expose the product ID on
+  `.prodDetailsBtn[data-productid]` and the SKU inside
+  `.popoverBtn[data-content]` as `SKU:</b> …`.
+- The displayed pack label is not the number of cigars in every case. Parse
+  `10-Cigar`, `5-PACK`, `BOX OF 20`, etc.; never derive a pack count from the
+  "Earn N Cigar Points" text.
+
+## Cart
+
+```
+POST https://www.cigarpage.com/coreoverrides/checkout_cart/add/add
+Content-Type: application/x-www-form-urlencoded; charset=UTF-8
+X-Requested-With: XMLHttpRequest
+
+form_key=<page form key>&product=<numeric id>&related_product=&qty=1&isAjax=1
+```
+
+- Success: JSON `{"status":"SUCCESS", …}`.
+- Sold out: `{"status":"ERROR","message":"This product is currently out of stock."}`.
+- Unknown product: `{"status":"ERROR","message":"The product could not be found."}`.
+- SKU-only: the endpoint ignores `sku`; it always needs the numeric `product`.
+- A valid `form_key` comes from `input[name="form_key"]` on a sale/product page.
+  If the response is HTML instead of JSON, the key/session is stale; refresh
+  and retry once, then mark the run partial.
+- Cart read: `GET /checkout/cart/`. Lines are `#shopping-cart-table tbody tr`;
+  the first `.cart-price .price` is the unit price, the second is the line
+  subtotal; totals are in `#shopping-cart-totals-table`.
+- Remove: follow the `.btn-remove` href. Verify the cart is empty before and
+  after each probe.
+
+## Prices and tiers
+
+- The page price (`data-productprice`, `.price`) is not necessarily the cart
+  price. Example: `ninety-nine-mazo-pip-em.html` shows `$99`; item `218646`
+  adds at `$95.00`.
+- Measure every in-stock item **that has a product ID** alone at qty 1.
+  Anonymous sold-out grid cards have no ID and cannot be probed. Cart rules
+  apply per deal group, not site-wide: a mixed-group item does not lift another
+  group's price.
+- The Toro/`232082` group: 1 = `$25.00`, 2–3 = `$22.50`, 4+ = `$19.99`.
+  Same-item quantities count, and distinct items from the same group also count.
+- Classify the tier with two items of different base prices. If the unit price
+  is identical, the rule is fixed. If it scales with the base, it is a
+  percentage; then probe every item at qty 2 and qty 4. If neither, treat as
+  unknown and probe every item.
+
+## Unlisted products and replay
+
+- Sale items are often unlisted simple products: absent from search, Algolia,
+  the sitemap, and sometimes from `catalog/product/view/id/<id>` (which can
+  redirect to a parent blend or 404).
+- The add endpoint still accepts the numeric ID if the product remains enabled.
+  Old group item `187165` added at `$23.38` long after its page was gone.
+- The loader's stock text is deal-specific; an ended group can say "Out of
+  Stock" while an item still adds. Only add success proves sellability.
+- A quote item in an existing cart is not a replay key. The cart row exposes a
+  quote item ID (for example `34542987`) and SKU, not the product ID. Replay
+  needs the numeric product ID from a snapshot or a deal group.
+- Replay does not restore a historical price. It records the current cart price.
+
+## Session and Cloudflare
+
+Use the bladebro browser; direct `donsetch`/Node HTTP requests to CigarPage hit
+Cloudflare. The collector starts its own Chrome and keeps the session for the
+run. If a challenge appears, solve it once in that window and rerun. Do not
+loop retries.
