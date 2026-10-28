@@ -233,10 +233,14 @@ async function fetchSource(client, db, runId, source, opts) {
     upsertSaleItem(db, {
       sourceRunId, position: i, productId: normalized.productId, rowKey: row.rowKey,
       sku: normalized.sku, name: normalized.name, packLabel: normalized.packLabel,
-      packCount: normalized.packCount, pagePriceCents: normalized.pagePriceCents,
-      msrpCents: normalized.msrpCents, pricePerCigarCents: normalized.pricePerCigarCents,
-      inStock: normalized.inStock, maxQty: normalized.maxQty,
-      rawJson: opts.keepRaw ? normalized.rawJson : null,
+      packCount: normalized.packCount, shape: normalized.shape, size: normalized.size,
+      origin: normalized.origin, wrapper: normalized.wrapper, filler: normalized.filler,
+      strength: normalized.strength, strengthScore: normalized.strengthScore,
+      description: normalized.description, contents: normalized.contents,
+      imageUrl: normalized.imageUrl, productUrl: normalized.productUrl,
+      pagePriceCents: normalized.pagePriceCents, msrpCents: normalized.msrpCents,
+      pricePerCigarCents: normalized.pricePerCigarCents, inStock: normalized.inStock,
+      maxQty: normalized.maxQty, rawJson: opts.keepRaw ? normalized.rawJson : null,
     });
   }
 
@@ -308,6 +312,13 @@ async function snapshotCatalog(client, db, runId, opts) {
       const id = Number(value);
       return Number.isInteger(id) && id > 0;
     };
+    const detailRows = db.prepare(`
+      SELECT product_id AS productId, shape, size, origin, wrapper, filler, strength,
+             strength_score AS strengthScore, description, contents,
+             image_url AS imageUrl, product_url AS productUrl
+      FROM v_sale_items_latest
+    `).all();
+    const detailMap = new Map(detailRows.map(row => [row.productId, row]));
     const invalid = allHits.filter(hit =>
       !validId(hit.objectID) || !String(hit.name || '').trim());
     const unique = new Set(allHits.map(h => String(h.objectID)));
@@ -315,6 +326,13 @@ async function snapshotCatalog(client, db, runId, opts) {
     for (const hit of allHits) {
       if (!validId(hit.objectID) || !String(hit.name || '').trim()) continue;
       const normalized = normalizeCatalogHit(hit);
+      const detail = detailMap.get(normalized.productId);
+      if (detail) {
+        for (const field of ['shape', 'size', 'origin', 'wrapper', 'filler', 'strength',
+          'strengthScore', 'description', 'contents', 'imageUrl', 'productUrl']) {
+          if (normalized[field] == null) normalized[field] = detail[field];
+        }
+      }
       if (opts.keepRaw) normalized.rawJson = JSON.stringify(hit);
       if (normalized.productId) {
         upsertProduct(db, {
@@ -324,6 +342,20 @@ async function snapshotCatalog(client, db, runId, opts) {
       }
       upsertCatalogItem(db, { catalogRunId, ...normalized });
     }
+    db.prepare(`
+      UPDATE sale_items SET
+        image_url = COALESCE(image_url, (
+          SELECT ci.image_url FROM catalog_items ci
+          WHERE ci.catalog_run_id = ? AND ci.product_id = sale_items.product_id
+            AND ci.image_url IS NOT NULL LIMIT 1
+        )),
+        product_url = COALESCE(product_url, (
+          SELECT ci.product_url FROM catalog_items ci
+          WHERE ci.catalog_run_id = ? AND ci.product_id = sale_items.product_id
+            AND ci.product_url IS NOT NULL LIMIT 1
+        ))
+      WHERE product_id IS NOT NULL
+    `).run(catalogRunId, catalogRunId);
     finishCatalogRun(db, catalogRunId, {
       nbHits: total.nbHits, partitions, hitsFetched: allHits.length,
       uniqueObjects: unique.size, complete,

@@ -35,6 +35,17 @@ test('sale row normalizes money, pack and per-cigar price', () => {
   assert.equal(row.pricePerCigarCents, 500);
   assert.equal(row.inStock, true);
   assert.equal(row.position, 3);
+  const detailed = normalizeSaleRow({
+    productId: 1, pagePrice: '$54', packLabel: '10-Cigar',
+    shape: 'Toro', size: '6" x 52', origin: 'Nicaragua', wrapper: 'Habano',
+    filler: 'Nicaraguan', strength: 'Medium', strengthScore: 60,
+    description: 'A blend description', contents: '2 each: Toro, Robusto',
+    imageUrl: 'https://example/image.jpg', productUrl: 'https://example/product.html',
+  }, 0);
+  assert.equal(detailed.shape, 'Toro');
+  assert.equal(detailed.strengthScore, 60);
+  assert.equal(detailed.contents, '2 each: Toro, Robusto');
+  assert.equal(detailed.imageUrl, 'https://example/image.jpg');
 });
 
 test('tier classification distinguishes fixed and percentage', () => {
@@ -73,10 +84,14 @@ test('catalog hit normalizes range price and categories', () => {
     in_stock: 1,
     visibility_search: 1,
     categories: { level0: ['Cigars'] },
+    image_url: 'https://example/image.jpg',
+    thumbnail_url: 'https://example/thumb.jpg',
   });
   assert.equal(hit.productId, 200008);
   assert.equal(hit.priceCents, 7496);
   assert.equal(hit.priceMaxCents, 23940);
   assert.equal(hit.visibility, 1);
+  assert.equal(hit.imageUrl, 'https://example/image.jpg');
+  assert.equal(hit.productUrl, 'https://www.cigarpage.com/x.html');
   assert.match(hit.categoriesJson, /Cigars/);
 });

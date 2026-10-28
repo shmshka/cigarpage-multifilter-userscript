@@ -35,6 +35,17 @@ export function normalizeSaleRow(row, position) {
     name: row.name || null,
     packLabel: row.packLabel || null,
     packCount: count,
+    shape: row.shape || null,
+    size: row.size || null,
+    origin: row.origin || null,
+    wrapper: row.wrapper || null,
+    filler: row.filler || null,
+    strength: row.strength || null,
+    strengthScore: row.strengthScore == null ? null : Number(row.strengthScore),
+    description: row.description || null,
+    contents: row.contents || null,
+    imageUrl: row.imageUrl || null,
+    productUrl: row.productUrl || null,
     pagePriceCents: priceCents,
     msrpCents: parsePriceCents(row.msrp),
     pricePerCigarCents: priceCents != null && count ? Math.round(priceCents / count) : null,
@@ -47,6 +58,8 @@ export function normalizeSaleRow(row, position) {
 export function normalizeCatalogHit(hit) {
   const price = hit.price && hit.price.USD && hit.price.USD.default;
   const formatted = hit.price && hit.price.USD && hit.price.USD.default_formated;
+  const rawImage = hit.image_url || hit.thumbnail_url || null;
+  const imageUrl = rawImage && rawImage.startsWith('//') ? `https:${rawImage}` : rawImage;
   const maxPrice = (() => {
     const m = String(formatted || '').match(/\$[\d,.]+ - \$([\d,.]+)/);
     return m ? toCents('$' + m[1]) : toCents(price);
@@ -57,6 +70,17 @@ export function normalizeCatalogHit(hit) {
     name: hit.name || null,
     url: hit.url || null,
     typeId: hit.type_id || null,
+    shape: null,
+    size: null,
+    origin: null,
+    wrapper: null,
+    filler: null,
+    strength: null,
+    strengthScore: null,
+    description: null,
+    contents: null,
+    imageUrl,
+    productUrl: hit.url || null,
     priceCents: toCents(price),
     priceMaxCents: maxPrice,
     priceFormatted: formatted || null,

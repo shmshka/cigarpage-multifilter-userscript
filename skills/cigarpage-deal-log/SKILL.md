@@ -14,8 +14,14 @@ The daily run is **manual and agent-run**. Do not create a scheduled task.
 ## What it records
 
 - Every item on each discovered sale page: page price, stock, pack, position,
-  product ID (when the page exposes one), SKU and deal group.
-- The visible Algolia catalog: all products in `LIVE_cp_products`.
+  product ID (when the page exposes one), SKU, deal group, shape, size, origin,
+  wrapper, filler, strength/score, description, contents list, image URL and
+  product URL where the page exposes them.
+- The visible Algolia catalog: all products in `LIVE_cp_products`, with name,
+  URL, image URL, type, price range, stock, visibility and categories. Algolia
+  does not expose SKU, blend attributes or descriptions; those columns stay
+  null for catalog-only products and are filled from a matching sale row when
+  one exists.
 - A cart probe for **every in-stock sale item at qty 1**, plus the group's
   tier rule (fixed or percentage) and, when the tier is not fixed, every item's
   qty 2 and qty 4 price.

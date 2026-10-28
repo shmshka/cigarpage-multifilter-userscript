@@ -18,22 +18,54 @@ function parseRows(html) {
   function attr(el, name) {
     return el && el.getAttribute ? el.getAttribute(name) : null;
   }
-  function packFrom(node) {
-    const rows = [...node.querySelectorAll('.cigar-attr-row')];
-    for (const row of rows) {
+  function attrRows(node) {
+    const attrs = {};
+    for (const row of node.querySelectorAll('.cigar-attr-row')) {
       const label = clean(row.querySelector('.cigar-attr-label')?.textContent).toLowerCase();
-      if (label === 'pack') {
-        const value = clean(row.querySelector('.cigar-attr-value')?.textContent);
-        if (value) return value;
+      if (!label) continue;
+      const value = clean(row.querySelector('.cigar-attr-value')?.innerText);
+      if (label === 'strength') {
+        const bar = row.querySelector('.progress-bar[aria-valuenow]');
+        const score = bar ? Number(bar.getAttribute('aria-valuenow')) : null;
+        attrs.strengthScore = Number.isFinite(score) ? score : null;
+        attrs.strength = Number.isFinite(score)
+          ? (score < 34 ? 'Mild' : score < 67 ? 'Medium' : 'Full')
+          : (value || null);
+        continue;
       }
+      if (value) attrs[label] = value;
     }
+    return attrs;
+  }
+  function packFrom(node, attrs) {
+    if (attrs.pack) return attrs.pack;
     const nameText = clean(
       node.querySelector('.cigar-alt-name')?.innerText ||
       node.querySelector('.item-name')?.innerText ||
       ''
     );
-    const match = nameText.match(/(\d+)\s*[- ]?\s*(?:cigars?|pack|pk)\b/i);
+    const match = nameText.match(/(\d+)\s*[- ]?\s*(?:cigars?|pack|pk)\b/i) ||
+      nameText.match(/wheel\s+of\s+(\d+)/i);
     return match ? match[0] : null;
+  }
+  function detailsFrom(pop) {
+    const content = attr(pop, 'data-content') || '';
+    if (!content) return { sku: null, description: null, contents: null };
+    const holder = document.createElement('div');
+    holder.innerHTML = content;
+    let text = clean(holder.innerText);
+    const skuMatch = text.match(/SKU:\s*([A-Za-z0-9-]+)/i);
+    const sku = skuMatch ? skuMatch[1] : null;
+    text = text.replace(/SKU:\s*[A-Za-z0-9-]+\s*/i, '').trim();
+    const marker = text.match(/(?:^|\b)(?:includes?|contains?|contents?|\d+\s+each)\b[\s\S]*/i);
+    if (marker) {
+      return {
+        sku,
+        description: text.slice(0, marker.index).trim() || null,
+        contents: clean(marker[0]) || null,
+      };
+    }
+    return { sku, description: text || null, contents: null };
   }
   function maxQty(node) {
     const values = [...node.querySelectorAll('select option')]
@@ -50,10 +82,10 @@ function parseRows(html) {
       node.querySelector('.item-name')?.innerText ||
       node.querySelector('.product-name')?.innerText
     );
+    const attrs = attrRows(node);
     const pop = node.querySelector('.popoverBtn');
-    const popContent = attr(pop, 'data-content') || '';
-    const popSku = popContent.match(/SKU:\s*<\/b>\s*([^<]+)/i) || popContent.match(/SKU:\s*([A-Za-z0-9-]+)/i);
-    const sku = attr(btn, 'data-productsku') || (popSku ? clean(popSku[1]) : null);
+    const details = detailsFrom(pop);
+    const sku = attr(btn, 'data-productsku') || details.sku || null;
     const priceTexts = [...node.querySelectorAll('.price')]
       .map(el => clean(el.innerText)).filter(Boolean);
     const prices = priceTexts
@@ -68,12 +100,24 @@ function parseRows(html) {
     const soldOut = /sold out|out of stock/i.test(clean(node.innerText)) || !btn;
     const text = clean(node.innerText);
     const msrpMatch = text.match(/MSRP\s*\$?([\d,.]+)/i);
+    const img = node.querySelector('img.img-responsive, img.item-img, img');
     rows.push({
       productId: id ? Number(id) : null,
       sku,
       name,
       pagePrice: price,
-      packLabel: packFrom(node),
+      packLabel: packFrom(node, attrs),
+      shape: attrs.shape || null,
+      size: attrs.size || null,
+      origin: attrs.origin || null,
+      wrapper: attrs.wrapper || null,
+      filler: attrs.filler || null,
+      strength: attrs.strength || null,
+      strengthScore: attrs.strengthScore ?? null,
+      description: details.description,
+      contents: details.contents,
+      imageUrl: attr(btn, 'data-productimage') || attr(img, 'src') || null,
+      productUrl: attr(btn, 'data-producturl') || null,
       inStock: !soldOut,
       soldOut,
       maxQty: maxQty(node),
@@ -141,6 +185,8 @@ async function algoliaPage(params) {
     name: hit.name || null,
     url: hit.url || null,
     type_id: hit.type_id || null,
+    image_url: hit.image_url || null,
+    thumbnail_url: hit.thumbnail_url || null,
     price: hit.price || null,
     in_stock: hit.in_stock == null ? null : hit.in_stock,
     visibility_search: hit.visibility_search == null ? null : hit.visibility_search,

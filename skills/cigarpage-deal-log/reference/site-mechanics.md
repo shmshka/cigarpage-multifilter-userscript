@@ -106,6 +106,22 @@ Two layouts share the same product fields.
   `10-Cigar`, `5-PACK`, `BOX OF 20`, etc.; never derive a pack count from the
   "Earn N Cigar Points" text.
 
+## Detail extraction
+
+- Table rows carry `.cigar-attr-row` pairs for **Size, Shape, Origin, Wrapper,
+  Filler, Strength** (and Pack). The Strength value is a Mild-to-Full meter;
+  `aria-valuenow` is kept as `strength_score` and the displayed position maps
+  to Mild/Medium/Full.
+- `.popoverBtn[data-content]` holds the SKU plus a short blend description and,
+  often, a sampler contents list. The parser removes the SKU, keeps the lead
+  text as `description`, and treats an `Includes`/`Contains`/`Contents`/
+  `N each` section as `contents`.
+- `data-productimage` (or the row image `src`) becomes `image_url`;
+  `data-producturl` becomes `product_url`.
+- Grid cards usually expose only name, price, SKU, image and popover details;
+  they may have no blend attributes. Product URLs absent from the card stay
+  null and can be filled from the Algolia catalog by product ID.
+
 ## Cart
 
 ```

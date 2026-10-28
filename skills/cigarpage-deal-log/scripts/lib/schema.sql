@@ -1,4 +1,4 @@
--- CigarPage deal log schema, version 4.
+-- CigarPage deal log schema, version 5.
 --
 -- Three independent fact streams share one file:
 --   source_runs + sale_items      what a sale page listed (page price, stock)
@@ -90,6 +90,17 @@ CREATE TABLE IF NOT EXISTS sale_items (
   name                 TEXT,
   pack_label           TEXT,
   pack_count           INTEGER,
+  shape                TEXT,
+  size                 TEXT,
+  origin               TEXT,
+  wrapper              TEXT,
+  filler               TEXT,
+  strength             TEXT,
+  strength_score       INTEGER,
+  description          TEXT,
+  contents             TEXT,
+  image_url            TEXT,
+  product_url          TEXT,
   page_price_cents     INTEGER,
   msrp_cents           INTEGER,
   price_per_cigar_cents INTEGER,
@@ -154,6 +165,17 @@ CREATE TABLE IF NOT EXISTS catalog_items (
   name            TEXT,
   url             TEXT,
   type_id         TEXT,
+  shape           TEXT,
+  size            TEXT,
+  origin          TEXT,
+  wrapper         TEXT,
+  filler          TEXT,
+  strength        TEXT,
+  strength_score  INTEGER,
+  description     TEXT,
+  contents        TEXT,
+  image_url       TEXT,
+  product_url     TEXT,
   price_cents     INTEGER,
   price_max_cents INTEGER,
   price_formatted TEXT,

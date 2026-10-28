@@ -19,12 +19,16 @@ A hit contains:
 
 - `objectID` — product ID (also the only reliable join key);
 - `name`, `url`, `type_id`;
+- `image_url` / `thumbnail_url`;
 - `price.USD.default` — numeric minimum price;
 - `price.USD.default_formated` — display range;
 - `in_stock`, `visibility_search`, `categories`.
 
-**There is no `sku` field.** Do not try to match catalog records to sale items
-by SKU; match by `objectID`/product ID.
+**There is no `sku`, shape, origin, wrapper, filler, strength, description or
+contents field.** Do not try to match catalog records to sale items by SKU;
+match by `objectID`/product ID. Catalog rows get `image_url`/`product_url`;
+missing blend/description fields are filled from a matching sale row when one
+exists.
 
 ## The 1,000-hit cap
 

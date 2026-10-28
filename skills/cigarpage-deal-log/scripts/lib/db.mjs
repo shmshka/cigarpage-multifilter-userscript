@@ -9,12 +9,36 @@ import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'schema.sql');
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const VIEWS = [
   'v_price_history', 'v_catalog_latest', 'v_best_price', 'v_probe_latest',
   'v_sale_items_latest', 'v_latest_complete_catalog', 'v_latest_complete_source',
 ];
+
+const DETAIL_COLUMNS = {
+  sale_items: [
+    ['shape', 'TEXT'], ['size', 'TEXT'], ['origin', 'TEXT'], ['wrapper', 'TEXT'],
+    ['filler', 'TEXT'], ['strength', 'TEXT'], ['strength_score', 'INTEGER'],
+    ['description', 'TEXT'], ['contents', 'TEXT'], ['image_url', 'TEXT'],
+    ['product_url', 'TEXT'],
+  ],
+  catalog_items: [
+    ['shape', 'TEXT'], ['size', 'TEXT'], ['origin', 'TEXT'], ['wrapper', 'TEXT'],
+    ['filler', 'TEXT'], ['strength', 'TEXT'], ['strength_score', 'INTEGER'],
+    ['description', 'TEXT'], ['contents', 'TEXT'], ['image_url', 'TEXT'],
+    ['product_url', 'TEXT'],
+  ],
+};
+
+function ensureDetailColumns(db) {
+  for (const [table, columns] of Object.entries(DETAIL_COLUMNS)) {
+    const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name));
+    for (const [column, type] of columns) {
+      if (!existing.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+  }
+}
 
 function migrate(db) {
   const row = db.prepare('PRAGMA user_version').get();
@@ -67,8 +91,10 @@ function migrate(db) {
       throw error;
     }
     db.exec('PRAGMA foreign_keys = ON');
-  } else if (version === 3) {
-    // v4: best/probe/history views are scoped to complete runs.
+  } else if (version === 3 || version === 4) {
+    // v5: detail columns are added; recreate the star-expanded views so they
+    // expose the new columns.
+    ensureDetailColumns(db);
     db.exec('BEGIN');
     try {
       for (const view of VIEWS) db.exec(`DROP VIEW IF EXISTS ${view}`);
@@ -218,14 +244,20 @@ export function upsertSaleItem(db, fields) {
   db.prepare(
     `INSERT INTO sale_items (
        source_run_id, position, product_id, row_key, sku, name, pack_label, pack_count,
-       page_price_cents, msrp_cents, price_per_cigar_cents, in_stock, max_qty, raw_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       shape, size, origin, wrapper, filler, strength, strength_score, description,
+       contents, image_url, product_url, page_price_cents, msrp_cents,
+       price_per_cigar_cents, in_stock, max_qty, raw_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(source_run_id, row_key) DO UPDATE SET
        position = excluded.position, product_id = excluded.product_id, sku = excluded.sku,
        name = excluded.name, pack_label = excluded.pack_label, pack_count = excluded.pack_count,
-       page_price_cents = excluded.page_price_cents, msrp_cents = excluded.msrp_cents,
-       price_per_cigar_cents = excluded.price_per_cigar_cents, in_stock = excluded.in_stock,
-       max_qty = excluded.max_qty, raw_json = excluded.raw_json`
+       shape = excluded.shape, size = excluded.size, origin = excluded.origin,
+       wrapper = excluded.wrapper, filler = excluded.filler, strength = excluded.strength,
+       strength_score = excluded.strength_score, description = excluded.description,
+       contents = excluded.contents, image_url = excluded.image_url,
+       product_url = excluded.product_url, page_price_cents = excluded.page_price_cents,
+       msrp_cents = excluded.msrp_cents, price_per_cigar_cents = excluded.price_per_cigar_cents,
+       in_stock = excluded.in_stock, max_qty = excluded.max_qty, raw_json = excluded.raw_json`
   ).run(
     fields.sourceRunId,
     fields.position ?? null,
@@ -235,6 +267,17 @@ export function upsertSaleItem(db, fields) {
     fields.name ?? null,
     fields.packLabel ?? null,
     fields.packCount ?? null,
+    fields.shape ?? null,
+    fields.size ?? null,
+    fields.origin ?? null,
+    fields.wrapper ?? null,
+    fields.filler ?? null,
+    fields.strength ?? null,
+    fields.strengthScore ?? null,
+    fields.description ?? null,
+    fields.contents ?? null,
+    fields.imageUrl ?? null,
+    fields.productUrl ?? null,
     fields.pagePriceCents ?? null,
     fields.msrpCents ?? null,
     fields.pricePerCigarCents ?? null,
@@ -321,15 +364,22 @@ export function finishCatalogRun(db, catalogRunId, fields) {
 export function upsertCatalogItem(db, fields) {
   db.prepare(
     `INSERT INTO catalog_items (
-       catalog_run_id, object_id, product_id, name, url, type_id, price_cents,
-       price_max_cents, price_formatted, in_stock, visibility, categories_json, raw_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       catalog_run_id, object_id, product_id, name, url, type_id, shape, size, origin,
+       wrapper, filler, strength, strength_score, description, contents, image_url,
+       product_url, price_cents, price_max_cents, price_formatted, in_stock,
+       visibility, categories_json, raw_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(catalog_run_id, object_id) DO UPDATE SET
        product_id = excluded.product_id, name = excluded.name, url = excluded.url,
-       type_id = excluded.type_id, price_cents = excluded.price_cents,
-       price_max_cents = excluded.price_max_cents, price_formatted = excluded.price_formatted,
-       in_stock = excluded.in_stock, visibility = excluded.visibility,
-       categories_json = excluded.categories_json, raw_json = excluded.raw_json`
+       type_id = excluded.type_id, shape = excluded.shape, size = excluded.size,
+       origin = excluded.origin, wrapper = excluded.wrapper, filler = excluded.filler,
+       strength = excluded.strength, strength_score = excluded.strength_score,
+       description = excluded.description, contents = excluded.contents,
+       image_url = excluded.image_url, product_url = excluded.product_url,
+       price_cents = excluded.price_cents, price_max_cents = excluded.price_max_cents,
+       price_formatted = excluded.price_formatted, in_stock = excluded.in_stock,
+       visibility = excluded.visibility, categories_json = excluded.categories_json,
+       raw_json = excluded.raw_json`
   ).run(
     fields.catalogRunId,
     String(fields.objectId),
@@ -337,6 +387,17 @@ export function upsertCatalogItem(db, fields) {
     fields.name ?? null,
     fields.url ?? null,
     fields.typeId ?? null,
+    fields.shape ?? null,
+    fields.size ?? null,
+    fields.origin ?? null,
+    fields.wrapper ?? null,
+    fields.filler ?? null,
+    fields.strength ?? null,
+    fields.strengthScore ?? null,
+    fields.description ?? null,
+    fields.contents ?? null,
+    fields.imageUrl ?? null,
+    fields.productUrl ?? null,
     fields.priceCents ?? null,
     fields.priceMaxCents ?? null,
     fields.priceFormatted ?? null,

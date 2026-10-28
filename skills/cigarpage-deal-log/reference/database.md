@@ -5,7 +5,7 @@ One SQLite file, default
 `.gitignore`). Node 26's built-in `node:sqlite` is used; there is no ORM.
 
 Money is stored as integer cents. Timestamps are ISO-8601 strings. The schema
-version is `PRAGMA user_version = 4`.
+version is `PRAGMA user_version = 5`.
 
 ## Tables
 
@@ -23,6 +23,21 @@ version is `PRAGMA user_version = 4`.
 | `catalog_items` | visible catalog products, including price range and categories |
 | `cart_actions` | audit of probe/replay add attempts |
 | `replays` / `replay_items` | a replay batch and its per-product results |
+
+### Detail fields
+
+Both `sale_items` and `catalog_items` carry the same detail columns:
+
+`shape`, `size`, `origin`, `wrapper`, `filler`, `strength`, `strength_score`,
+`description`, `contents`, `image_url`, `product_url`.
+
+Sale rows fill them from the table's `.cigar-attr-row` values and the popover
+`data-content` (description and sampler contents). Catalog rows fill
+`image_url`/`product_url` from Algolia and copy missing blend/description fields
+from a matching sale row by product ID. Algolia has no SKU, blend attributes or
+description, so catalog-only products keep those fields null. `strength` is
+derived from the displayed meter (`aria-valuenow`: Mild &lt;34, Medium &lt;67,
+Full otherwise); `strength_score` keeps the raw percentage.
 
 ### Product identity and row keys
 
@@ -123,9 +138,9 @@ The schema is versioned. A v1/v2 database is migrated on open: the old
 `sale_items` table is rebuilt with `row_key` (including `sku:` and `pos:`
 fallbacks for anonymous rows), `anonymous` is added to `source_runs` if absent
 and recomputed from the rebuilt rows, the lost sale-item index is recreated,
-and views are rebuilt. A v3 database only gets the v4 complete-run views.
-Migrations run in a transaction; keep a backup before upgrading a long-lived
-log.
+and views are rebuilt. A v3/v4 database gets the new detail columns, then the
+star-expanded views are rebuilt so they expose them. Migrations run in a
+transaction; keep a backup before upgrading a long-lived log.
 
 Runs created before the completeness hardening (commit `6ff27ff`) may carry
 `complete` despite a limited or missing probe set. Re-collect those sources

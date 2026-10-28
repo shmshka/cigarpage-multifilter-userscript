@@ -56,6 +56,8 @@ function sourceRows(db) {
 function itemRows(db, source) {
   const base = `
     SELECT si.product_id, si.name, si.sku, si.pack_label, si.pack_count,
+           si.shape, si.size, si.origin, si.wrapper, si.filler, si.strength,
+           si.strength_score, si.description, si.contents, si.image_url, si.product_url,
            si.page_price_cents, si.price_per_cigar_cents, si.in_stock, si.position,
            si.source_run_id, s.slug, s.url, sr.deal_group_id
     FROM sale_items si
@@ -201,7 +203,7 @@ function main() {
       }
       case 'items':
         if (!opts.source) throw new Error('items requires --source <slug-or-url>');
-        print(itemRows(db, opts.source), opts, ['product_id', 'name', 'sku', 'pack_label', 'page_price_cents', 'price_per_cigar_cents', 'in_stock', 'position']);
+        print(itemRows(db, opts.source), opts, ['product_id', 'name', 'sku', 'pack_label', 'shape', 'origin', 'wrapper', 'filler', 'strength', 'page_price_cents', 'price_per_cigar_cents', 'in_stock', 'image_url', 'product_url', 'position']);
         break;
       case 'best': {
         if (!opts.name) throw new Error('best requires --name <text>');
@@ -218,10 +220,12 @@ function main() {
         if (!opts.name) throw new Error('catalog requires --name <text>');
         const term = `%${opts.name}%`;
         const rows = db.prepare(`
-          SELECT object_id, name, url, price_cents, price_max_cents, in_stock, categories_json
+          SELECT object_id, name, url, shape, size, origin, wrapper, filler, strength,
+                 description, contents, image_url, product_url, price_cents,
+                 price_max_cents, in_stock, categories_json
           FROM v_catalog_latest WHERE name LIKE ? ORDER BY price_cents LIMIT ?
         `).all(term, opts.limit);
-        print(rows, opts, ['object_id', 'name', 'price_cents', 'price_max_cents', 'in_stock']);
+        print(rows, opts, ['object_id', 'name', 'shape', 'origin', 'wrapper', 'filler', 'strength', 'price_cents', 'price_max_cents', 'in_stock', 'image_url', 'product_url']);
         break;
       }
       default:
