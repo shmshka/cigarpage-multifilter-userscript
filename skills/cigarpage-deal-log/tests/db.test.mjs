@@ -33,11 +33,14 @@ function seed(db, { complete = 1, price = 2500, sourceSuffix = '' } = {}) {
 
 test('migrates an in-memory database', () => {
   const db = openDb(':memory:');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sale_items'").get());
   const saleColumns = db.prepare('PRAGMA table_info(sale_items)').all().map(c => c.name);
   for (const name of ['shape', 'origin', 'wrapper', 'filler', 'strength', 'description', 'contents', 'image_url', 'product_url']) {
     assert.ok(saleColumns.includes(name), `missing sale_items.${name}`);
+  }
+  for (const table of ['email_messages', 'email_links', 'email_message_links']) {
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), `missing ${table}`);
   }
 });
 

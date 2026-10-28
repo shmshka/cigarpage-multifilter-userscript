@@ -1,4 +1,4 @@
--- CigarPage deal log schema, version 5.
+-- CigarPage deal log schema, version 6.
 --
 -- Three independent fact streams share one file:
 --   source_runs + sale_items      what a sale page listed (page price, stock)
@@ -218,6 +218,41 @@ CREATE TABLE IF NOT EXISTS replay_items (
   unit_price_cents INTEGER,
   error            TEXT
 );
+
+CREATE TABLE IF NOT EXISTS email_messages (
+  id          INTEGER PRIMARY KEY,
+  message_key TEXT NOT NULL UNIQUE,
+  subject     TEXT,
+  sender      TEXT,
+  sent_at     TEXT,
+  first_seen  TEXT NOT NULL,
+  last_seen   TEXT NOT NULL,
+  link_count  INTEGER NOT NULL DEFAULT 0,
+  raw_hash    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS email_links (
+  id           INTEGER PRIMARY KEY,
+  raw_url      TEXT NOT NULL UNIQUE,
+  resolved_url TEXT,
+  status       TEXT NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'accepted', 'rejected', '404', 'skipped', 'error')),
+  source_id    INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+  http_status  INTEGER,
+  checked_at   TEXT,
+  reason       TEXT,
+  first_seen   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS email_message_links (
+  message_key TEXT NOT NULL,
+  raw_url     TEXT NOT NULL,
+  PRIMARY KEY (message_key, raw_url)
+);
+
+CREATE INDEX IF NOT EXISTS ix_email_links_status ON email_links(status);
+CREATE INDEX IF NOT EXISTS ix_email_links_resolved ON email_links(resolved_url);
+CREATE INDEX IF NOT EXISTS ix_email_message_links_url ON email_message_links(raw_url);
 
 CREATE INDEX IF NOT EXISTS ix_source_runs_source ON source_runs(source_id, id);
 CREATE INDEX IF NOT EXISTS ix_sale_items_product ON sale_items(product_id, source_run_id);

@@ -1,5 +1,8 @@
 # Discovering active sale pages
 
+This is **mode A**. Mode B is documented in `email-mode.md`; mode C is an
+explicit `--urls` list that skips hub discovery.
+
 ## What is searched
 
 The collector checks two public hubs by default:

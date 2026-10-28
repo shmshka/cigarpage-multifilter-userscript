@@ -5,7 +5,7 @@ One SQLite file, default
 `.gitignore`). Node 26's built-in `node:sqlite` is used; there is no ORM.
 
 Money is stored as integer cents. Timestamps are ISO-8601 strings. The schema
-version is `PRAGMA user_version = 5`.
+version is `PRAGMA user_version = 6`.
 
 ## Tables
 
@@ -23,6 +23,9 @@ version is `PRAGMA user_version = 5`.
 | `catalog_items` | visible catalog products, including price range and categories |
 | `cart_actions` | audit of probe/replay add attempts |
 | `replays` / `replay_items` | a replay batch and its per-product results |
+| `email_messages` | every email message seen in the CigarPage mbox |
+| `email_links` | every unique raw link, resolved URL, status and source |
+| `email_message_links` | message-to-link associations |
 
 ### Detail fields
 
@@ -40,6 +43,16 @@ derived from the displayed meter (`aria-valuenow`: Mild &lt;34, Medium &lt;67,
 Full otherwise); `strength_score` keeps the raw percentage. Historical rows
 created before schema v5 keep these columns null until the source is collected
 again.
+
+### Email log
+
+`email_links.status` is one of `pending`, `accepted`, `rejected`, `404`,
+`skipped` or `error`. `accepted` sources are re-collected on later runs without
+re-resolving the raw link. `404`, `rejected` and `skipped` are terminal.
+`error` links are retried. A 404 is a checked result and is not requested again.
+
+`query emails`, `query email-links [--status 404]` and `query email-summary`
+inspect the log.
 
 ### Product identity and row keys
 
@@ -141,8 +154,9 @@ The schema is versioned. A v1/v2 database is migrated on open: the old
 fallbacks for anonymous rows), `anonymous` is added to `source_runs` if absent
 and recomputed from the rebuilt rows, the lost sale-item index is recreated,
 and views are rebuilt. A v3/v4 database gets the new detail columns, then the
-star-expanded views are rebuilt so they expose them. Migrations run in a
-transaction; keep a backup before upgrading a long-lived log.
+star-expanded views are rebuilt so they expose them. A v5 database gets the
+email-log tables. Migrations run in a transaction; keep a backup before
+upgrading a long-lived log.
 
 Runs created before the completeness hardening (commit `6ff27ff`) may carry
 `complete` despite a limited or missing probe set. Re-collect those sources

@@ -22,6 +22,9 @@ The daily run is **manual and agent-run**. Do not create a scheduled task.
   does not expose SKU, blend attributes or descriptions; those columns stay
   null for catalog-only products and are filled from a matching sale row when
   one exists.
+- In email mode, every mbox message and every unique raw link, with its final
+  CigarPage URL, status, source, HTTP status and checked time. `404`, `rejected`,
+  `accepted` and `skipped` links are not re-resolved; `error` links are retried.
 - A cart probe for **every in-stock sale item at qty 1**, plus the group's
   tier rule (fixed or percentage) and, when the tier is not fixed, every item's
   qty 2 and qty 4 price.
@@ -32,11 +35,15 @@ price is never assumed to be the cart price.
 ## Quick start
 
 ```bash
-# Discover the current sale pages from the homepage and /deals, then collect.
-node skills/cigarpage-deal-log/scripts/collect.mjs --discover
+# A: crawl the CigarPage hubs (homepage + /deals).
+node skills/cigarpage-deal-log/scripts/collect.mjs --mode A
 
-# Or pin the pages (comma separated; can repeat).
-node skills/cigarpage-deal-log/scripts/collect.mjs \
+# B: use the Thunderbird CigarPage mbox.
+node skills/cigarpage-deal-log/scripts/collect.mjs --mode B \
+  --emails ./cigarpage-emails
+
+# C: pin specific sale pages (comma separated; can repeat).
+node skills/cigarpage-deal-log/scripts/collect.mjs --mode C \
   --urls https://www.cigarpage.com/time-to-toro-time.html
 
 # Small smoke run while developing the skill.
@@ -50,6 +57,9 @@ node skills/cigarpage-deal-log/scripts/query.mjs history --product-id 143887
 node skills/cigarpage-deal-log/scripts/query.mjs items --source time-to-toro-time.html
 node skills/cigarpage-deal-log/scripts/query.mjs sources
 node skills/cigarpage-deal-log/scripts/query.mjs runs
+node skills/cigarpage-deal-log/scripts/query.mjs emails
+node skills/cigarpage-deal-log/scripts/query.mjs email-links --status 404
+node skills/cigarpage-deal-log/scripts/query.mjs email-summary
 
 # Replay one historical item into the guest cart (cart only).
 node skills/cigarpage-deal-log/scripts/replay.mjs add --product-id 187165
@@ -64,8 +74,10 @@ run is reported as `partial`, never `complete`.
 
 | Flag | Effect |
 |---|---|
-| `--discover` | scan the homepage and `/deals`; default when no URLs are given |
-| `--urls a,b` | explicit sale pages; repeatable |
+| `--mode A\|B\|C` | A hubs, B email mbox, C explicit links |
+| `--discover` | alias for mode A |
+| `--urls a,b` | explicit sale pages for mode C; repeatable |
+| `--emails <path>` | alternate CigarPage mbox (default `./cigarpage-emails`) |
 | `--config <path>` | alternate `sources.json` |
 | `--db <path>` | alternate SQLite file |
 | `--probe all\|none` | probe all in-stock items (default) or skip probes |
@@ -90,22 +102,52 @@ catalog hit JSON only; sale rows remain normalized.
 1. Confirm Node has `node:sqlite` (Node 22.5+; this machine is 26).
 2. Confirm `bladebro` is installed. The collector starts its own task-owned
    Chrome; it does not touch the normal browser profile.
-3. Run the collector with `--discover` or `--urls`.
+3. Ask the user which source mode to use; do not choose silently.
 4. If Cloudflare appears, solve the challenge once in the bladebro window and
    rerun. Do not retry in a loop.
 
 Done when the browser loads CigarPage and the collector has printed a run ID.
 
-### 2. Resolve sources
+### 2. Ask A / B / C and resolve sources
 
-`--discover` reads the homepage and `/deals`, plus manual entries in
-`sources.json`. `--urls` skips hub discovery but still validates each page.
-A candidate is a sale source only when its HTML contains
+Ask exactly this question before doing any discovery:
+
+> How should I find new sales? **A)** crawl CigarPage, **B)** use the emails in
+> `cigarpage-emails`, or **C)** use specific links I provide?
+
+Then follow the selected branch:
+
+- **A — crawl CigarPage**: scan the homepage and `/deals` plus manual
+  `sources.json` entries.
+- **B — use email links**: parse the Thunderbird CigarPage mbox, log every
+  message and link, and check only links the log has not resolved yet.
+- **C — specific links**: use the sale URLs the user provides.
+
+Do not assume a mode. Then run:
+
+```bash
+# A
+collect.mjs --mode A
+# B (default path is ./cigarpage-emails)
+collect.mjs --mode B --emails ./cigarpage-emails
+# C
+collect.mjs --mode C --urls <url1,url2>
+```
+
+For A and C, a candidate is a sale source only when its HTML contains
 `GroupedLoader.init(url, '<deal-group-id>', ...)`.
 
-Done when every candidate is either accepted with a numeric deal group ID or
-rejected with a reason, the discovery boundary is reported, and any hub fetch
-error is surfaced (a hub error makes the run partial).
+For B, the mbox messages and links are logged in `email_messages`,
+`email_links` and `email_message_links`. Tracking links are resolved to their
+final CigarPage URL, then validated as sale pages. A link already marked
+`accepted`, `rejected`, `404` or `skipped` is never resolved again; `404` sales
+are terminal checked entries. Accepted sources are re-collected each run so
+their prices stay current, but the email link itself is not re-checked. Only
+new or `error` links are attempted.
+
+Done when the user's mode is recorded, every candidate/link has an outcome,
+the email log shows new versus previously checked links, and any hub/email
+error is surfaced (errors make the run partial).
 
 ### 3. Snapshot sales
 
@@ -185,6 +227,8 @@ cart is empty.
   recorded failure).
 - Tier: fixed rule with evidence, or full qty-2/qty-4 probes.
 - Catalog: `2,802/2,802`-style equality of `nbHits`, fetched and unique.
+- Email mode: every message and link is logged; every link is terminal or
+  `error`; `checkedNow` reports only new/retried links.
 - Cart: zero lines before and after probes/replay.
 - Run status `complete` only when all of the above hold, no `--max-sources`
   truncation occurred, and the run used Algolia + probes + tier classification.
@@ -212,6 +256,8 @@ Read only the file needed for the branch:
   form key, Cloudflare, unlisted/deal-group behavior.
 - `reference/discovery.md` — homepage/`/deals`/manual discovery; why the
   sitemap is not used; the discovery boundary.
+- `reference/email-mode.md` — mbox parsing, tracking-link resolution, email
+  and link log statuses, and the no-recheck rules.
 - `reference/algolia.md` — index, fields, 1,000-hit cap, price partitions.
 - `reference/database.md` — schema, complete-run views, best-price semantics,
   queries, growth and migrations.

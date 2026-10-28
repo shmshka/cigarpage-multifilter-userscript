@@ -216,6 +216,33 @@ function main() {
         if (!opts.productId) throw new Error('history requires --product-id <id>');
         print(history(db, Number(opts.productId)), opts, ['channel', 'qty', 'unitPrice', 'in_stock', 'source', 'observed_at']);
         break;
+      case 'emails': {
+        const rows = db.prepare(`
+          SELECT message_key, subject, sender, sent_at, first_seen, last_seen, link_count
+          FROM email_messages ORDER BY last_seen DESC LIMIT ?
+        `).all(opts.limit);
+        print(rows, opts, ['message_key', 'subject', 'sent_at', 'first_seen', 'last_seen', 'link_count']);
+        break;
+      }
+      case 'email-links': {
+        const rows = db.prepare(`
+          SELECT raw_url, resolved_url, status, source_id, http_status, checked_at, reason
+          FROM email_links
+          WHERE (? IS NULL OR status = ?)
+          ORDER BY id DESC LIMIT ?
+        `).all(opts.status || null, opts.status || null, opts.limit);
+        print(rows, opts, ['raw_url', 'resolved_url', 'status', 'source_id', 'http_status', 'checked_at', 'reason']);
+        break;
+      }
+      case 'email-summary': {
+        const rows = db.prepare(`
+          SELECT status, COUNT(*) n FROM email_links GROUP BY status ORDER BY status
+        `).all();
+        const messages = db.prepare('SELECT COUNT(*) n FROM email_messages').get();
+        print(rows.map(row => ({ messages: messages.n, status: row.status, links: row.n })), opts,
+          ['messages', 'status', 'links']);
+        break;
+      }
       case 'catalog': {
         if (!opts.name) throw new Error('catalog requires --name <text>');
         const term = `%${opts.name}%`;
@@ -229,7 +256,7 @@ function main() {
         break;
       }
       default:
-        console.error('Commands: sources | runs | items --source <slug> | best --name <text> [--qty N] | history --product-id <id> | catalog --name <text>');
+        console.error('Commands: sources | runs | items --source <slug> | best --name <text> [--qty N] | history --product-id <id> | catalog --name <text> | emails | email-links [--status s] | email-summary');
         process.exitCode = 2;
     }
   } finally {

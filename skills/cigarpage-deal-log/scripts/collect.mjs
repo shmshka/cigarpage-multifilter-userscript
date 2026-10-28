@@ -12,8 +12,10 @@ import {
   openDb, startRun, finishRun, upsertSource, setSourceActive, insertSourceRun, finishSourceRun,
   upsertBatch, upsertProduct, upsertSaleItem, insertProbe, insertTierRule,
   insertCatalogRun, finishCatalogRun, upsertCatalogItem, insertCartAction,
+  upsertEmailMessage, upsertEmailLink, linkEmailMessage, setEmailLink,
 } from './lib/db.mjs';
 import { discoverSources } from './lib/discover.mjs';
+import { parseMbox, resolveEmailLink, classifyEmailLink } from './lib/emails.mjs';
 import { normalizeSaleRow, normalizeCatalogHit, classifyTier } from './lib/parsers.mjs';
 import { toCents, money, normalizeUrl } from './lib/util.mjs';
 import {
@@ -26,11 +28,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT = path.resolve(HERE, '..');
 const DEFAULT_DB = path.join(SKILL_ROOT, '.data', 'cigarpage.sqlite');
 const DEFAULT_CONFIG = path.join(SKILL_ROOT, 'sources.json');
+const DEFAULT_EMAILS = path.resolve(SKILL_ROOT, '..', '..', 'cigarpage-emails');
 const VERSION = '1.0.0';
 
 function parseArgs(argv) {
   const opts = {
-    urls: [], discover: false, db: DEFAULT_DB, config: DEFAULT_CONFIG,
+    urls: [], discover: false, mode: null, emails: DEFAULT_EMAILS,
+    db: DEFAULT_DB, config: DEFAULT_CONFIG,
     probe: 'all', tier: 'classify', algolia: true, limit: 0, maxSources: 0,
     pace: 350, json: false, keepRaw: false, quiet: false, clearCart: false,
   };
@@ -49,6 +53,8 @@ function parseArgs(argv) {
       }
       case 'db':
       case 'config':
+      case 'emails':
+      case 'mode':
       case 'probe':
       case 'tier':
       case 'limit':
@@ -69,11 +75,33 @@ function parseArgs(argv) {
       default: throw new Error(`Unknown option ${token}`);
     }
   }
-  if (opts.urls.length === 0 && !opts.discover) opts.discover = true;
+  if (opts.mode) opts.mode = opts.mode.toUpperCase();
+  if (!opts.mode) {
+    if (opts.urls.length && opts.discover) {
+      throw new Error('Choose one source mode: A (hubs), B (emails), or C (links). Do not pass --urls with --discover.');
+    }
+    if (opts.urls.length) opts.mode = 'C';
+    else if (opts.discover) opts.mode = 'A';
+    else {
+      throw new Error('Choose a source mode: A = crawl CigarPage hubs, B = email sale links, C = specific links (pass --urls).');
+    }
+  }
+  if (!['A', 'B', 'C'].includes(opts.mode)) throw new Error('--mode must be A, B, or C');
+  if (opts.mode === 'A') {
+    opts.discover = true;
+    opts.urls = [];
+  } else if (opts.mode === 'B') {
+    opts.discover = false;
+    opts.urls = [];
+  } else {
+    opts.discover = false;
+    if (!opts.urls.length) throw new Error('Mode C requires --urls <sale-url,...>');
+  }
   if (!['all', 'none'].includes(opts.probe)) throw new Error('--probe must be all or none');
   if (!['classify', 'none'].includes(opts.tier)) throw new Error('--tier must be classify or none');
   opts.db = path.resolve(opts.db);
   opts.config = path.resolve(opts.config);
+  opts.emails = path.resolve(opts.emails);
   return opts;
 }
 
@@ -106,6 +134,156 @@ async function readBatchRows(client, count) {
     rows.push(...chunk);
   }
   return rows;
+}
+
+async function discoverEmailSources(client, db, opts) {
+  if (!existsSync(opts.emails)) throw new Error(`email mbox not found: ${opts.emails}`);
+  const messages = parseMbox(opts.emails);
+  let messageLinks = 0;
+  for (const message of messages) {
+    upsertEmailMessage(db, {
+      messageKey: message.messageKey, subject: message.subject, sender: message.sender,
+      sentAt: message.sentAt, linkCount: message.links.length, rawHash: message.rawHash,
+    });
+    for (const link of message.links) {
+      upsertEmailLink(db, link.url);
+      linkEmailMessage(db, message.messageKey, link.url);
+      messageLinks++;
+    }
+  }
+
+  const pending = db.prepare(
+    `SELECT raw_url FROM email_links WHERE status IN ('pending', 'error') ORDER BY id`
+  ).all();
+  const byFinal = new Map();
+  const emailErrors = [];
+  for (const row of pending) {
+    const rawUrl = row.raw_url;
+    const link = classifyEmailLink(rawUrl);
+    if (!link) {
+      setEmailLink(db, rawUrl, { status: 'skipped', reason: 'unsupported email link' });
+      continue;
+    }
+    const resolved = await resolveEmailLink(link);
+    if (resolved.error) {
+      setEmailLink(db, rawUrl, { status: 'error', reason: resolved.error });
+      emailErrors.push({ rawUrl, reason: resolved.error });
+      continue;
+    }
+    if (!resolved.finalUrl || resolved.candidate === false) {
+      setEmailLink(db, rawUrl, {
+        status: 'skipped', resolvedUrl: resolved.finalUrl || null,
+        httpStatus: resolved.httpStatus, reason: 'not a CigarPage sale URL',
+      });
+      continue;
+    }
+    const finalUrl = normalizeUrl(resolved.finalUrl);
+    if (!byFinal.has(finalUrl)) byFinal.set(finalUrl, []);
+    byFinal.get(finalUrl).push(rawUrl);
+    setEmailLink(db, rawUrl, {
+      status: 'pending', resolvedUrl: finalUrl, httpStatus: resolved.httpStatus,
+    });
+  }
+
+  const finalUrls = [...byFinal.keys()];
+  const discovery = finalUrls.length
+    ? await discoverSources(client, { explicitUrls: finalUrls, hubs: [] })
+    : { sources: [], rejected: [], hubErrors: [], discoveryErrors: [], boundaries: {} };
+
+  const sourceByUrl = new Map();
+  for (const source of discovery.sources) {
+    const sourceId = upsertSource(db, {
+      url: source.url, title: source.title, discoveredFrom: 'email', active: 1,
+    });
+    source.sourceId = sourceId;
+    sourceByUrl.set(normalizeUrl(source.url), source);
+  }
+  const rejectedByUrl = new Map(discovery.rejected.map(row => [normalizeUrl(row.url), row]));
+  const statusCounts = {};
+  for (const [finalUrl, rawUrls] of byFinal) {
+    const source = sourceByUrl.get(finalUrl);
+    if (source) {
+      for (const rawUrl of rawUrls) {
+        setEmailLink(db, rawUrl, {
+          status: 'accepted', resolvedUrl: finalUrl, sourceId: source.sourceId,
+          httpStatus: 200, reason: null,
+        });
+      }
+      statusCounts.accepted = (statusCounts.accepted || 0) + rawUrls.length;
+      continue;
+    }
+    const rejected = rejectedByUrl.get(finalUrl) || {
+      reason: 'not accepted by sale-page discovery',
+    };
+    const status = rejected.status === 404 ? '404'
+      : (rejected.status === 403 || rejected.status === 429 || (rejected.status >= 500)) ? 'error'
+        : 'rejected';
+    for (const rawUrl of rawUrls) {
+      setEmailLink(db, rawUrl, {
+        status, resolvedUrl: finalUrl, httpStatus: rejected.status ?? null,
+        reason: rejected.reason || `HTTP ${rejected.status || 'unknown'}`,
+      });
+    }
+    if (status === 'error') {
+      emailErrors.push({ rawUrl: rawUrls.join(', '), resolvedUrl: finalUrl, reason: rejected.reason });
+    }
+    statusCounts[status] = (statusCounts[status] || 0) + rawUrls.length;
+  }
+
+  const existing = db.prepare(`
+    SELECT el.raw_url, el.resolved_url, el.source_id, s.id AS sid, s.url, s.slug, s.title,
+           sr.deal_group_id, sr.deal_code
+    FROM email_links el
+    JOIN sources s ON s.id = el.source_id
+    LEFT JOIN source_runs sr ON sr.id = (
+      SELECT MAX(sr2.id) FROM source_runs sr2 WHERE sr2.source_id = s.id
+    )
+    WHERE el.status = 'accepted' AND el.source_id IS NOT NULL
+  `).all();
+  const sources = [];
+  const seenSources = new Set();
+  for (const row of existing) {
+    if (!row.deal_group_id || seenSources.has(row.sid)) continue;
+    seenSources.add(row.sid);
+    sources.push({
+      url: row.url, requestedUrl: row.url, slug: row.slug, title: row.title,
+      status: 200, dealGroupId: row.deal_group_id, dealCode: row.deal_code,
+      discoveredFrom: 'email', sourceId: row.sid,
+    });
+  }
+  for (const source of discovery.sources) {
+    if (!source.sourceId || seenSources.has(source.sourceId)) continue;
+    seenSources.add(source.sourceId);
+    sources.push(source);
+  }
+
+  const statusRows = db.prepare('SELECT status, COUNT(*) n FROM email_links GROUP BY status').all();
+  const email = {
+    file: opts.emails,
+    messages: messages.length,
+    messageLinks,
+    uniqueLinks: db.prepare('SELECT COUNT(*) n FROM email_links').get().n,
+    statuses: Object.fromEntries(statusRows.map(row => [row.status, row.n])),
+    checkedNow: pending.length,
+    acceptedSources: sources.length,
+    errors: emailErrors,
+  };
+  const discoveryErrors = [
+    ...(discovery.discoveryErrors || []),
+    ...emailErrors,
+  ];
+  return {
+    sources,
+    rejected: discovery.rejected,
+    hubErrors: [],
+    discoveryErrors,
+    boundaries: {
+      mode: 'B',
+      emails: opts.emails,
+      note: 'Only CigarPage links found in the configured mbox are checked; accepted sources are re-collected.',
+    },
+    email,
+  };
 }
 
 async function fetchSource(client, db, runId, source, opts) {
@@ -576,11 +754,13 @@ async function main() {
     if (state.challenge) throw new Error(`Cloudflare challenge on ${state.url}; solve it in the bladebro window and rerun`);
     await installPageGlobals(client);
 
-    const discovery = await discoverSources(client, {
-      configPath: opts.discover ? opts.config : null,
-      explicitUrls: opts.urls,
-      hubs: opts.discover ? null : [],
-    });
+    const discovery = opts.mode === 'B'
+      ? await discoverEmailSources(client, db, opts)
+      : await discoverSources(client, {
+        configPath: opts.discover ? opts.config : null,
+        explicitUrls: opts.urls,
+        hubs: opts.discover ? null : [],
+      });
     summary.discovery = {
       sources: discovery.sources.length,
       rejected: discovery.rejected.length,
@@ -589,6 +769,7 @@ async function main() {
       discoveryErrors: discovery.discoveryErrors || [],
       boundaries: discovery.boundaries,
     };
+    if (discovery.email) summary.discovery.email = discovery.email;
     const discoveryIncomplete = (discovery.hubErrors || []).length > 0 ||
       (discovery.discoveryErrors || []).length > 0;
     let truncated = false;
@@ -597,7 +778,9 @@ async function main() {
       discovery.sources = discovery.sources.slice(0, opts.maxSources);
     }
     summary.truncated = truncated;
-    if (!discovery.sources.length) throw new Error('no deal sources found; pass --urls or check discovery');
+    if (!discovery.sources.length && opts.mode !== 'B') {
+      throw new Error('no deal sources found; pass --urls or check discovery');
+    }
     if (opts.discover && !truncated && !discoveryIncomplete) {
       const seen = new Set(discovery.sources.map(s => normalizeUrl(s.url)));
       for (const row of db.prepare('SELECT id, url FROM sources WHERE active = 1').all()) {
@@ -633,15 +816,17 @@ async function main() {
 
     const sourcesComplete = sourceResults.every(s => s.complete);
     const catalogComplete = opts.algolia && catalog && catalog.complete;
-    const probesComplete = opts.probe === 'all' && opts.tier !== 'none' && probes && !probes.skipped &&
-      probes.sources.every(s => {
+    const noSources = sourceResults.length === 0;
+    const probesComplete = opts.probe === 'all' && opts.tier !== 'none' &&
+      (noSources || (probes && !probes.skipped && probes.sources.every(s => {
         if (s.limited || s.qty1.failed !== 0 || s.qty1.total !== s.qty1.observed) return false;
         if (!s.tier || s.tier.kind === 'fixed') return true;
         return (s.tier.fullFailed || 0) === 0;
-      });
+      })));
     const ok = sourcesComplete && !truncated && !discoveryIncomplete && catalogComplete && probesComplete;
     summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
     summary.options = {
+      mode: opts.mode, emails: opts.mode === 'B' ? opts.emails : null,
       discovery: opts.discover, urls: opts.urls, algolia: opts.algolia,
       probe: opts.probe, tier: opts.tier, limit: opts.limit, maxSources: opts.maxSources,
       clearCart: opts.clearCart,

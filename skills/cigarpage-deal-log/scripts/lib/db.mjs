@@ -9,7 +9,7 @@ import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'schema.sql');
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const VIEWS = [
   'v_price_history', 'v_catalog_latest', 'v_best_price', 'v_probe_latest',
@@ -104,6 +104,9 @@ function migrate(db) {
       try { db.exec('ROLLBACK'); } catch {}
       throw error;
     }
+  } else if (version === 5) {
+    // v6: email-message and email-link log tables.
+    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
   } else {
     throw new Error(`Unsupported deal-log schema version ${version}; expected ${SCHEMA_VERSION}`);
   }
@@ -452,5 +455,62 @@ export function insertReplayItem(db, fields) {
     fields.added ? 1 : 0,
     fields.unitPriceCents ?? null,
     fields.error ?? null
+  );
+}
+
+export function upsertEmailMessage(db, fields) {
+  const at = nowIso();
+  db.prepare(
+    `INSERT INTO email_messages
+       (message_key, subject, sender, sent_at, first_seen, last_seen, link_count, raw_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(message_key) DO UPDATE SET
+       subject = COALESCE(excluded.subject, email_messages.subject),
+       sender = COALESCE(excluded.sender, email_messages.sender),
+       sent_at = COALESCE(excluded.sent_at, email_messages.sent_at),
+       last_seen = excluded.last_seen,
+       link_count = excluded.link_count,
+       raw_hash = COALESCE(excluded.raw_hash, email_messages.raw_hash)`
+  ).run(
+    fields.messageKey,
+    fields.subject ?? null,
+    fields.sender ?? null,
+    fields.sentAt ?? null,
+    at,
+    at,
+    fields.linkCount ?? 0,
+    fields.rawHash ?? null
+  );
+}
+
+export function upsertEmailLink(db, rawUrl) {
+  const at = nowIso();
+  db.prepare(
+    `INSERT INTO email_links (raw_url, first_seen)
+     VALUES (?, ?)
+     ON CONFLICT(raw_url) DO NOTHING`
+  ).run(rawUrl, at);
+}
+
+export function linkEmailMessage(db, messageKey, rawUrl) {
+  db.prepare(
+    `INSERT OR IGNORE INTO email_message_links (message_key, raw_url) VALUES (?, ?)`
+  ).run(messageKey, rawUrl);
+}
+
+export function setEmailLink(db, rawUrl, fields) {
+  db.prepare(
+    `UPDATE email_links SET
+       resolved_url = COALESCE(?, resolved_url),
+       status = ?, source_id = ?, http_status = ?, checked_at = ?, reason = ?
+     WHERE raw_url = ?`
+  ).run(
+    fields.resolvedUrl ?? null,
+    fields.status,
+    fields.sourceId ?? null,
+    fields.httpStatus ?? null,
+    nowIso(),
+    fields.reason ?? null,
+    rawUrl
   );
 }
