@@ -37,7 +37,9 @@ Sale rows fill them from the table's `.cigar-attr-row` values and the popover
 from a matching sale row by product ID. Algolia has no SKU, blend attributes or
 description, so catalog-only products keep those fields null. `strength` is
 derived from the displayed meter (`aria-valuenow`: Mild &lt;34, Medium &lt;67,
-Full otherwise); `strength_score` keeps the raw percentage.
+Full otherwise); `strength_score` keeps the raw percentage. Historical rows
+created before schema v5 keep these columns null until the source is collected
+again.
 
 ### Product identity and row keys
 
