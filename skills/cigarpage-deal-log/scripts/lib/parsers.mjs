@@ -1,0 +1,98 @@
+// Pure normalization helpers shared by the browser extraction scripts and the
+// Node collector. Browser-only DOM extraction lives in page-scripts.mjs.
+
+import { toCents } from './util.mjs';
+
+const PACK_RE = /(\d+)\s*(?:-|\s)?(?:pack|pk|cigars?|count|ct)\b/i;
+
+export function packCount(label) {
+  if (!label) return null;
+  const text = String(label);
+  const boxed = text.match(/(?:box|pack|bundle|carton)\s+of\s+(\d+)/i);
+  const match = boxed || text.match(PACK_RE);
+  if (!match) return null;
+  const n = Number.parseInt(match[1], 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function parsePriceCents(value) {
+  return toCents(value);
+}
+
+// Browser rows are already extracted: {productId, sku, name, pagePrice,
+// packLabel, inStock, maxQty, soldOut, raw}. Convert once here so every write
+// path uses the same money and pack rules.
+export function normalizeSaleRow(row, position) {
+  const priceCents = parsePriceCents(row.pagePrice);
+  const count = packCount(row.packLabel);
+  return {
+    position,
+    productId: Number(row.productId),
+    sku: row.sku || null,
+    name: row.name || null,
+    packLabel: row.packLabel || null,
+    packCount: count,
+    pagePriceCents: priceCents,
+    msrpCents: parsePriceCents(row.msrp),
+    pricePerCigarCents: priceCents != null && count ? Math.round(priceCents / count) : null,
+    inStock: row.inStock !== false && !row.soldOut,
+    maxQty: row.maxQty == null ? null : Number(row.maxQty),
+    rawJson: row.raw ? JSON.stringify(row.raw) : null,
+  };
+}
+
+export function normalizeCatalogHit(hit) {
+  const price = hit.price && hit.price.USD && hit.price.USD.default;
+  const formatted = hit.price && hit.price.USD && hit.price.USD.default_formated;
+  const maxPrice = (() => {
+    const m = String(formatted || '').match(/\$[\d,.]+ - \$([\d,.]+)/);
+    return m ? toCents('$' + m[1]) : toCents(price);
+  })();
+  return {
+    objectId: String(hit.objectID),
+    productId: Number.isFinite(Number(hit.objectID)) ? Number(hit.objectID) : null,
+    name: hit.name || null,
+    url: hit.url || null,
+    typeId: hit.type_id || null,
+    priceCents: toCents(price),
+    priceMaxCents: maxPrice,
+    priceFormatted: formatted || null,
+    inStock: hit.in_stock == null ? null : Boolean(hit.in_stock),
+    visibility: hit.visibility_search == null ? null : Number(hit.visibility_search),
+    categoriesJson: hit.categories ? JSON.stringify(hit.categories) : null,
+    rawJson: null,
+  };
+}
+
+// Tier classification. Each sample is one item measured at its own base price
+// and at qty 2 / qty 4. A fixed tier produces the same unit price for every
+// item; a percentage tier produces the same ratio; anything else is unknown.
+export function classifyTier(samples) {
+  const usable = (samples || []).filter(s =>
+    s && s.baseCents > 0 && s.qty2Cents != null && s.qty4Cents != null);
+  if (usable.length < 2) return { kind: 'unknown', reason: 'need two items with different base prices' };
+
+  const q2 = new Set(usable.map(s => s.qty2Cents));
+  const q4 = new Set(usable.map(s => s.qty4Cents));
+  if (q2.size === 1 && q4.size === 1) {
+    return {
+      kind: 'fixed',
+      qty2Cents: usable[0].qty2Cents,
+      qty4Cents: usable[0].qty4Cents,
+      reason: 'same unit price across items',
+    };
+  }
+
+  const ratios2 = usable.map(s => s.qty2Cents / s.baseCents);
+  const ratios4 = usable.map(s => s.qty4Cents / s.baseCents);
+  const close = (a, b) => Math.abs(a - b) <= 0.005;
+  if (ratios2.every(r => close(r, ratios2[0])) && ratios4.every(r => close(r, ratios4[0]))) {
+    return {
+      kind: 'percent',
+      qty2Ratio: ratios2[0],
+      qty4Ratio: ratios4[0],
+      reason: 'unit price scales with base price',
+    };
+  }
+  return { kind: 'unknown', reason: 'neither fixed nor common percentage' };
+}

@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { packCount, normalizeSaleRow, normalizeCatalogHit, classifyTier } from '../scripts/lib/parsers.mjs';
+
+test('pack count parses labels and names', () => {
+  assert.equal(packCount('5-PACK'), 5);
+  assert.equal(packCount('BOX OF 20'), 20);
+  assert.equal(packCount('10 CIGARS'), 10);
+  assert.equal(packCount('4-Cigar Toro Sampler'), 4);
+  assert.equal(packCount('Single'), null);
+});
+
+test('sale row normalizes money, pack and per-cigar price', () => {
+  const row = normalizeSaleRow({
+    productId: '143887', sku: 'K5-SOG6050', name: 'AJ Fernandez New World Cameroon Toro 5pk',
+    pagePrice: '25.00', packLabel: '5-PACK', inStock: true,
+  }, 3);
+  assert.equal(row.productId, 143887);
+  assert.equal(row.pagePriceCents, 2500);
+  assert.equal(row.packCount, 5);
+  assert.equal(row.pricePerCigarCents, 500);
+  assert.equal(row.inStock, true);
+  assert.equal(row.position, 3);
+});
+
+test('tier classification distinguishes fixed and percentage', () => {
+  const fixed = classifyTier([
+    { baseCents: 2500, qty2Cents: 2250, qty4Cents: 1999 },
+    { baseCents: 1200, qty2Cents: 2250, qty4Cents: 1999 },
+  ]);
+  assert.equal(fixed.kind, 'fixed');
+  assert.equal(fixed.qty2Cents, 2250);
+
+  const percent = classifyTier([
+    { baseCents: 1000, qty2Cents: 900, qty4Cents: 800 },
+    { baseCents: 2000, qty2Cents: 1800, qty4Cents: 1600 },
+  ]);
+  assert.equal(percent.kind, 'percent');
+  assert.equal(percent.qty2Ratio, 0.9);
+  assert.equal(percent.qty4Ratio, 0.8);
+
+  assert.equal(classifyTier([{ baseCents: 1000, qty2Cents: 900, qty4Cents: 800 }]).kind, 'unknown');
+});
+
+test('catalog hit normalizes range price and categories', () => {
+  const hit = normalizeCatalogHit({
+    objectID: '200008',
+    name: 'Montecristo 1935 Edicion Nicaragua Diamante',
+    url: 'https://www.cigarpage.com/x.html',
+    type_id: 'configurable',
+    price: { USD: { default: 74.96, default_formated: '$74.96 - $239.40' } },
+    in_stock: 1,
+    visibility_search: 1,
+    categories: { level0: ['Cigars'] },
+  });
+  assert.equal(hit.productId, 200008);
+  assert.equal(hit.priceCents, 7496);
+  assert.equal(hit.priceMaxCents, 23940);
+  assert.equal(hit.visibility, 1);
+  assert.match(hit.categoriesJson, /Cigars/);
+});
