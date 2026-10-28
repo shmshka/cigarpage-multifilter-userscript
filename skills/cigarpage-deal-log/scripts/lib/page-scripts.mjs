@@ -350,7 +350,11 @@ async function probeBatch(params) {
       productId: item.productId,
       qty: item.qty,
     });
-    const after = await window.__cartRead();
+    let after = await window.__cartRead();
+    if (!after.lines.length && add.status === 'SUCCESS') {
+      await sleep(600);
+      after = await window.__cartRead();
+    }
     const line = after.lines[0] || null;
     const result = {
       productId: item.productId,

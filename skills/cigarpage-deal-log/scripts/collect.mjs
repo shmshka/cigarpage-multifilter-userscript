@@ -32,7 +32,7 @@ function parseArgs(argv) {
   const opts = {
     urls: [], discover: false, db: DEFAULT_DB, config: DEFAULT_CONFIG,
     probe: 'all', tier: 'classify', algolia: true, limit: 0, maxSources: 0,
-    pace: 350, json: false, keepRaw: false, quiet: false,
+    pace: 350, json: false, keepRaw: false, quiet: false, clearCart: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -65,6 +65,7 @@ function parseArgs(argv) {
       case 'json': opts.json = true; break;
       case 'keepRaw': opts.keepRaw = true; break;
       case 'quiet': opts.quiet = true; break;
+      case 'clearCart': opts.clearCart = true; break;
       default: throw new Error(`Unknown option ${token}`);
     }
   }
@@ -401,7 +402,7 @@ async function probeItems(client, db, runId, source, sourceRunId, formKey, items
   return results;
 }
 
-async function runProbes(client, db, runId, sourceResults, opts) {
+async function runProbes(client, db, runId, sourceResults, opts, cartGuard) {
   const usable = sourceResults.filter(s => s.complete && s.buttons > 0);
   if (!usable.length) return { skipped: true, reason: 'no complete source with in-stock items' };
   const first = usable[0];
@@ -411,6 +412,12 @@ async function runProbes(client, db, runId, sourceResults, opts) {
   let formKey = await getFormKey(client, first.url);
   if (!formKey) return { skipped: true, reason: 'no form_key on the source page' };
   await installPageGlobals(client);
+  const initialCart = await client.evalJS(CART_READ_SOURCE + '()');
+  if (initialCart.lines.length && !opts.clearCart) {
+    throw new Error(`cart has ${initialCart.lines.length} existing line(s); remove them or pass --clear-cart`);
+  }
+  cartGuard.owned = true;
+  await client.evalJS(CART_CLEAR_SOURCE + '()');
 
   const summary = [];
   for (const source of usable) {
@@ -516,6 +523,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const db = openDb(opts.db);
   const runId = startRun(db, 'collect', VERSION);
+  const cartGuard = { owned: opts.clearCart };
   const client = new BladebroClient({ cwd: process.cwd() }).start();
   let summary = { ok: false, runId, db: opts.db };
   try {
@@ -574,7 +582,7 @@ async function main() {
 
     let probes = null;
     if (opts.probe === 'all' && sourceResults.some(s => s.complete && s.buttons > 0)) {
-      probes = await runProbes(client, db, runId, sourceResults, opts);
+      probes = await runProbes(client, db, runId, sourceResults, opts, cartGuard);
     }
 
     const sourcesComplete = sourceResults.every(s => s.complete);
@@ -602,7 +610,9 @@ async function main() {
     console.log(JSON.stringify(summary, null, 2));
     process.exitCode = 1;
   } finally {
-    try { await client.evalJS(CART_CLEAR_SOURCE + '()'); } catch {}
+    if (cartGuard.owned) {
+      try { await client.evalJS(CART_CLEAR_SOURCE + '()'); } catch {}
+    }
     client.stop();
     db.close();
   }

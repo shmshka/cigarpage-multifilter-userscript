@@ -56,11 +56,26 @@ Defaults: database `skills/cigarpage-deal-log/.data/cigarpage.sqlite`, probes
 first N items per source; it does not truncate the sale snapshot, and a limited
 run is reported as `partial`, never `complete`.
 
-Other flags: `--no-probe`, `--tier none`, `--no-algolia`, and `--max-sources N`
-are diagnostic/partial modes. A run using any of them is `partial` by design.
-`--json` is accepted for compatibility; output is JSON either way. `--quiet`
-suppresses progress on stderr. `--keep-raw` stores catalog hit JSON (sale rows
-remain normalized).
+| Flag | Effect |
+|---|---|
+| `--discover` | scan the homepage and `/deals`; default when no URLs are given |
+| `--urls a,b` | explicit sale pages; repeatable |
+| `--config <path>` | alternate `sources.json` |
+| `--db <path>` | alternate SQLite file |
+| `--probe all\|none` | probe all in-stock items (default) or skip probes |
+| `--tier classify\|none` | classify the group tier (default) or skip it |
+| `--no-algolia` | skip the catalog snapshot |
+| `--limit N` | cap qty-1/tier probes per source for a smoke run |
+| `--max-sources N` | cap discovered sources for a smoke run |
+| `--pace N` | pause between cart probes (default 350 ms) |
+| `--clear-cart` | allow the run to clear a non-empty cart |
+| `--keep-raw` | store catalog hit JSON for debugging |
+| `--json` / `--quiet` | JSON is always the result; quiet hides progress |
+
+`--no-probe`, `--tier none`, `--no-algolia`, and `--max-sources N` are
+diagnostic/partial modes. A run using any of them is `partial` by design;
+`--limit` is also partial. `--keep-raw` currently stores catalog hit JSON only;
+sale rows remain normalized.
 
 ## Workflow
 
@@ -198,7 +213,8 @@ Read only the file needed for the branch:
 ## Hard rules
 
 - Cart add/read/remove only. Never checkout, pay, or place an order.
-- Leave the cart empty after every run.
+- The run aborts if the cart already has lines; pass `--clear-cart` explicitly
+  if clearing someone else's cart is intended. Leave the cart empty afterwards.
 - Do not modify `skills/decode-cigarpage-sale/`, `cigarpage-filter.user.js`,
   `decoded/`, or `decoded/index.json`.
 - Do not store credentials; no login is required.

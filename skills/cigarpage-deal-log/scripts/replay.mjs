@@ -19,12 +19,13 @@ const MAX_BULK = 50;
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const opts = { db: DEFAULT_DB, qty: 1, sample: 10, pace: 400, json: false };
+  const opts = { db: DEFAULT_DB, qty: 1, sample: 10, pace: 400, json: false, clearCart: false };
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i];
     if (!token.startsWith('--')) throw new Error(`Unexpected argument: ${token}`);
     const name = token.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     if (name === 'json') { opts.json = true; continue; }
+    if (name === 'clearCart') { opts.clearCart = true; continue; }
     const next = rest[i + 1];
     if (!next || next.startsWith('--')) throw new Error(`Missing value for ${token}`);
     opts[name] = ['qty', 'sample', 'pace'].includes(name) ? Number(next) : next;
@@ -75,6 +76,7 @@ async function main() {
   if (items.length > MAX_BULK) throw new Error(`bulk replay is capped at ${MAX_BULK} items`);
 
   const replayId = startReplay(db, `${command} ${items.length} item(s)`);
+  const cartGuard = { owned: opts.clearCart };
   const client = new BladebroClient({ cwd: process.cwd() }).start();
   const results = [];
   try {
@@ -84,6 +86,11 @@ async function main() {
     if (state.challenge) throw new Error('Cloudflare challenge; solve it in the bladebro window and retry');
     let formKey = await getFormKey(client, db);
     if (!formKey) throw new Error('no form_key on the Cigarpage page');
+    const initialCart = await client.evalJS(CART_READ_SOURCE + '()');
+    if (initialCart.lines.length && !opts.clearCart) {
+      throw new Error(`cart has ${initialCart.lines.length} existing line(s); remove them or pass --clear-cart`);
+    }
+    cartGuard.owned = true;
     await client.evalJS(CART_CLEAR_SOURCE + '()');
     let consecutiveFailures = 0;
 
@@ -150,7 +157,9 @@ async function main() {
     console.log(JSON.stringify({ ok: false, replayId, error: String(error && error.message || error) }, null, 2));
     process.exitCode = 1;
   } finally {
-    try { await client.evalJS(CART_CLEAR_SOURCE + '()'); } catch {}
+    if (cartGuard.owned) {
+      try { await client.evalJS(CART_CLEAR_SOURCE + '()'); } catch {}
+    }
     client.stop();
     db.close();
   }

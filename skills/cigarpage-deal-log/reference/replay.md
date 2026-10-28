@@ -65,6 +65,8 @@ page HTML.
 ## Safety
 
 - Cart only. Never checkout, pay, or place an order.
+- The run aborts if the cart already has lines; pass `--clear-cart` only when
+  clearing that cart is intended.
 - Clear the cart before and after; verify zero lines.
 - Cap bulk replay; pace requests; stop after repeated failures.
 - Do not present a replay price as the historical price.
