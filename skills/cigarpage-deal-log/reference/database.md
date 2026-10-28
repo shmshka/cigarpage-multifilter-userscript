@@ -106,7 +106,7 @@ A daily run stores roughly:
 - the sale rows for each active source (hundreds to a few thousand);
 - one qty-1 probe per in-stock sale item, plus tier probes.
 
-Measured during development: `test12` (206 sale rows + 2,802 catalog rows) is
+Measured during development: a 206-sale-row + 2,802-catalog-row database is
 about 1.4 MB; a full 11-source run with probes is several MB. With normalized
 fields and raw HTML off, expect roughly **0.5–2 GB/year** at daily cadence,
 depending on source count and probe failures. WAL mode and `busy_timeout` are
