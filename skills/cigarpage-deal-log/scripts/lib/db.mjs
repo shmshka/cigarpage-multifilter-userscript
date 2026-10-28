@@ -1,0 +1,320 @@
+// SQLite access for the deal log. Node 26 ships node:sqlite, so there is no
+// native dependency and no ORM. Every write path is idempotent within a run.
+
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCHEMA_PATH = path.join(HERE, 'schema.sql');
+export const SCHEMA_VERSION = 1;
+
+function migrate(db) {
+  const row = db.prepare('PRAGMA user_version').get();
+  const version = Number(row.user_version || 0);
+  if (version === SCHEMA_VERSION) return;
+  if (version !== 0) {
+    throw new Error(`Unsupported deal-log schema version ${version}; expected ${SCHEMA_VERSION}`);
+  }
+  db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+}
+
+export function openDb(filePath) {
+  if (filePath !== ':memory:') {
+    mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true });
+  }
+  const db = new DatabaseSync(filePath);
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA synchronous = NORMAL');
+  db.exec('PRAGMA busy_timeout = 5000');
+  migrate(db);
+  return db;
+}
+
+export function startRun(db, mode, toolVersion = null) {
+  const result = db.prepare(
+    'INSERT INTO runs (started_at, mode, status, tool_version) VALUES (?, ?, ?, ?)'
+  ).run(nowIso(), mode, 'running', toolVersion);
+  return Number(result.lastInsertRowid);
+}
+
+export function finishRun(db, runId, status, summary = null) {
+  db.prepare('UPDATE runs SET finished_at = ?, status = ?, summary_json = ? WHERE id = ?')
+    .run(nowIso(), status, summary == null ? null : JSON.stringify(summary), runId);
+}
+
+export function upsertSource(db, { url, title = null, discoveredFrom = 'urls', active = 1 }) {
+  const normalized = normalizeUrl(url);
+  const slug = slugFromUrl(normalized);
+  const existing = db.prepare('SELECT * FROM sources WHERE url = ?').get(normalized);
+  const at = nowIso();
+  if (existing) {
+    db.prepare('UPDATE sources SET title = COALESCE(?, title), last_seen = ?, active = ? WHERE id = ?')
+      .run(title, at, active ? 1 : 0, existing.id);
+    return existing.id;
+  }
+  const result = db.prepare(
+    `INSERT INTO sources (url, slug, title, discovered_from, first_seen, last_seen, active)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(normalized, slug, title, discoveredFrom, at, at, active ? 1 : 0);
+  return Number(result.lastInsertRowid);
+}
+
+export function setSourceActive(db, sourceId, active) {
+  db.prepare('UPDATE sources SET active = ?, last_seen = ? WHERE id = ?')
+    .run(active ? 1 : 0, nowIso(), sourceId);
+}
+
+export function insertSourceRun(db, fields) {
+  const result = db.prepare(
+    `INSERT INTO source_runs (
+       run_id, source_id, requested_url, final_url, http_status, title,
+       deal_group_id, deal_code, layout, started_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    fields.runId,
+    fields.sourceId,
+    fields.requestedUrl ?? null,
+    fields.finalUrl ?? null,
+    fields.httpStatus ?? null,
+    fields.title ?? null,
+    fields.dealGroupId ?? null,
+    fields.dealCode ?? null,
+    fields.layout ?? null,
+    nowIso()
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function finishSourceRun(db, sourceRunId, fields) {
+  db.prepare(
+    `UPDATE source_runs SET
+       final_url = ?, http_status = ?, title = ?, deal_group_id = ?, deal_code = ?,
+       layout = ?, eol = ?, batches = ?, rows_loaded = ?, rows_parsed = ?,
+       buttons = ?, sold_out = ?, unique_products = ?, complete = ?, error = ?,
+       finished_at = ?
+     WHERE id = ?`
+  ).run(
+    fields.finalUrl ?? null,
+    fields.httpStatus ?? null,
+    fields.title ?? null,
+    fields.dealGroupId ?? null,
+    fields.dealCode ?? null,
+    fields.layout ?? null,
+    fields.eol == null ? null : (fields.eol ? 1 : 0),
+    fields.batches ?? 0,
+    fields.rowsLoaded ?? 0,
+    fields.rowsParsed ?? 0,
+    fields.buttons ?? 0,
+    fields.soldOut ?? 0,
+    fields.uniqueProducts ?? 0,
+    fields.complete ? 1 : 0,
+    fields.error ?? null,
+    nowIso(),
+    sourceRunId
+  );
+}
+
+export function upsertBatch(db, sourceRunId, { counter, status, loadedCount, rows, sha256, attempts = 1, error = null }) {
+  db.prepare(
+    `INSERT INTO source_run_batches
+       (source_run_id, counter, status, loaded_count, rows, sha256, attempts, error)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(source_run_id, counter) DO UPDATE SET
+       status = excluded.status, loaded_count = excluded.loaded_count, rows = excluded.rows,
+       sha256 = excluded.sha256, attempts = excluded.attempts, error = excluded.error`
+  ).run(sourceRunId, counter, status, loadedCount ?? null, rows ?? null, sha256 ?? null, attempts, error);
+}
+
+export function upsertProduct(db, { productId, sku = null, name = null, url = null }) {
+  const id = Number(productId);
+  if (!Number.isFinite(id) || id <= 0) throw new Error(`Invalid product id: ${productId}`);
+  const at = nowIso();
+  db.prepare(
+    `INSERT INTO products (product_id, sku, name, url, first_seen, last_seen)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(product_id) DO UPDATE SET
+       sku = COALESCE(excluded.sku, products.sku),
+       name = COALESCE(excluded.name, products.name),
+       url = COALESCE(excluded.url, products.url),
+       last_seen = excluded.last_seen`
+  ).run(id, sku, name, url, at, at);
+  return id;
+}
+
+export function upsertSaleItem(db, fields) {
+  db.prepare(
+    `INSERT INTO sale_items (
+       source_run_id, position, product_id, sku, name, pack_label, pack_count,
+       page_price_cents, msrp_cents, price_per_cigar_cents, in_stock, max_qty, raw_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(source_run_id, product_id) DO UPDATE SET
+       position = excluded.position, sku = excluded.sku, name = excluded.name,
+       pack_label = excluded.pack_label, pack_count = excluded.pack_count,
+       page_price_cents = excluded.page_price_cents, msrp_cents = excluded.msrp_cents,
+       price_per_cigar_cents = excluded.price_per_cigar_cents, in_stock = excluded.in_stock,
+       max_qty = excluded.max_qty, raw_json = excluded.raw_json`
+  ).run(
+    fields.sourceRunId,
+    fields.position ?? null,
+    fields.productId,
+    fields.sku ?? null,
+    fields.name ?? null,
+    fields.packLabel ?? null,
+    fields.packCount ?? null,
+    fields.pagePriceCents ?? null,
+    fields.msrpCents ?? null,
+    fields.pricePerCigarCents ?? null,
+    fields.inStock ? 1 : 0,
+    fields.maxQty ?? null,
+    fields.rawJson ?? null
+  );
+}
+
+export function insertProbe(db, fields) {
+  const result = db.prepare(
+    `INSERT OR REPLACE INTO price_probes (
+       run_id, source_run_id, source_id, product_id, qty, unit_price_cents,
+       line_total_cents, cart_subtotal_cents, tier_kind, success, error,
+       cart_lines_before, cart_lines_after, probed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    fields.runId,
+    fields.sourceRunId ?? null,
+    fields.sourceId ?? null,
+    fields.productId,
+    fields.qty,
+    fields.unitPriceCents ?? null,
+    fields.lineTotalCents ?? null,
+    fields.cartSubtotalCents ?? null,
+    fields.tierKind,
+    fields.success ? 1 : 0,
+    fields.error ?? null,
+    fields.cartLinesBefore ?? null,
+    fields.cartLinesAfter ?? null,
+    fields.probedAt ?? nowIso()
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function insertTierRule(db, fields) {
+  const result = db.prepare(
+    `INSERT INTO tier_rules (
+       source_run_id, min_qty, max_qty, unit_price_cents, kind, evidence, observed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    fields.sourceRunId,
+    fields.minQty,
+    fields.maxQty ?? null,
+    fields.unitPriceCents ?? null,
+    fields.kind,
+    fields.evidence == null ? null : JSON.stringify(fields.evidence),
+    fields.observedAt ?? nowIso()
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function insertCatalogRun(db, fields) {
+  const result = db.prepare(
+    `INSERT INTO catalog_runs (run_id, index_name, started_at) VALUES (?, ?, ?)`
+  ).run(fields.runId, fields.indexName, nowIso());
+  return Number(result.lastInsertRowid);
+}
+
+export function finishCatalogRun(db, catalogRunId, fields) {
+  db.prepare(
+    `UPDATE catalog_runs SET
+       nb_hits = ?, partitions = ?, hits_fetched = ?, unique_objects = ?,
+       complete = ?, error = ?, finished_at = ?
+     WHERE id = ?`
+  ).run(
+    fields.nbHits ?? null,
+    fields.partitions ?? 0,
+    fields.hitsFetched ?? 0,
+    fields.uniqueObjects ?? 0,
+    fields.complete ? 1 : 0,
+    fields.error ?? null,
+    nowIso(),
+    catalogRunId
+  );
+}
+
+export function upsertCatalogItem(db, fields) {
+  db.prepare(
+    `INSERT INTO catalog_items (
+       catalog_run_id, object_id, product_id, name, url, type_id, price_cents,
+       price_max_cents, price_formatted, in_stock, visibility, categories_json, raw_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(catalog_run_id, object_id) DO UPDATE SET
+       product_id = excluded.product_id, name = excluded.name, url = excluded.url,
+       type_id = excluded.type_id, price_cents = excluded.price_cents,
+       price_max_cents = excluded.price_max_cents, price_formatted = excluded.price_formatted,
+       in_stock = excluded.in_stock, visibility = excluded.visibility,
+       categories_json = excluded.categories_json, raw_json = excluded.raw_json`
+  ).run(
+    fields.catalogRunId,
+    String(fields.objectId),
+    fields.productId ?? null,
+    fields.name ?? null,
+    fields.url ?? null,
+    fields.typeId ?? null,
+    fields.priceCents ?? null,
+    fields.priceMaxCents ?? null,
+    fields.priceFormatted ?? null,
+    fields.inStock == null ? null : (fields.inStock ? 1 : 0),
+    fields.visibility ?? null,
+    fields.categoriesJson ?? null,
+    fields.rawJson ?? null
+  );
+}
+
+export function insertCartAction(db, fields) {
+  const result = db.prepare(
+    `INSERT INTO cart_actions (
+       run_id, action, product_id, qty, http_status, result_status, message,
+       unit_price_cents, cart_lines_before, cart_lines_after, at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    fields.runId ?? null,
+    fields.action,
+    fields.productId ?? null,
+    fields.qty ?? null,
+    fields.httpStatus ?? null,
+    fields.resultStatus ?? null,
+    fields.message ?? null,
+    fields.unitPriceCents ?? null,
+    fields.cartLinesBefore ?? null,
+    fields.cartLinesAfter ?? null,
+    fields.at ?? nowIso()
+  );
+  return Number(result.lastInsertRowid);
+}
+
+export function startReplay(db, notes = null) {
+  const result = db.prepare('INSERT INTO replays (started_at, status, notes) VALUES (?, ?, ?)')
+    .run(nowIso(), 'running', notes);
+  return Number(result.lastInsertRowid);
+}
+
+export function finishReplay(db, replayId, status) {
+  db.prepare('UPDATE replays SET finished_at = ?, status = ? WHERE id = ?')
+    .run(nowIso(), status, replayId);
+}
+
+export function insertReplayItem(db, fields) {
+  db.prepare(
+    `INSERT INTO replay_items (replay_id, product_id, qty, added, unit_price_cents, error)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    fields.replayId,
+    fields.productId,
+    fields.qty,
+    fields.added ? 1 : 0,
+    fields.unitPriceCents ?? null,
+    fields.error ?? null
+  );
+}
