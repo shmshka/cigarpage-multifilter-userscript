@@ -60,10 +60,49 @@ test('query best ignores partial probes and falls back to the fixed tier rule', 
 
     const best3 = runQuery(dbPath, ['best', '--name', 'Test Toro', '--qty', '3']);
     assert.equal(best3[0].unitPriceCents, 2250);
+    assert.equal(best3[0].listPriceCents, 2500);
     assert.equal(best3[0].basis, 'tier_rule_fixed');
 
     const history = runQuery(dbPath, ['history', '--product-id', '111']);
     assert.equal(history.filter(row => row.channel === 'cart').length, 1);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('query best applies a stated percent rule to the list price', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'deal-log-query-'));
+  const dbPath = path.join(dir, 'test.sqlite');
+  const db = openDb(dbPath);
+  try {
+    const runId = startRun(db, 'test');
+    const sourceId = upsertSource(db, { url: 'https://www.cigarpage.com/percent.html' });
+    const sourceRunId = insertSourceRun(db, {
+      runId, sourceId, finalUrl: 'https://www.cigarpage.com/percent.html', httpStatus: 200,
+      title: 'Percent sale', dealGroupId: '456', layout: 'table',
+    });
+    upsertProduct(db, { productId: 222, sku: 'K5-PCT', name: 'Percent Toro 10pk' });
+    upsertSaleItem(db, {
+      sourceRunId, position: 1, productId: 222, rowKey: 'id:222', sku: 'K5-PCT',
+      name: 'Percent Toro 10pk', packLabel: '10-PACK', packCount: 10,
+      pagePriceCents: 10000, inStock: 1,
+    });
+    finishSourceRun(db, sourceRunId, {
+      finalUrl: 'https://www.cigarpage.com/percent.html', httpStatus: 200, title: 'Percent sale',
+      dealGroupId: '456', layout: 'table', eol: true, batches: 1, rowsLoaded: 1,
+      rowsParsed: 1, buttons: 1, soldOut: 0, uniqueProducts: 1, complete: 1,
+    });
+    insertTierRule(db, {
+      sourceRunId, minQty: 10, maxQty: null, unitPriceCents: null, kind: 'percent',
+      evidence: { source: 'page', text: '10% off when you buy 10+', percent: 10 },
+    });
+    finishRun(db, runId, 'complete');
+
+    const best10 = runQuery(dbPath, ['best', '--name', 'Percent Toro', '--qty', '10']);
+    assert.equal(best10[0].unitPriceCents, 9000);
+    assert.equal(best10[0].listPriceCents, 10000);
+    assert.equal(best10[0].basis, 'tier_rule_percent');
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

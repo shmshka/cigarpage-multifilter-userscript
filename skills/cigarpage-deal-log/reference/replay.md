@@ -1,7 +1,8 @@
 # Replaying a past sale item
 
 Replay means **add by numeric product ID**. It does not restore the old sale
-price; the live cart decides the current price, stock and tier.
+price; the live cart decides the current price and stock. A stated quantity deal
+still comes from the deal page, not from the cart.
 
 ## Commands
 

@@ -13,10 +13,11 @@ import {
   upsertBatch, upsertProduct, upsertSaleItem, insertProbe, insertTierRule,
   insertCatalogRun, finishCatalogRun, upsertCatalogItem, insertCartAction,
   upsertEmailMessage, upsertEmailLink, linkEmailMessage, setEmailLink,
+  setSourceProbePolicy,
 } from './lib/db.mjs';
 import { discoverSources } from './lib/discover.mjs';
 import { parseMbox, resolveEmailLink, classifyEmailLink } from './lib/emails.mjs';
-import { normalizeSaleRow, normalizeCatalogHit, classifyTier } from './lib/parsers.mjs';
+import { normalizeSaleRow, normalizeCatalogHit, parseStatedTier } from './lib/parsers.mjs';
 import { toCents, money, normalizeUrl } from './lib/util.mjs';
 import {
   PARSE_ROWS_SOURCE, PAGE_INFO_SOURCE, LOAD_BATCH_SOURCE, LIST_LINKS_SOURCE,
@@ -29,14 +30,14 @@ const SKILL_ROOT = path.resolve(HERE, '..');
 const DEFAULT_DB = path.join(SKILL_ROOT, '.data', 'cigarpage.sqlite');
 const DEFAULT_CONFIG = path.join(SKILL_ROOT, 'sources.json');
 const DEFAULT_EMAILS = path.resolve(SKILL_ROOT, '..', '..', 'cigarpage-emails');
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 function parseArgs(argv) {
   const opts = {
     urls: [], discover: false, mode: null, emails: DEFAULT_EMAILS,
     db: DEFAULT_DB, config: DEFAULT_CONFIG,
-    probe: 'all', tier: 'classify', algolia: true, limit: 0, maxSources: 0,
-    pace: 350, json: false, keepRaw: false, quiet: false, clearCart: false,
+    probe: 'auto', tier: 'classify', algolia: true, limit: 0, maxSources: 0,
+    pace: 350, sample: 2, json: false, keepRaw: false, quiet: false, clearCart: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -59,9 +60,10 @@ function parseArgs(argv) {
       case 'tier':
       case 'limit':
       case 'maxSources':
-      case 'pace': {
+      case 'pace':
+      case 'sample': {
         if (!next || next.startsWith('--')) throw new Error(`Missing value for ${token}`);
-        opts[name] = ['limit', 'maxSources', 'pace'].includes(name) ? Number(next) : next;
+        opts[name] = ['limit', 'maxSources', 'pace', 'sample'].includes(name) ? Number(next) : next;
         i++;
         break;
       }
@@ -97,8 +99,10 @@ function parseArgs(argv) {
     opts.discover = false;
     if (!opts.urls.length) throw new Error('Mode C requires --urls <sale-url,...>');
   }
-  if (!['all', 'none'].includes(opts.probe)) throw new Error('--probe must be all or none');
-  if (!['classify', 'none'].includes(opts.tier)) throw new Error('--tier must be classify or none');
+  if (!['auto', 'all', 'none'].includes(opts.probe)) throw new Error('--probe must be auto, all, or none');
+  if (opts.tier === 'classify') opts.tier = 'stated';
+  if (!['stated', 'none'].includes(opts.tier)) throw new Error('--tier must be stated or none');
+  if (!Number.isInteger(opts.sample) || opts.sample < 1) throw new Error('--sample must be a positive integer');
   opts.db = path.resolve(opts.db);
   opts.config = path.resolve(opts.config);
   opts.emails = path.resolve(opts.emails);
@@ -287,10 +291,17 @@ async function discoverEmailSources(client, db, opts) {
 }
 
 async function fetchSource(client, db, runId, source, opts) {
+  let promoText = null;
+  try {
+    const info = await client.evalJS(`${PAGE_INFO_SOURCE}(${JSON.stringify(source.url)})`);
+    if (info && info.promoText) promoText = info.promoText;
+  } catch {
+    // The promo header is metadata; an unreadable header must not fail the snapshot.
+  }
   const sourceRunId = insertSourceRun(db, {
     runId, sourceId: source.sourceId, requestedUrl: source.requestedUrl, finalUrl: source.url,
     httpStatus: source.status ?? 200, title: source.title, dealGroupId: source.dealGroupId,
-    dealCode: source.dealCode, layout: null,
+    dealCode: source.dealCode, promoText, layout: null,
   });
 
   let rows = [];
@@ -431,11 +442,29 @@ async function fetchSource(client, db, runId, source, opts) {
   });
   setSourceActive(db, source.sourceId, 1);
 
+  let statedTier = null;
+  if (opts.tier !== 'none' && promoText) {
+    statedTier = parseStatedTier(promoText);
+    if (statedTier) {
+      insertTierRule(db, {
+        sourceRunId,
+        minQty: statedTier.minQty,
+        maxQty: null,
+        unitPriceCents: statedTier.kind === 'fixed' ? statedTier.unitPriceCents : null,
+        kind: statedTier.kind,
+        evidence: {
+          source: 'page', text: promoText, matched: statedTier.matched,
+          percent: statedTier.percent ?? null,
+        },
+      });
+    }
+  }
+
   return {
     sourceRunId, sourceId: source.sourceId, url: source.url, slug: source.slug,
     dealGroupId: source.dealGroupId, complete, eol, batches, rows: rows.length,
     loaded: loadedSum, unique: uniqueRows.length, buttons, soldOut, uniqueProducts,
-    anonymous, layout, error,
+    anonymous, layout, error, promo: promoText, statedTier,
   };
 }
 
@@ -623,6 +652,22 @@ async function probeItems(client, db, runId, source, sourceRunId, formKey, items
   return results;
 }
 
+// A detector sample, not a survey: one item at the cheapest page price and one
+// at a different price are enough to tell whether the cart undercuts the page.
+function pickProbeSample(items, size) {
+  const pool = (items || []).filter(item => item.productId != null);
+  if (!pool.length) return [];
+  const chosen = [pool[0]];
+  const differentPrice = pool.find(item =>
+    item.productId !== chosen[0].productId && item.pagePriceCents !== chosen[0].pagePriceCents);
+  if (differentPrice) chosen.push(differentPrice);
+  for (const item of pool) {
+    if (chosen.length >= size) break;
+    if (!chosen.some(c => c.productId === item.productId)) chosen.push(item);
+  }
+  return chosen.slice(0, Math.max(1, size));
+}
+
 async function runProbes(client, db, runId, sourceResults, opts, cartGuard) {
   const usable = sourceResults.filter(s => s.complete && s.buttons > 0);
   if (!usable.length) return { skipped: true, reason: 'no complete source with in-stock items' };
@@ -640,6 +685,7 @@ async function runProbes(client, db, runId, sourceResults, opts, cartGuard) {
   cartGuard.owned = true;
   await client.evalJS(CART_CLEAR_SOURCE + '()');
 
+  const exhaustive = opts.probe === 'all';
   const summary = [];
   for (const source of usable) {
     const items = db.prepare(
@@ -649,91 +695,73 @@ async function runProbes(client, db, runId, sourceResults, opts, cartGuard) {
     ).all(source.sourceRunId);
     const limited = opts.limit > 0 ? items.slice(0, opts.limit) : items;
     const isLimited = limited.length < items.length;
-    const expected = limited.length;
-    log(opts, `probe source ${source.slug}: ${limited.length} in-stock items${isLimited ? ' (limited smoke run)' : ''}`);
-    let qty1 = await probeItems(
-      client, db, runId, source, source.sourceRunId, formKey,
-      limited.map(item => ({ ...item, qty: 1 })), 'qty1', opts,
-    );
-    const retryItems = qty1.filter(r => !r.success);
-    if (retryItems.length) {
-      log(opts, `  retrying ${retryItems.length} failed qty-1 probe(s) once`);
-      await client.nav(first.url);
-      await client.wait('settle', 10);
-      await installPageGlobals(client);
-      formKey = (await getFormKey(client, first.url)) || formKey;
-      const retry = await probeItems(
-        client, db, runId, source, source.sourceRunId, formKey,
-        retryItems.map(r => ({ productId: r.productId, qty: 1 })), 'qty1', opts,
-      );
-      const byId = new Map(qty1.map(r => [r.productId, r]));
-      for (const row of retry) byId.set(row.productId, row);
-      qty1 = [...byId.values()];
-    }
-    const ok = qty1.filter(r => r.success).length;
-    const failed = expected - ok;
+    const pageByProduct = new Map(limited.map(item => [item.productId, item.pagePriceCents]));
+    const sample = pickProbeSample(limited, opts.sample);
+    log(opts, `probe source ${source.slug}: ${limited.length} in-stock items, ${sample.length} sampled${isLimited ? ' (limited smoke run)' : ''}`);
 
-    let tier = null;
-    if (opts.tier !== 'none' && limited.length >= 2) {
-      const qty1ByProduct = new Map(qty1.filter(r => r.success).map(r => [r.productId, r.unitPriceCents]));
-      const candidates = limited.filter(i => qty1ByProduct.has(i.productId) && (i.maxQty == null || i.maxQty >= 4));
-      const pool = candidates.length >= 2 ? candidates : limited;
-      const sample = [pool[0]];
-      const firstBase = qty1ByProduct.get(pool[0].productId);
-      const different = pool.find(i => i.productId !== pool[0].productId && qty1ByProduct.get(i.productId) !== firstBase);
-      if (different) sample.push(different);
-      else if (pool[1]) sample.push(pool[1]);
-      const tierResults = await probeItems(
-        client, db, runId, source, source.sourceRunId, formKey,
-        sample.flatMap(item => [
-          { productId: item.productId, qty: 2, tierKind: 'tier2' },
-          { productId: item.productId, qty: 4, tierKind: 'tier4' },
-        ]),
-        'tier2', opts,
+    const probeSample = async list => {
+      let results = await probeItems(
+        client, db, runId, source, source.sourceRunId, formKey, list, 'qty1', opts,
       );
-      const samples = sample.map(item => {
-        const q2 = tierResults.find(r => r.productId === item.productId && r.qty === 2 && r.success);
-        const q4 = tierResults.find(r => r.productId === item.productId && r.qty === 4 && r.success);
-        return {
-          baseCents: qty1ByProduct.get(item.productId) ?? null,
-          qty2Cents: q2 ? q2.unitPriceCents : null,
-          qty4Cents: q4 ? q4.unitPriceCents : null,
-        };
-      });
-      tier = classifyTier(samples);
-      tier.failed = tierResults.filter(r => !r.success).length;
-      if (tier.kind === 'fixed') {
-        insertTierRule(db, { sourceRunId: source.sourceRunId, minQty: 2, maxQty: 3, unitPriceCents: tier.qty2Cents, kind: 'fixed', evidence: { samples } });
-        insertTierRule(db, { sourceRunId: source.sourceRunId, minQty: 4, maxQty: null, unitPriceCents: tier.qty4Cents, kind: 'fixed', evidence: { samples } });
-      } else {
-        insertTierRule(db, {
-          sourceRunId: source.sourceRunId, minQty: 2, maxQty: 3, unitPriceCents: null,
-          kind: tier.kind, evidence: { samples, ratios: tier },
-        });
-        insertTierRule(db, {
-          sourceRunId: source.sourceRunId, minQty: 4, maxQty: null, unitPriceCents: null,
-          kind: tier.kind, evidence: { samples, ratios: tier },
-        });
-        if (tier.kind === 'percent' || tier.kind === 'unknown') {
-          log(opts, `  tier is ${tier.kind}; probing every item at qty 2 and 4`);
-          const full = await probeItems(
-            client, db, runId, source, source.sourceRunId, formKey,
-            limited.flatMap(item => {
-              const out = [];
-              if (item.maxQty == null || item.maxQty >= 2) out.push({ productId: item.productId, qty: 2, tierKind: 'tier2' });
-              if (item.maxQty == null || item.maxQty >= 4) out.push({ productId: item.productId, qty: 4, tierKind: 'tier4' });
-              return out;
-            }),
-            'tier2', opts,
-          );
-          tier.fullProbes = full.length;
-          tier.fullFailed = full.filter(r => !r.success).length;
-        }
+      const failed = results.filter(r => !r.success);
+      if (failed.length) {
+        log(opts, `  retrying ${failed.length} failed probe(s) once`);
+        await client.nav(first.url);
+        await client.wait('settle', 10);
+        await installPageGlobals(client);
+        formKey = (await getFormKey(client, first.url)) || formKey;
+        const retry = await probeItems(
+          client, db, runId, source, source.sourceRunId, formKey,
+          failed.map(r => ({ productId: r.productId, qty: r.qty, tierKind: r.tierKind })), 'qty1', opts,
+        );
+        const byKey = new Map(results.map(r => [`${r.productId}:${r.qty}`, r]));
+        for (const row of retry) byKey.set(`${row.productId}:${row.qty}`, row);
+        results = [...byKey.values()];
+      }
+      return results;
+    };
+
+    // The detector: a small sample at qty 1 decides whether this sale page
+    // charges less in the cart than the listing shows. A full sweep is only
+    // worth its cost when the cart undercuts the page.
+    let qty1 = await probeSample(sample.map(item => ({ ...item, qty: 1 })));
+    const cartOnly = qty1.filter(r => r.success && r.unitPriceCents != null &&
+      pageByProduct.get(r.productId) != null && r.unitPriceCents < pageByProduct.get(r.productId));
+    let policy = exhaustive ? 'exhaustive' : (cartOnly.length ? 'cart-price' : 'page-price');
+    if (!sample.length) policy = 'none';
+
+    if (cartOnly.length || exhaustive) {
+      const probed = new Set(qty1.map(r => r.productId));
+      const rest = limited.filter(item => !probed.has(item.productId));
+      if (rest.length) {
+        const restResults = await probeSample(rest.map(item => ({ ...item, qty: 1 })));
+        qty1 = [...qty1, ...restResults];
       }
     }
+    const expected = cartOnly.length || exhaustive ? limited.length : sample.length;
+    const ok = qty1.filter(r => r.success).length;
+
+    const complete = sample.length > 0 && qty1.length === expected && ok === expected;
+    setSourceProbePolicy(db, source.sourceRunId, policy, {
+      sample: sample.map(item => item.productId),
+      cartOnly: cartOnly.map(r => r.productId),
+      exhaustive,
+      complete,
+      statedTier: source.statedTier ? source.statedTier.kind : null,
+    });
     summary.push({
-      source: source.slug, limited: isLimited,
-      qty1: { ok, failed, total: expected, observed: qty1.length }, tier,
+      source: source.slug, limited: isLimited, policy, complete,
+      sample: {
+        size: sample.length,
+        productIds: sample.map(item => item.productId),
+        cartOnly: cartOnly.map(r => r.productId),
+      },
+      qty1: {
+        ok, failed: expected - ok, total: expected, observed: qty1.length,
+        scope: cartOnly.length || exhaustive ? 'full' : 'sample',
+      },
+      promo: source.promo || null,
+      statedTier: source.statedTier || null,
     });
     await client.evalJS(CART_CLEAR_SOURCE + '()');
   }
@@ -810,25 +838,22 @@ async function main() {
     }
 
     let probes = null;
-    if (opts.probe === 'all' && sourceResults.some(s => s.complete && s.buttons > 0)) {
+    if (opts.probe !== 'none' && sourceResults.some(s => s.complete && s.buttons > 0)) {
       probes = await runProbes(client, db, runId, sourceResults, opts, cartGuard);
     }
 
     const sourcesComplete = sourceResults.every(s => s.complete);
     const catalogComplete = opts.algolia && catalog && catalog.complete;
     const noSources = sourceResults.length === 0;
-    const probesComplete = opts.probe === 'all' && opts.tier !== 'none' &&
-      (noSources || (probes && !probes.skipped && probes.sources.every(s => {
-        if (s.limited || s.qty1.failed !== 0 || s.qty1.total !== s.qty1.observed) return false;
-        if (!s.tier || s.tier.kind === 'fixed') return true;
-        return (s.tier.fullFailed || 0) === 0;
-      })));
+    const probesComplete = opts.probe !== 'none' && opts.tier !== 'none' &&
+      (noSources || (probes && !probes.skipped && probes.sources.every(s => s.complete && !s.limited)));
     const ok = sourcesComplete && !truncated && !discoveryIncomplete && catalogComplete && probesComplete;
     summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
     summary.options = {
       mode: opts.mode, emails: opts.mode === 'B' ? opts.emails : null,
       discovery: opts.discover, urls: opts.urls, algolia: opts.algolia,
-      probe: opts.probe, tier: opts.tier, limit: opts.limit, maxSources: opts.maxSources,
+      probe: opts.probe, tier: opts.tier, sample: opts.sample,
+      limit: opts.limit, maxSources: opts.maxSources,
       clearCart: opts.clearCart,
     };
     finishRun(db, runId, ok ? 'complete' : 'partial', summary);

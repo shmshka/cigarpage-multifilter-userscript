@@ -46,7 +46,8 @@ function print(rows, opts, columns = null) {
 function sourceRows(db) {
   return db.prepare(`
     SELECT s.id, s.slug, s.url, s.discovered_from, s.last_seen, s.active,
-           sr.deal_group_id, sr.finished_at, sr.rows_parsed, sr.buttons, sr.sold_out, sr.complete
+           sr.deal_group_id, sr.finished_at, sr.rows_parsed, sr.buttons, sr.sold_out,
+           sr.complete, sr.probe_policy
     FROM sources s
     LEFT JOIN v_latest_complete_source sr ON sr.source_id = s.id
     ORDER BY s.last_seen DESC
@@ -143,7 +144,7 @@ function bestForProduct(db, product, qty) {
     }
   } else {
     const item = db.prepare(`
-      SELECT source_run_id FROM v_sale_items_latest
+      SELECT source_run_id, page_price_cents FROM v_sale_items_latest
       WHERE product_id = ? ORDER BY source_run_id DESC LIMIT 1
     `).get(product.product_id);
     const rule = item ? db.prepare(`
@@ -159,9 +160,33 @@ function bestForProduct(db, product, qty) {
     if (rule && rule.unit_price_cents != null) {
       return {
         ...base, qty, unitPriceCents: rule.unit_price_cents,
-        unitPrice: money(rule.unit_price_cents), basis: 'tier_rule_fixed',
-        source: rule.slug, observedAt: rule.finished_at,
+        unitPrice: money(rule.unit_price_cents),
+        listPriceCents: item.page_price_cents, listPrice: money(item.page_price_cents),
+        basis: 'tier_rule_fixed', source: rule.slug, observedAt: rule.finished_at,
       };
+    }
+    const percentRule = item ? db.prepare(`
+      SELECT tr.evidence, tr.min_qty, sr.finished_at, s.slug
+      FROM source_runs sr
+      JOIN sources s ON s.id = sr.source_id
+      JOIN tier_rules tr ON tr.source_run_id = sr.id
+      WHERE sr.source_id = (SELECT source_id FROM source_runs WHERE id = ?)
+        AND tr.kind = 'percent'
+        AND tr.min_qty <= ? AND (tr.max_qty IS NULL OR ? <= tr.max_qty)
+      ORDER BY sr.finished_at DESC, tr.id DESC LIMIT 1
+    `).get(item.source_run_id, qty, qty) : null;
+    if (percentRule && item.page_price_cents != null) {
+      let percent = null;
+      try { percent = JSON.parse(percentRule.evidence || '{}').percent; } catch {}
+      if (Number.isFinite(percent) && percent > 0 && percent < 100) {
+        const unit = Math.round(item.page_price_cents * (100 - percent) / 100);
+        return {
+          ...base, qty, unitPriceCents: unit,
+          unitPrice: money(unit),
+          listPriceCents: item.page_price_cents, listPrice: money(item.page_price_cents),
+          basis: 'tier_rule_percent', source: percentRule.slug, observedAt: percentRule.finished_at,
+        };
+      }
     }
   }
   return {
@@ -194,7 +219,7 @@ function main() {
   try {
     switch (command) {
       case 'sources':
-        print(sourceRows(db), opts, ['slug', 'deal_group_id', 'last_seen', 'active', 'rows_parsed', 'buttons', 'sold_out', 'complete']);
+        print(sourceRows(db), opts, ['slug', 'deal_group_id', 'last_seen', 'active', 'rows_parsed', 'buttons', 'sold_out', 'complete', 'probe_policy']);
         break;
       case 'runs': {
         const rows = db.prepare('SELECT id, started_at, finished_at, mode, status, summary_json FROM runs ORDER BY id DESC LIMIT ?').all(opts.limit);
@@ -209,7 +234,7 @@ function main() {
         if (!opts.name) throw new Error('best requires --name <text>');
         const products = productSearch(db, opts.name, opts.limit);
         const rows = products.map(p => bestForProduct(db, p, opts.qty));
-        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'basis', 'inStock', 'maxQty', 'source', 'observedAt']);
+        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'listPrice', 'basis', 'inStock', 'maxQty', 'source', 'observedAt']);
         break;
       }
       case 'history':

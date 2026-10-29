@@ -25,12 +25,15 @@ The daily run is **manual and agent-run**. Do not create a scheduled task.
 - In email mode, every mbox message and every unique raw link, with its final
   CigarPage URL, status, source, HTTP status and checked time. `404`, `rejected`,
   `accepted` and `skipped` links are not re-resolved; `error` links are retried.
-- A cart probe for **every in-stock sale item at qty 1**, plus the group's
-  tier rule (fixed or percentage) and, when the tier is not fixed, every item's
-  qty 2 and qty 4 price.
+- A **cart-price check** per sale page: a detector sample at qty 1 decides
+  whether the page charges less in the cart than it lists, and only such pages
+  get a full qty-1 sweep.
+- The **stated quantity deal** from the page's deal header, kept alongside the
+  list price: fixed ("$25 each on 3+") or percent ("10% off on 10+").
 
-The database must contain observations, not representative samples. A page
-price is never assumed to be the cart price.
+The database must contain observations, not guesses. A page price is never
+assumed to be the cart price; it is recorded as the cart price only when the
+detector sample proves parity for that source.
 
 ## Quick start
 
@@ -68,9 +71,9 @@ node skills/cigarpage-deal-log/scripts/replay.mjs probe --source time-to-toro-ti
 ```
 
 Defaults: database `skills/cigarpage-deal-log/.data/cigarpage.sqlite`, probes
-`all`, tier `classify`, Algolia on. `--limit` caps qty-1 and tier probes to the
-first N items per source; it does not truncate the sale snapshot, and a limited
-run is reported as `partial`, never `complete`.
+`auto`, sample size 2, tier `stated`, Algolia on. `--limit` caps qty-1 probes to
+the first N items per source; it does not truncate the sale snapshot, and a
+limited run is reported as `partial`, never `complete`.
 
 | Flag | Effect |
 |---|---|
@@ -80,17 +83,18 @@ run is reported as `partial`, never `complete`.
 | `--emails <path>` | alternate CigarPage mbox (default `./cigarpage-emails`) |
 | `--config <path>` | alternate `sources.json` |
 | `--db <path>` | alternate SQLite file |
-| `--probe all\|none` | probe all in-stock items (default) or skip probes |
-| `--tier classify\|none` | classify the group tier (default) or skip it |
+| `--probe auto\|all\|none` | `auto` (default) samples first and sweeps only pages with cart-only prices; `all` probes every in-stock item at qty 1; `none` skips the cart entirely |
+| `--sample N` | detector sample size per source (default 2) |
+| `--tier stated\|none` | read the stated quantity deal from the deal header (default) or skip it |
 | `--no-algolia` | skip the catalog snapshot |
-| `--limit N` | cap qty-1/tier probes per source for a smoke run |
+| `--limit N` | cap qty-1 probes per source for a smoke run |
 | `--max-sources N` | cap discovered sources for a smoke run |
 | `--pace N` | pause between cart probes (default 350 ms) |
 | `--clear-cart` | allow the run to clear a non-empty cart |
 | `--keep-raw` | store catalog hit JSON for debugging |
 | `--json` / `--quiet` | JSON is always the result; quiet hides progress |
 
-`--no-probe`, `--tier none`, and `--no-algolia` always make the run `partial`.
+`--probe none`, `--tier none`, and `--no-algolia` always make the run `partial`.
 `--max-sources` and `--limit` make it `partial` only when they actually remove
 data (the cap binds or the limit cuts items). `--keep-raw` currently stores
 catalog hit JSON only; sale rows remain normalized.
@@ -172,32 +176,44 @@ price until every bucket is under the 1,000-hit cap.
 Done when `hits_fetched == nbHits == unique objectIDs` and every catalog item
 has an object ID and name. The catalog has no SKU field; match by product ID.
 
-### 5. Probe prices
+### 5. Check cart prices
 
-For every complete source, every in-stock item **with a product ID** is added
-alone at qty 1, its line price is read, it is removed, and the cart is verified
-empty. Anonymous sold-out grid cards have no product ID and cannot be probed;
-they remain page history. Failures are recorded with their error; they are not
-skipped or inferred.
+Every complete source is classified by a **detector sample**, not by a blind
+sweep. The collector adds up to `--sample` (default 2) in-stock items with
+product IDs, alone, at qty 1, reads each line price, and removes it. It prefers
+items with different page prices. Anonymous sold-out grid cards have no product
+ID and remain page history. Failures are recorded and retried once; they are
+never skipped or inferred.
 
-Done when `probes_ok + probes_failed == in_stock_items` for every source and
-the cart has zero lines.
+- Any sampled cart price **below** its page price → `cart-price`; sweep every
+  in-stock item at qty 1.
+- Otherwise → `page-price`; the sample is the evidence and the remaining items
+  are not probed. CigarPage exposes no reliable page or loader marker for
+  cart-only pricing, so the measured cart price is the only honest signal.
 
-### 6. Resolve the tier
+Done when every source has a probe policy, every `cart-price` source has a
+qty-1 observation for each in-stock item, every `page-price` source has a
+successful sample, and the cart has zero lines.
 
-The tier is per deal group, not site-wide. The collector measures two items at
-qty 2 and qty 4, preferring two **different successful qty-1 cart prices**:
+### 6. Record the stated quantity deal
 
-- **fixed** — same unit price across items; store the group rule. If every item
-  has the same base price, fixed and percentage rules produce identical unit
-  prices for the observed group, so the rule is stored as fixed with
-  `uniformBase: true`;
-- **percentage** — unit price scales with base price; probe **every** item at
-  qty 2 and qty 4;
-- **unknown** — probe every item at qty 2 and qty 4.
+Quantity discounts are **stated by the deal**, not discovered by probing. The
+collector reads the page's deal header (`.productHeader`) into
+`source_runs.promo_text` and parses simple rules such as:
 
-Done when every source has a tier kind and, for non-fixed tiers, every in-stock
-item with a product ID has the required qty 2 and qty 4 observations.
+- `$25 each on 3+` → fixed unit price from qty 3;
+- `10% off when you buy 10+` → percentage off the list price from qty 10.
+
+The list price stays on every sale row; the parsed rule is stored in
+`tier_rules` with the header text as evidence. `query.mjs best --qty N` applies
+a fixed rule directly and a percent rule against the item's list price, and
+reports `listPrice` alongside `unitPrice`.
+
+An unparsed header is kept as raw `promo_text` with no invented numbers.
+`--tier none` skips the header parse and makes the run `partial`.
+
+Done when every source has its deal header (or a null with no header present)
+and every parsed rule records its threshold, discount and source text.
 
 ### 7. Report
 
@@ -206,8 +222,8 @@ partial or failed run is valid history. Sale/catalog latest views require their
 individual source/catalog run to be complete; probe-based best prices and cart
 history require an overall complete run.
 
-Done when the summary has source counts, catalog counts, probe counts, tier
-kinds, and a concrete reason for any partial result.
+Done when the summary has source counts, catalog counts, probe policies, stated
+deals, and a concrete reason for any partial result.
 
 ### 8. Query or replay
 
@@ -223,16 +239,19 @@ cart is empty.
 - Discovery: every hub candidate classified; manual entries accounted for;
   boundary printed.
 - Each source: `eol`, reconciled counts, no duplicate row keys, complete flag.
-- Every in-stock item with a product ID: qty-1 probe accounted for (success or
-  recorded failure).
-- Tier: fixed rule with evidence, or full qty-2/qty-4 probes.
+- Probe policy: every source is `cart-price`, `page-price`, `exhaustive`, or
+  `none`, with the sampled product IDs as evidence.
+- `cart-price`: a qty-1 observation for every in-stock item with a product ID.
+- `page-price`: a successful detector sample at qty 1.
+- Stated deal: the deal header is stored; a parsed rule records its threshold,
+  discount and source text, or the raw text stands alone.
 - Catalog: `2,802/2,802`-style equality of `nbHits`, fetched and unique.
 - Email mode: every message and link is logged; every link is terminal or
   `error`; `checkedNow` reports only new/retried links.
 - Cart: zero lines before and after probes/replay.
 - Run status `complete` only when all of the above hold, no `--max-sources`
-  truncation occurred, and the run used Algolia + probes + tier classification.
-  Otherwise `partial` or `failed` with a reason.
+  truncation occurred, and the run used Algolia + the cart-price check + the
+  stated-deal read. Otherwise `partial` or `failed` with a reason.
 
 ## Failure and recovery
 
@@ -247,6 +266,9 @@ cart is empty.
 | `The product could not be found` | Product disabled/deleted; the snapshot cannot force it. |
 | Algolia count mismatch | Catalog run is partial; inspect partitions and rerun. |
 | Grid item without product ID | Stored as an anonymous sale item; it is history, not replayable. |
+| Sampled cart price equals page price | Source is `page-price`; skip the sweep. Use `--probe all` when certainty for every item is required. |
+| Sampled cart price below page price | Source is `cart-price`; the full qty-1 sweep runs automatically. |
+| Deal header unparsed | Keep it in `promo_text`; do not invent a threshold or discount. |
 
 ## Reference
 

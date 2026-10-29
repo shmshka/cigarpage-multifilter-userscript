@@ -9,7 +9,7 @@ import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'schema.sql');
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 8;
 
 const VIEWS = [
   'v_price_history', 'v_catalog_latest', 'v_best_price', 'v_probe_latest',
@@ -107,6 +107,25 @@ function migrate(db) {
   } else if (version === 5) {
     // v6: email-message and email-link log tables.
     db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+  } else if (version === 6) {
+    // v7: per-source probe policy (cart-price detection result).
+    const columns = new Set(
+      db.prepare("SELECT name FROM pragma_table_info('source_runs')").all().map(row => row.name));
+    if (!columns.has('probe_policy')) {
+      db.exec('ALTER TABLE source_runs ADD COLUMN probe_policy TEXT');
+    }
+    if (!columns.has('probe_evidence')) {
+      db.exec('ALTER TABLE source_runs ADD COLUMN probe_evidence TEXT');
+    }
+    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+  } else if (version === 7) {
+    // v8: the deal header carries the stated quantity discount.
+    const columns = new Set(
+      db.prepare("SELECT name FROM pragma_table_info('source_runs')").all().map(row => row.name));
+    if (!columns.has('promo_text')) {
+      db.exec('ALTER TABLE source_runs ADD COLUMN promo_text TEXT');
+    }
+    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
   } else {
     throw new Error(`Unsupported deal-log schema version ${version}; expected ${SCHEMA_VERSION}`);
   }
@@ -168,8 +187,8 @@ export function insertSourceRun(db, fields) {
   const result = db.prepare(
     `INSERT INTO source_runs (
        run_id, source_id, requested_url, final_url, http_status, title,
-       deal_group_id, deal_code, layout, started_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       deal_group_id, deal_code, promo_text, layout, started_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     fields.runId,
     fields.sourceId,
@@ -179,6 +198,7 @@ export function insertSourceRun(db, fields) {
     fields.title ?? null,
     fields.dealGroupId ?? null,
     fields.dealCode ?? null,
+    fields.promoText ?? null,
     fields.layout ?? null,
     nowIso()
   );
@@ -213,6 +233,11 @@ export function finishSourceRun(db, sourceRunId, fields) {
     nowIso(),
     sourceRunId
   );
+}
+
+export function setSourceProbePolicy(db, sourceRunId, policy, evidence = null) {
+  db.prepare('UPDATE source_runs SET probe_policy = ?, probe_evidence = ? WHERE id = ?')
+    .run(policy ?? null, evidence == null ? null : JSON.stringify(evidence), sourceRunId);
 }
 
 export function upsertBatch(db, sourceRunId, { counter, status, loadedCount, rows, sha256, attempts = 1, error = null }) {

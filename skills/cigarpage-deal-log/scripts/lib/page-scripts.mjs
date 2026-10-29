@@ -157,6 +157,7 @@ function pageInfo(url) {
     const doc = new DOMParser().parseFromString(text, 'text/html');
     const init = text.match(/GroupedLoader\.init\(\s*['"][^'"]+['"]\s*,\s*['"]?(\d+)['"]?/);
     const sku = text.match(/"AddedItemSKU"\s*:\s*"([^"]+)"/);
+    const promo = doc.querySelector('.productHeader');
     return {
       status: res.status,
       finalUrl: res.url,
@@ -164,6 +165,7 @@ function pageInfo(url) {
       challenge: /just a moment|verify you are human|attention required|checking your browser/i.test(text),
       dealGroupId: init ? init[1] : null,
       dealCode: sku ? sku[1] : null,
+      promoText: promo ? String(promo.textContent || '').replace(/\s+/g, ' ').trim() : null,
     };
   });
 }

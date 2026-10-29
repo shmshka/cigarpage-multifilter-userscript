@@ -151,18 +151,33 @@ form_key=<page form key>&product=<numeric id>&related_product=&qty=1&isAjax=1
 - The page price (`data-productprice`, `.price`) is not necessarily the cart
   price. Example: `ninety-nine-mazo-pip-em.html` shows `$99`; item `218646`
   adds at `$95.00`.
-- Measure every in-stock item **that has a product ID** alone at qty 1.
-  Anonymous sold-out grid cards have no ID and cannot be probed. Cart rules
+- Detect cart-only pricing before sweeping. Probe a sample (default two in-stock
+  items with different page prices) at qty 1. Any sampled cart price below its
+  page price means the page has cart-only pricing; only then is every in-stock
+  item with a product ID probed at qty 1. A sample that matches the page is
+  recorded as `page-price` and its remaining items are left unprobed.
+- Why the sample decides: neither the sale page nor the loader JSON exposes a
+  cart-price marker. Checked on 2026-10-29 across 14 sources and 27 sampled
+  items: the only "secret" text was the sitewide "Top-Secret Email List" nav
+  link, the loader returned only `status/html/loadedCount/eol`, and every
+  sampled cart price equalled its page price. History shows cart-only pricing is
+  real — the `decoded/` files for `big-brand-box-saleacious-deal` and
+  `tenskis-on-tuesdays` record 20-30% cart discounts — but the page does not
+  advertise it, so the cart is the only witness.
+- Anonymous sold-out grid cards have no ID and cannot be probed. Cart rules
   apply per deal group, not site-wide: a mixed-group item does not lift another
   group's price.
-- The Toro/`232082` group: 1 = `$25.00`, 2–3 = `$22.50`, 4+ = `$19.99`.
-  Same-item quantities count, and distinct items from the same group also count.
-- Classify the tier using two successful qty-1 cart prices. If the unit price
-  is identical, the rule is fixed. If it scales with the base, it is a
-  percentage; then probe every item at qty 2 and qty 4. If neither, treat as
-  unknown and probe every item. When every observed item has the same base
-  price, fixed and percentage rules coincide; the rule is stored as fixed with
-  `uniformBase: true`.
+- Quantity deals are stated, not measured. The deal header (`.productHeader`)
+  carries the rule, for example "Get your Monte's worth! Fivers $25 each on 3+"
+  on `get-your-montes-worth-catnip-deal.html`. Parse the threshold and the
+  discount into a tier rule, and keep the list price on every sale row. A stated
+  deal is trusted; do not cart-probe qty 2/qty 4 to verify it.
+- Both prices are kept: the row price is the list price, and the stated rule is
+  the discounted price at its threshold. A percent rule is applied to each
+  item's list price when queried, not flattened into one price.
+- Historical measured example, before stated-deal capture: the Toro/`232082`
+  group was 1 = `$25.00`, 2–3 = `$22.50`, 4+ = `$19.99`. Same-item quantities
+  count, and distinct items from the same group also count.
 
 ## Unlisted products and replay
 

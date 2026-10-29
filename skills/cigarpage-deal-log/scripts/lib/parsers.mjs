@@ -127,3 +127,32 @@ export function classifyTier(samples) {
   }
   return { kind: 'unknown', reason: 'neither fixed nor common percentage' };
 }
+
+// The sale pages state their quantity deals in the deal header, for example
+// "Fivers $25 each on 3+" or "10% off when you buy 10+". The list price stays on
+// each sale row; this parser only recovers the stated discount rule.
+export function parseStatedTier(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  const money = clean.match(
+    /\$\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(?:each|ea)\b[^.]{0,24}?\b(\d+)\s*\+/i);
+  if (money) {
+    const unitPriceCents = toCents(`$${money[1]}`);
+    const minQty = Number.parseInt(money[2], 10);
+    if (Number.isFinite(unitPriceCents) && minQty > 1) {
+      return { kind: 'fixed', minQty, unitPriceCents, percent: null, matched: money[0] };
+    }
+  }
+  const percent = clean.match(
+    /(\d{1,2}(?:\.\d+)?)\s*%\s*off\b[^.]{0,24}?\b(\d+)\s*\+/i) ||
+    clean.match(/\b(\d+)\s*\+\s*(?:get|gets|save[s]?|take[s]?)\s*(\d{1,2}(?:\.\d+)?)\s*%\s*off/i);
+  if (percent) {
+    const firstIsQty = /^\d+\s*\+/.test(percent[0]);
+    const pct = Number.parseFloat(firstIsQty ? percent[2] : percent[1]);
+    const minQty = Number.parseInt(firstIsQty ? percent[1] : percent[2], 10);
+    if (Number.isFinite(pct) && pct > 0 && pct < 100 && minQty > 1) {
+      return { kind: 'percent', minQty, unitPriceCents: null, percent: pct, matched: percent[0] };
+    }
+  }
+  return null;
+}

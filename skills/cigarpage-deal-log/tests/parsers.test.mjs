@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { packCount, normalizeSaleRow, normalizeCatalogHit, classifyTier } from '../scripts/lib/parsers.mjs';
+import { packCount, normalizeSaleRow, normalizeCatalogHit, classifyTier, parseStatedTier } from '../scripts/lib/parsers.mjs';
 import { toCents } from '../scripts/lib/util.mjs';
 
 test('pack count parses labels and names', () => {
@@ -94,4 +94,22 @@ test('catalog hit normalizes range price and categories', () => {
   assert.equal(hit.imageUrl, 'https://example/image.jpg');
   assert.equal(hit.productUrl, 'https://www.cigarpage.com/x.html');
   assert.match(hit.categoriesJson, /Cigars/);
+});
+
+test('stated quantity deals parse from the deal header', () => {
+  assert.deepEqual(
+    (({ kind, minQty, unitPriceCents }) => ({ kind, minQty, unitPriceCents }))(
+      parseStatedTier("Get your Monte's worth! Fivers $25 each on 3+")),
+    { kind: 'fixed', minQty: 3, unitPriceCents: 2500 });
+  assert.deepEqual(
+    (({ kind, minQty, percent }) => ({ kind, minQty, percent }))(
+      parseStatedTier('Save big: 10% off when you buy 10+')),
+    { kind: 'percent', minQty: 10, percent: 10 });
+  assert.deepEqual(
+    (({ kind, minQty, percent }) => ({ kind, minQty, percent }))(
+      parseStatedTier('Bundle up: 12+ get 15% off')),
+    { kind: 'percent', minQty: 12, percent: 15 });
+  assert.equal(parseStatedTier('Top-rated cigars start at $3.63'), null);
+  assert.equal(parseStatedTier('73% off at da Page'), null);
+  assert.equal(parseStatedTier(''), null);
 });

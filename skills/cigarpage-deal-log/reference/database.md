@@ -73,9 +73,21 @@ inspect the log.
 - `price_probes` is what the cart actually charged. `qty` is the number of units
   in that probe (1, 2 or 4). `tier_kind` is `qty1`, `tier2` or `tier4`.
   Anonymous sale rows have no product ID and therefore no probe.
-- `tier_rules.kind` is `fixed`, `percent` or `unknown`. A fixed rule carries
-  the unit price for its qty range; percentage and unknown require per-item
-  qty 2/4 probes.
+- `source_runs.probe_policy` is the detector outcome: `cart-price` (a sampled
+  cart price was below the page price, so every in-stock item was probed at
+  qty 1), `page-price` (the sample matched the page, so no sweep),
+  `exhaustive` (`--probe all`), or `none` (no usable sample). `probe_evidence`
+  stores the sampled product IDs, the cart-only IDs, and whether the sweep was
+  exhaustive.
+- `source_runs.promo_text` is the deal header (`.productHeader`) verbatim, for
+  example "Fivers $25 each on 3+". It is the source of every stated tier rule.
+- `tier_rules` holds the **stated** quantity deal: `fixed` carries the
+  discounted unit price for quantities at or above `min_qty`; `percent` keeps
+  the percentage in `evidence.percent` and is applied to each item's list price
+  at query time. `observed_at` is capture time, not a probe time. No rule is
+  stored when the header states no quantity deal.
+- On a `page-price` source the `price_probes` rows are the detector sample only.
+  They observe those items; they do not claim the rest of the page was probed.
 - Never use `page_price_cents` as a substitute for a missing cart price without
   labelling the basis.
 
@@ -93,7 +105,10 @@ inspect the log.
 
 Sale/catalog latest views require the individual source run or catalog run to
 be complete; probe/best/cart-history views require the overall run status to be
-`complete`. A run that is partial only because probes were skipped can still
+`complete`. A run is complete when every source has a probe policy, every
+`cart-price` source is fully probed at qty 1, every `page-price` source has a
+successful detector sample, every deal header is captured, and the catalog
+reconciles. A run that is partial only because probes were skipped can still
 supply the latest valid sale and catalog snapshots. Partial/failed runs remain
 visible through `runs` for debugging.
 
@@ -107,13 +122,16 @@ visible through `runs` for debugging.
 4. for qty 1, then falls back to the visible Algolia catalog minimum
    (`catalog_min`, explicitly labelled as a catalog price);
 5. for qty > 1, falls back to a **fixed** `tier_rule` for the product's source
-   (`tier_rule_fixed`);
+   (`tier_rule_fixed`), or a **percent** rule applied to the item's list price
+   (`tier_rule_percent`);
 6. otherwise returns `no_observation` rather than guessing.
 
 Probe-based best prices only use **complete** runs. The output includes
 `inStock` and `maxQty`; a qty above `maxQty` returns `max_qty_exceeded` rather
 than a tier price. Page and catalog fallbacks are labelled and may represent a
-sold-out item; read `inStock` before treating them as purchasable.
+sold-out item; read `inStock` before treating them as purchasable. An item from
+a `page-price` source that is outside the detector sample falls back to
+`page_price`, which the sample showed to equal the cart price for that source.
 
 `query.mjs history --product-id <id>` returns every sale-page and **probe**
 cart observation, plus the latest catalog records, newest first. Replay attempts
@@ -134,7 +152,8 @@ A daily run stores roughly:
 
 - 2,802 catalog rows;
 - the sale rows for each active source (hundreds to a few thousand);
-- one qty-1 probe per in-stock sale item, plus tier probes.
+- one qty-1 probe for each detector sample item, plus a full sweep only for
+  sources that charge less in the cart than on the page.
 
 Measured during development: a 206-sale-row + 2,802-catalog-row database is
 about 1.4 MB; a full 11-source run with probes is several MB. With normalized
