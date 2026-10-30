@@ -42,6 +42,34 @@ each group into exactly one `dealType`:
 | `bogo` | A buy-X-get-Y offer. Not a price tier; no rule. |
 | `list-price` | The page price is already discounted against MSRP; there is no quantity threshold ("73% off at da Page"). |
 | `unknown` | The copy is ambiguous or truncated. Never guess. |
+| `needs-review` | A mechanism that does not fit the known types, or one you have not seen before. Requires a `question`; the pass stops for the user. |
+
+### New deal types: ask, don't guess
+
+When the copy introduces a mechanism outside the table — a spend threshold
+("$100+ ships free"), a coupon code, a mix-and-match bundle, a
+gift-with-purchase, a "buy 2 get 1 free" variant you have not handled, or
+anything unfamiliar — do **not** force it into `list-price` and do not invent a
+rule. Record `needs-review` with the shortest quote and one concrete question:
+
+```json
+[
+  {
+    "promoHash": "…",
+    "dealType": "needs-review",
+    "quote": "$100+ ships free",
+    "question": "Is the free-shipping threshold applied per order or per brand, and should the log store it as a rule?",
+    "confidence": 0.6
+  }
+]
+```
+
+Then stop the pass and show the user the quote and the question. Ask for
+verification and instruction; do not classify the rest of that group until they
+answer. `pending` excludes `needs-review`, so unanswered items do not disappear;
+`deals.mjs review` lists them with their question and quote. After the user
+answers, apply the confirmed classification (which replaces the `needs-review`
+row) or add the new type to this table and the validator first.
 
 Write one proposal per `promoHash`:
 
@@ -78,6 +106,8 @@ and sets `deal_source = 'agent'`.
 - A marketing percentage without a quantity threshold is `list-price`.
 - If the copy is truncated before the terms, use `unknown`; do not infer.
 - One proposal per `promoHash` covers every run with that copy.
+- A mechanism you have not seen goes to `needs-review`; never stretch an
+  existing type to cover it.
 - Applying after collection is safe: cart probes no longer depend on tier rules.
   The rule affects `query.mjs best --qty N` immediately.
 
@@ -85,6 +115,6 @@ and sets `deal_source = 'agent'`.
 
 `source_runs.deal_type`, `deal_rule`, `deal_source` and `deal_evidence` record
 the outcome. `deal_evidence` holds the quote, confidence and model for an agent
-classification, or the matched text for the regex. `pending` only lists
-`deal_type IS NULL` runs, so an explicit `unknown` is terminal until the page is
-re-collected.
+classification, or the matched text for the regex; a `needs-review` row also
+stores the question. `pending` only lists `deal_type IS NULL` runs, so an
+explicit `unknown` is terminal until the page is re-collected.

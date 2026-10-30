@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { openDb, startRun, finishRun, upsertSource, insertSourceRun, finishSourceRun } from '../scripts/lib/db.mjs';
-import { validateDeal, pendingDeals, applyDeal, promoHash } from '../scripts/lib/deals.mjs';
+import { validateDeal, pendingDeals, reviewDeals, applyDeal, promoHash } from '../scripts/lib/deals.mjs';
 
 const PROMO = "Get your Monte's worth! Fivers $25 each on 3+ — Buy-more-save-more: grab any fiver for $29, grapple 3 or more 5-packs at $25.";
 
@@ -102,5 +102,37 @@ test('apply rejects a proposal whose quote is not in the copy', () => {
   assert.equal(result.applied, 0);
   assert.equal(result.skipped.length, 1);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM tier_rules').get().n, 0);
+  db.close();
+});
+
+test('a new deal type needs a question and is surfaced for review', () => {
+  const db = openDb(':memory:');
+  const { sourceRunId } = seedRun(db, { promoText: 'Spend $100 and shipping is free on every order.' });
+
+  const missing = validateDeal({
+    promoText: 'Spend $100 and shipping is free on every order.',
+    dealType: 'needs-review', quote: 'Spend $100',
+  });
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join(' '), /requires a question/);
+
+  const result = applyDeal(db, {
+    sourceRunId, dealType: 'needs-review', quote: 'Spend $100',
+    question: 'Is the free-shipping threshold per order or per brand?',
+    confidence: 0.6, model: 'test',
+  });
+  assert.equal(result.applied, 1);
+  assert.equal(pendingDeals(db).length, 0);
+
+  const review = reviewDeals(db);
+  assert.equal(review.length, 1);
+  assert.match(review[0].question, /per order or per brand/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM tier_rules').get().n, 0);
+
+  const resolved = applyDeal(db, {
+    sourceRunId, dealType: 'list-price', quote: 'shipping is free',
+  });
+  assert.equal(resolved.applied, 1);
+  assert.equal(reviewDeals(db).length, 0);
   db.close();
 });

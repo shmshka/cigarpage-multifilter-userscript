@@ -887,10 +887,20 @@ async function main() {
       SELECT COUNT(*) n FROM source_runs
       WHERE complete = 1 AND promo_text IS NOT NULL AND deal_type IS NULL
     `).get().n;
+    const dealNeedsReview = db.prepare(`
+      SELECT COUNT(*) n FROM source_runs
+      WHERE complete = 1 AND deal_type = 'needs-review'
+    `).get().n;
     const ok = sourcesComplete && !truncated && !discoveryIncomplete && catalogComplete && probesComplete;
-    summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes, dealPending };
+    summary = {
+      ...summary, ok, status: ok ? 'complete' : 'partial',
+      sources: sourceResults, catalog, probes, dealPending, dealNeedsReview,
+    };
     if (dealPending) {
       log(opts, `${dealPending} deal group(s) pending classification: node skills/cigarpage-deal-log/scripts/deals.mjs pending`);
+    }
+    if (dealNeedsReview) {
+      log(opts, `${dealNeedsReview} deal group(s) need user verification: node skills/cigarpage-deal-log/scripts/deals.mjs review`);
     }
     summary.options = {
       mode: opts.mode, emails: opts.mode === 'B' ? opts.emails : null,

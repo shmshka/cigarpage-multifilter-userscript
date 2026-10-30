@@ -202,14 +202,14 @@ successful sample, and the cart has zero lines.
 ### 6. Record the stated quantity deal
 
 Quantity discounts are **stated by the deal**, not discovered by probing. The
-collector reads the page's deal header (`.productHeader`) into
+collector reads the page's deal copy (header plus description) into
 `source_runs.promo_text` and parses simple rules such as:
 
 - `$25 each on 3+` → fixed unit price from qty 3;
 - `10% off when you buy 10+` → percentage off the list price from qty 10.
 
 The list price stays on every sale row; the parsed rule is stored in
-`tier_rules` with the header text as evidence. `query.mjs best --qty N` applies
+`tier_rules` with the quoted text as evidence. `query.mjs best --qty N` applies
 a fixed rule directly and a percent rule against the item's list price, and
 reports `listPrice` alongside `unitPrice`.
 
@@ -230,8 +230,21 @@ quote. Deal types, the proposal schema and the validation gate are in
 `reference/deal-classification.md`. Classification is metadata: an
 `unknown` page is valid history, not a partial run.
 
-Done when every parsed rule records its threshold, discount and source text, and
-every pending deal group is either applied or explicitly marked `unknown`.
+**A new deal type stops the pass.** When the copy describes a mechanism that
+does not fit the known types — a spend threshold, coupon code, mix-and-match
+bundle, free-shipping or gift-with-purchase rule, or anything you have not seen
+before — record `needs-review` with the quote and one concrete question, then
+show the user the quote and ask for verification and instruction. Do not force
+it into `list-price`, do not invent a rule, and do not continue the
+classification pass past it:
+
+```bash
+node skills/cigarpage-deal-log/scripts/deals.mjs review
+```
+
+Done when every parsed rule records its threshold, discount and source text,
+every pending group is applied or explicitly marked `unknown`, and every
+`needs-review` item has been shown to the user with its question.
 
 ### 7. Report
 
@@ -240,8 +253,13 @@ partial or failed run is valid history. Sale/catalog latest views require their
 individual source/catalog run to be complete; probe-based best prices and cart
 history require an overall complete run.
 
+If the summary reports `dealNeedsReview`, show each quoted line and its question
+to the user and ask for verification and instruction before closing out the
+task. That is a question for the user, not something to classify silently.
+
 Done when the summary has source counts, catalog counts, probe policies, stated
-deals, and a concrete reason for any partial result.
+deals, and a concrete reason for any partial result, and every `needs-review`
+item has been put to the user.
 
 ### 8. Query or replay
 
@@ -264,7 +282,8 @@ cart is empty.
 - Stated deal: the deal header is stored; a parsed rule records its threshold,
   discount and source text, or the raw text stands alone.
 - Deal classification: every pending group is applied or explicitly `unknown`;
-  the run summary reports `dealPending`.
+  the run summary reports `dealPending`; `needs-review` items are shown to the
+  user with a quote and question before the task closes.
 - Catalog: `2,802/2,802`-style equality of `nbHits`, fetched and unique.
 - Email mode: every message and link is logged; every link is terminal or
   `error`; `checkedNow` reports only new/retried links; sources logged within

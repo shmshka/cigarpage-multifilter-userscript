@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 
 import { insertTierRule } from './db.mjs';
 
-export const DEAL_TYPES = ['quantity-tier', 'cart-only', 'bogo', 'list-price', 'unknown'];
+export const DEAL_TYPES = ['quantity-tier', 'cart-only', 'bogo', 'list-price', 'unknown', 'needs-review'];
 
 export function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
@@ -25,7 +25,7 @@ function quoteNumbers(quote) {
   return found;
 }
 
-export function validateDeal({ promoText, dealType, rule = null, quote, confidence = null }) {
+export function validateDeal({ promoText, dealType, rule = null, quote, question = null, confidence = null }) {
   const errors = [];
   if (!DEAL_TYPES.includes(dealType)) errors.push(`dealType must be one of ${DEAL_TYPES.join(', ')}`);
 
@@ -36,6 +36,14 @@ export function validateDeal({ promoText, dealType, rule = null, quote, confiden
 
   if (confidence != null && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1)) {
     errors.push('confidence must be between 0 and 1');
+  }
+
+  let normalizedQuestion = null;
+  if (dealType === 'needs-review') {
+    normalizedQuestion = normalizeText(question);
+    if (!normalizedQuestion) errors.push('needs-review requires a question for the user');
+  } else if (question) {
+    errors.push('question is only valid with needs-review');
   }
 
   let normalizedRule = null;
@@ -73,7 +81,7 @@ export function validateDeal({ promoText, dealType, rule = null, quote, confiden
     errors.push(`${dealType} must not carry a rule`);
   }
 
-  return { ok: errors.length === 0, errors, rule: normalizedRule };
+  return { ok: errors.length === 0, errors, rule: normalizedRule, question: normalizedQuestion };
 }
 
 export function pendingDeals(db) {
@@ -99,8 +107,34 @@ export function pendingDeals(db) {
   return [...groups.values()];
 }
 
+export function reviewDeals(db) {
+  const rows = db.prepare(`
+    SELECT sr.id, sr.promo_text, sr.title, sr.deal_evidence, s.slug
+    FROM source_runs sr
+    JOIN sources s ON s.id = sr.source_id
+    WHERE sr.deal_type = 'needs-review'
+    ORDER BY sr.id
+  `).all();
+  const groups = new Map();
+  for (const row of rows) {
+    const hash = promoHash(row.promo_text);
+    const evidence = (() => {
+      try { return JSON.parse(row.deal_evidence || '{}'); } catch { return {}; }
+    })();
+    const group = groups.get(hash) || {
+      promoHash: hash, promoText: row.promo_text, question: evidence.question ?? null,
+      quote: evidence.quote ?? null, titles: [], sourceRunIds: [], slugs: [],
+    };
+    group.sourceRunIds.push(row.id);
+    if (row.title && !group.titles.includes(row.title)) group.titles.push(row.title);
+    if (row.slug && !group.slugs.includes(row.slug)) group.slugs.push(row.slug);
+    groups.set(hash, group);
+  }
+  return [...groups.values()];
+}
+
 export function applyDeal(db, { sourceRunId = null, promoHash: hash = null, dealType, rule = null,
-  quote, confidence = null, model = null }) {
+  quote, question = null, confidence = null, model = null }) {
   let ids = [];
   if (sourceRunId != null) {
     ids = [Number(sourceRunId)];
@@ -122,7 +156,7 @@ export function applyDeal(db, { sourceRunId = null, promoHash: hash = null, deal
       skipped.push({ sourceRunId: id, errors: ['source run not found'] });
       continue;
     }
-    const check = validateDeal({ promoText: run.promo_text, dealType, rule, quote, confidence });
+    const check = validateDeal({ promoText: run.promo_text, dealType, rule, quote, question, confidence });
     if (!check.ok) {
       skipped.push({ sourceRunId: id, errors: check.errors });
       continue;
@@ -145,7 +179,9 @@ export function applyDeal(db, { sourceRunId = null, promoHash: hash = null, deal
                 SET deal_type = ?, deal_rule = ?, deal_source = 'agent', deal_evidence = ?
                 WHERE id = ?`)
       .run(dealType, check.rule == null ? null : JSON.stringify(check.rule),
-        JSON.stringify({ quote: normalizeText(quote), confidence, model }), id);
+        JSON.stringify({
+          quote: normalizeText(quote), question: check.question, confidence, model,
+        }), id);
     applied.push(id);
   }
   return { applied: applied.length, sourceRunIds: applied, skipped };

@@ -85,7 +85,8 @@ inspect the log.
 - `source_runs.deal_type`, `deal_rule`, `deal_source` and `deal_evidence`
   record the deal classification: `regex` or `agent`, the normalized rule, the
   cited quote and (for an agent) the confidence and model. `deal_type IS NULL`
-  means pending; `unknown` is a terminal answer until the page is re-collected.
+  means pending; `unknown` is terminal until the page is re-collected;
+  `needs-review` is waiting on the user's answer.
 - `tier_rules` holds the **stated** quantity deal: `fixed` carries the
   discounted unit price for quantities at or above `min_qty`; `percent` keeps
   the percentage in `evidence.percent` and is applied to each item's list price

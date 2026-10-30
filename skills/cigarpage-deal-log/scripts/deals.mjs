@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { openDb } from './lib/db.mjs';
-import { pendingDeals, applyDeal, DEAL_TYPES } from './lib/deals.mjs';
+import { pendingDeals, reviewDeals, applyDeal, DEAL_TYPES } from './lib/deals.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DB = path.resolve(HERE, '..', '.data', 'cigarpage.sqlite');
@@ -51,6 +51,11 @@ function main() {
       }, null, 2));
       return;
     }
+    if (command === 'review') {
+      const deals = reviewDeals(db);
+      console.log(JSON.stringify({ needsReview: deals.length, deals }, null, 2));
+      return;
+    }
     if (command === 'apply') {
       if (!opts.file) throw new Error('apply requires --file <proposals.json>');
       const proposals = readProposals(opts.file);
@@ -63,6 +68,7 @@ function main() {
           dealType: proposal.dealType,
           rule: proposal.rule ?? null,
           quote: proposal.quote,
+          question: proposal.question ?? null,
           confidence: proposal.confidence ?? null,
           model: proposal.model ?? null,
         }),
@@ -76,7 +82,7 @@ function main() {
       if (skipped) process.exitCode = 1;
       return;
     }
-    throw new Error('Usage: deals.mjs pending [--limit N] | deals.mjs apply --file <proposals.json>');
+    throw new Error('Usage: deals.mjs pending [--limit N] | deals.mjs review | deals.mjs apply --file <proposals.json>');
   } finally {
     db.close();
   }
