@@ -13,7 +13,7 @@ version is `PRAGMA user_version = 6`.
 |---|---|
 | `runs` | one manual collection run: mode, status, summary |
 | `sources` | sale page URL, slug, discovery provenance, active flag |
-| `source_runs` | one fetch of one source; deal group, layout, counts, complete |
+| `source_runs` | one fetch of one source; deal group, layout, counts, complete, probe policy, deal copy and classification |
 | `source_run_batches` | loader counter, loaded count, row count, payload hash |
 | `products` | canonical product identity (ID, SKU, name, URL) |
 | `sale_items` | a row on a sale page: position, product ID, `row_key`, pack, page price, stock |
@@ -79,8 +79,13 @@ inspect the log.
   `exhaustive` (`--probe all`), or `none` (no usable sample). `probe_evidence`
   stores the sampled product IDs, the cart-only IDs, and whether the sweep was
   exhaustive.
-- `source_runs.promo_text` is the deal header (`.productHeader`) verbatim, for
-  example "Fivers $25 each on 3+". It is the source of every stated tier rule.
+- `source_runs.promo_text` is the deal copy: `.productHeader` plus the
+  `.readmore-alt` description, capped at 1,200 characters. It is the source of
+  every stated tier rule.
+- `source_runs.deal_type`, `deal_rule`, `deal_source` and `deal_evidence`
+  record the deal classification: `regex` or `agent`, the normalized rule, the
+  cited quote and (for an agent) the confidence and model. `deal_type IS NULL`
+  means pending; `unknown` is a terminal answer until the page is re-collected.
 - `tier_rules` holds the **stated** quantity deal: `fixed` carries the
   discounted unit price for quantities at or above `min_qty`; `percent` keeps
   the percentage in `evidence.percent` and is applied to each item's list price

@@ -13,7 +13,7 @@ import {
   upsertBatch, upsertProduct, upsertSaleItem, insertProbe, insertTierRule,
   insertCatalogRun, finishCatalogRun, upsertCatalogItem, insertCartAction,
   upsertEmailMessage, upsertEmailLink, linkEmailMessage, setEmailLink,
-  setSourceProbePolicy, latestCompleteSourceRunAt,
+  setSourceProbePolicy, setSourceDeal, latestCompleteSourceRunAt,
 } from './lib/db.mjs';
 import { discoverSources } from './lib/discover.mjs';
 import { parseMbox, resolveEmailLink, classifyEmailLink } from './lib/emails.mjs';
@@ -479,6 +479,15 @@ async function fetchSource(client, db, runId, source, opts) {
           percent: statedTier.percent ?? null,
         },
       });
+      setSourceDeal(db, sourceRunId, {
+        dealType: 'quantity-tier',
+        rule: {
+          kind: statedTier.kind, minQty: statedTier.minQty,
+          unitPriceCents: statedTier.unitPriceCents, percent: statedTier.percent,
+        },
+        source: 'regex',
+        evidence: { quote: statedTier.matched },
+      });
     }
   }
 
@@ -874,8 +883,15 @@ async function main() {
     const noSources = sourceResults.length === 0;
     const probesComplete = opts.probe !== 'none' && opts.tier !== 'none' &&
       (noSources || (probes && !probes.skipped && probes.sources.every(s => s.complete && !s.limited)));
+    const dealPending = db.prepare(`
+      SELECT COUNT(*) n FROM source_runs
+      WHERE complete = 1 AND promo_text IS NOT NULL AND deal_type IS NULL
+    `).get().n;
     const ok = sourcesComplete && !truncated && !discoveryIncomplete && catalogComplete && probesComplete;
-    summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes };
+    summary = { ...summary, ok, status: ok ? 'complete' : 'partial', sources: sourceResults, catalog, probes, dealPending };
+    if (dealPending) {
+      log(opts, `${dealPending} deal group(s) pending classification: node skills/cigarpage-deal-log/scripts/deals.mjs pending`);
+    }
     summary.options = {
       mode: opts.mode, emails: opts.mode === 'B' ? opts.emails : null,
       discovery: opts.discover, urls: opts.urls, algolia: opts.algolia,

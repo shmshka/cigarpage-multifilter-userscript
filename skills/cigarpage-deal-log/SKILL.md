@@ -216,8 +216,22 @@ reports `listPrice` alongside `unitPrice`.
 An unparsed header is kept as raw `promo_text` with no invented numbers.
 `--tier none` skips the header parse and makes the run `partial`.
 
-Done when every source has its deal header (or a null with no header present)
-and every parsed rule records its threshold, discount and source text.
+When the parser misses, classify the pending copy with the agent pass before
+reporting:
+
+```bash
+node skills/cigarpage-deal-log/scripts/deals.mjs pending
+node skills/cigarpage-deal-log/scripts/deals.mjs apply --file proposals.json
+```
+
+The agent reads each `promoText`, emits one proposal per `promoHash` with a
+verbatim `quote`, and `apply` rejects any rule whose numbers are not in that
+quote. Deal types, the proposal schema and the validation gate are in
+`reference/deal-classification.md`. Classification is metadata: an
+`unknown` page is valid history, not a partial run.
+
+Done when every parsed rule records its threshold, discount and source text, and
+every pending deal group is either applied or explicitly marked `unknown`.
 
 ### 7. Report
 
@@ -249,6 +263,8 @@ cart is empty.
 - `page-price`: a successful detector sample at qty 1.
 - Stated deal: the deal header is stored; a parsed rule records its threshold,
   discount and source text, or the raw text stands alone.
+- Deal classification: every pending group is applied or explicitly `unknown`;
+  the run summary reports `dealPending`.
 - Catalog: `2,802/2,802`-style equality of `nbHits`, fetched and unique.
 - Email mode: every message and link is logged; every link is terminal or
   `error`; `checkedNow` reports only new/retried links; sources logged within
@@ -281,6 +297,8 @@ Read only the file needed for the branch:
 
 - `reference/site-mechanics.md` — loader, row layouts, cart endpoint, tiers,
   form key, Cloudflare, unlisted/deal-group behavior.
+- `reference/deal-classification.md` — deal types, agent proposal schema and
+  quote validation.
 - `reference/discovery.md` — homepage/`/deals`/manual discovery; why the
   sitemap is not used; the discovery boundary.
 - `reference/email-mode.md` — mbox parsing, tracking-link resolution, email

@@ -9,7 +9,7 @@ import { nowIso, normalizeUrl, slugFromUrl } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'schema.sql');
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 const VIEWS = [
   'v_price_history', 'v_catalog_latest', 'v_best_price', 'v_probe_latest',
@@ -126,6 +126,14 @@ function migrate(db) {
       db.exec('ALTER TABLE source_runs ADD COLUMN promo_text TEXT');
     }
     db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+  } else if (version === 8) {
+    // v9: deal classification (type, rule, source, evidence).
+    const columns = new Set(
+      db.prepare("SELECT name FROM pragma_table_info('source_runs')").all().map(row => row.name));
+    for (const column of ['deal_type', 'deal_rule', 'deal_source', 'deal_evidence']) {
+      if (!columns.has(column)) db.exec(`ALTER TABLE source_runs ADD COLUMN ${column} TEXT`);
+    }
+    db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
   } else {
     throw new Error(`Unsupported deal-log schema version ${version}; expected ${SCHEMA_VERSION}`);
   }
@@ -238,6 +246,13 @@ export function finishSourceRun(db, sourceRunId, fields) {
 export function setSourceProbePolicy(db, sourceRunId, policy, evidence = null) {
   db.prepare('UPDATE source_runs SET probe_policy = ?, probe_evidence = ? WHERE id = ?')
     .run(policy ?? null, evidence == null ? null : JSON.stringify(evidence), sourceRunId);
+}
+
+export function setSourceDeal(db, sourceRunId, { dealType, rule = null, source = null, evidence = null }) {
+  db.prepare(`UPDATE source_runs SET deal_type = ?, deal_rule = ?, deal_source = ?, deal_evidence = ?
+              WHERE id = ?`)
+    .run(dealType ?? null, rule == null ? null : JSON.stringify(rule),
+      source ?? null, evidence == null ? null : JSON.stringify(evidence), sourceRunId);
 }
 
 export function latestCompleteSourceRunAt(db, sourceId) {
