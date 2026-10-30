@@ -327,6 +327,8 @@ Read only the file needed for the branch:
   queries, growth and migrations.
 - `reference/replay.md` — add-by-ID semantics, old group recovery, failure
   modes, bulk safety.
+- `reference/expired-sales.md` — what survives a 404 (product price vs cart
+  rule), the `-QA1`/base-SKU mapping, and the limits of replaying a dead sale.
 
 ## Hard rules
 

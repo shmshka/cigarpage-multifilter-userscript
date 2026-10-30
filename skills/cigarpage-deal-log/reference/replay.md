@@ -4,6 +4,10 @@ Replay means **add by numeric product ID**. It does not restore the old sale
 price; the live cart decides the current price and stock. A stated quantity deal
 still comes from the deal page, not from the cart.
 
+An expired sale's **unit** price can survive on its unlisted `-QA1` variant even
+after the page 404s; its quantity tier cannot. See `expired-sales.md` before
+replaying a dead sale.
+
 ## Commands
 
 ```bash
