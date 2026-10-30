@@ -43,22 +43,30 @@ Never trust `nbPages` or a page-1 call. Partition the index and verify counts.
 
 ## Price partitions
 
-The collector starts with the full range and recursively splits any bucket
+The collector starts from three segments and recursively splits any bucket
 whose `nbHits` exceeds 1,000 until each bucket can be fully paged:
 
 ```js
-index.search('', {
-  hitsPerPage: 100,
-  page: 0,
-  numericFilters: [
-    'price.USD.default>=0',
-    'price.USD.default<10000'
-  ]
-});
+for (const [min, max] of [[0, 1000], [1000, 10000], [10000, 1000000]]) {
+  index.search('', {
+    hitsPerPage: 100,
+    page: 0,
+    numericFilters: [
+      `price.USD.default>=${min}`,
+      `price.USD.default<${max}`
+    ]
+  });
+}
 ```
 
 - `numericFilters` must be an **array**; a string containing ` AND ` silently
   applied only the first condition in testing.
+- The upper bound must clear the most expensive record, not just realistic
+  cigar prices. On 2026-10-30 a novelty item (`Cigar Page ChimpFest Bobblehead`)
+  was priced at `$86,753.09`; a `$10,000` ceiling silently dropped it and left
+  every catalog run one hit short. Start from segmented ranges
+  (`0-1000`, `1000-10000`, `10000-1,000,000`) so the empty top does not consume
+  the partition depth.
 - Page each bucket from 0 to `ceil(nbHits / 100) - 1` and compare the collected
   hit count to `nbHits`.
 - On 2026-10-28 the catalog had **2,802 hits**, collected in **8 price

@@ -538,7 +538,7 @@ async function snapshotCatalog(client, db, runId, opts) {
   const catalogRunId = insertCatalogRun(db, { runId, indexName: 'LIVE_cp_products' });
   try {
     const total = await algoliaQuery(client, { hitsPerPage: 1 });
-    const ranges = [[0, 10000]];
+    const ranges = [[0, 1000], [1000, 10000], [10000, 1e6]];
     const allHits = [];
     let partitions = 0;
     for (const [min, max] of ranges) {
