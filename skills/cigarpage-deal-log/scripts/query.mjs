@@ -82,9 +82,27 @@ function productSearch(db, text, limit) {
   `).all(term, term, limit);
 }
 
+function bundleForSource(db, sourceRunId, qty) {
+  if (sourceRunId == null) return null;
+  const row = db.prepare(`
+    SELECT sr.deal_rule, sr.finished_at, s.slug
+    FROM source_runs sr
+    JOIN sources s ON s.id = sr.source_id
+    WHERE sr.source_id = (SELECT source_id FROM source_runs WHERE id = ?)
+      AND sr.deal_type = 'bundle' AND sr.deal_rule IS NOT NULL
+    ORDER BY sr.finished_at DESC LIMIT 1
+  `).get(sourceRunId);
+  if (!row) return null;
+  let rule = null;
+  try { rule = JSON.parse(row.deal_rule); } catch { return null; }
+  if (!rule || !Number.isInteger(rule.minDistinct) || qty < rule.minDistinct) return null;
+  if (!Number.isInteger(rule.unitPriceCents)) return null;
+  return { rule, finishedAt: row.finished_at, slug: row.slug };
+}
+
 function bestForProduct(db, product, qty) {
   const meta = db.prepare(`
-    SELECT in_stock, max_qty FROM v_sale_items_latest
+    SELECT in_stock, max_qty, source_run_id, page_price_cents FROM v_sale_items_latest
     WHERE product_id = ? ORDER BY source_run_id DESC LIMIT 1
   `).get(product.product_id);
   const base = {
@@ -93,6 +111,18 @@ function bestForProduct(db, product, qty) {
     maxQty: meta ? meta.max_qty : null,
   };
   if (meta && meta.max_qty != null && qty > meta.max_qty) {
+    // A bundle spans distinct packs, so a per-item max_qty does not rule it out.
+    const bundle = bundleForSource(db, meta.source_run_id, qty);
+    if (bundle) {
+      return {
+        ...base, qty, unitPriceCents: bundle.rule.unitPriceCents,
+        unitPrice: money(bundle.rule.unitPriceCents),
+        listPriceCents: meta.page_price_cents, listPrice: money(meta.page_price_cents),
+        basis: 'bundle_conditional',
+        note: `requires ${bundle.rule.minDistinct} distinct packs from this source`,
+        source: bundle.slug, observedAt: bundle.finishedAt,
+      };
+    }
     return {
       ...base, qty, unitPriceCents: null, unitPrice: null,
       basis: 'max_qty_exceeded', source: null, observedAt: null,
@@ -188,6 +218,17 @@ function bestForProduct(db, product, qty) {
         };
       }
     }
+    const bundle = item ? bundleForSource(db, item.source_run_id, qty) : null;
+    if (bundle && item.page_price_cents != null) {
+      return {
+        ...base, qty, unitPriceCents: bundle.rule.unitPriceCents,
+        unitPrice: money(bundle.rule.unitPriceCents),
+        listPriceCents: item.page_price_cents, listPrice: money(item.page_price_cents),
+        basis: 'bundle_conditional',
+        note: `requires ${bundle.rule.minDistinct} distinct packs from this source`,
+        source: bundle.slug, observedAt: bundle.finishedAt,
+      };
+    }
   }
   return {
     ...base, qty, unitPriceCents: null, unitPrice: null,
@@ -234,7 +275,7 @@ function main() {
         if (!opts.name) throw new Error('best requires --name <text>');
         const products = productSearch(db, opts.name, opts.limit);
         const rows = products.map(p => bestForProduct(db, p, opts.qty));
-        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'listPrice', 'basis', 'inStock', 'maxQty', 'source', 'observedAt']);
+        print(rows, opts, ['product_id', 'name', 'sku', 'qty', 'unitPrice', 'listPrice', 'basis', 'note', 'inStock', 'maxQty', 'source', 'observedAt']);
         break;
       }
       case 'history':

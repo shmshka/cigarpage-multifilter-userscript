@@ -130,9 +130,46 @@ test('a new deal type needs a question and is surfaced for review', () => {
   assert.equal(db.prepare('SELECT COUNT(*) n FROM tier_rules').get().n, 0);
 
   const resolved = applyDeal(db, {
-    sourceRunId, dealType: 'list-price', quote: 'shipping is free',
+    promoHash: promoHash('Spend $100 and shipping is free on every order.'),
+    dealType: 'list-price', quote: 'shipping is free',
   });
   assert.equal(resolved.applied, 1);
   assert.equal(reviewDeals(db).length, 0);
   db.close();
+});
+
+test('bundle and gift-threshold rules validate against their quote', () => {
+  const royal = "Here's how it works: regulation pricing is shown per vitola, but the beauty part is when you buy 4 fivers they ALL drop to just $18.75 per.";
+  const bundle = validateDeal({
+    promoText: royal, dealType: 'bundle',
+    quote: 'buy 4 fivers they ALL drop to just $18.75 per',
+    rule: { minDistinct: 4, unitPriceCents: 1875 },
+  });
+  assert.equal(bundle.ok, true);
+  assert.deepEqual(bundle.rule, { kind: 'bundle', minDistinct: 4, unitPriceCents: 1875 });
+
+  const wrongPrice = validateDeal({
+    promoText: royal, dealType: 'bundle',
+    quote: 'buy 4 fivers they ALL drop to just $18.75 per',
+    rule: { minDistinct: 4, unitPriceCents: 1700 },
+  });
+  assert.equal(wrongPrice.ok, false);
+
+  const halloween = 'FREE Oktoberfest Chimp Bobblehead on orders $89 or more';
+  const gift = validateDeal({
+    promoText: halloween, dealType: 'gift-threshold',
+    quote: 'FREE Oktoberfest Chimp Bobblehead on orders $89 or more',
+    rule: { thresholdCents: 8900, gift: 'Oktoberfest Chimp Bobblehead' },
+  });
+  assert.equal(gift.ok, true);
+  assert.deepEqual(gift.rule, {
+    kind: 'gift-threshold', thresholdCents: 8900, gift: 'Oktoberfest Chimp Bobblehead',
+  });
+
+  const wrongGift = validateDeal({
+    promoText: halloween, dealType: 'gift-threshold',
+    quote: 'FREE Oktoberfest Chimp Bobblehead on orders $89 or more',
+    rule: { thresholdCents: 8900, gift: 'Christmas ashtray' },
+  });
+  assert.equal(wrongGift.ok, false);
 });

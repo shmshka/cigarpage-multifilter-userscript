@@ -38,6 +38,8 @@ each group into exactly one `dealType`:
 | dealType | Meaning |
 |---|---|
 | `quantity-tier` | A stated quantity threshold with a stated discount (`$25 each on 3+`, `10% off 10+`). Requires a rule. |
+| `bundle` | A cross-item bundle: N distinct packs bought together unlock the unit price (Royal Rumble: 4 distinct fivers at `$18.75` each). Requires `rule.minDistinct` + `rule.unitPriceCents`. `query best` reports it as `bundle_conditional`, never as an unconditional price. |
+| `gift-threshold` | A spend threshold that adds a gift without changing item prices (`$89+ → free bobblehead`). Requires `rule.thresholdCents` + `rule.gift`. |
 | `cart-only` | The copy says the price is only visible/applied in the cart. This is a flag, not proof; the detector sample remains the authority. |
 | `bogo` | A buy-X-get-Y offer. Not a price tier; no rule. |
 | `list-price` | The page price is already discounted against MSRP; there is no quantity threshold ("73% off at da Page"). |
@@ -46,9 +48,8 @@ each group into exactly one `dealType`:
 
 ### New deal types: ask, don't guess
 
-When the copy introduces a mechanism outside the table — a spend threshold
-("$100+ ships free"), a coupon code, a mix-and-match bundle, a
-gift-with-purchase, a "buy 2 get 1 free" variant you have not handled, or
+When the copy introduces a mechanism outside the table — a coupon code, a
+loyalty-point multiplier, a "buy 2 get 1 free" variant you have not handled, or
 anything unfamiliar — do **not** force it into `list-price` and do not invent a
 rule. Record `needs-review` with the shortest quote and one concrete question:
 
@@ -89,10 +90,13 @@ Write one proposal per `promoHash`:
 
 - `quote` must be a verbatim substring of `promo_text` (whitespace and case
   normalized);
-- every number in the rule must appear in the quote: the price or percent, and
-  `minQty`;
+- every number in the rule must appear in the quote: the price or percent,
+  `minQty`, `minDistinct`, or `thresholdCents` as applicable;
 - `minQty` is an integer ≥ 2; percent is 0 < p < 100; price is positive cents;
-- non-tier types must not carry a rule.
+- `bundle` requires `minDistinct ≥ 2` and a unit price; `gift-threshold`
+  requires a threshold and a gift name that also appears in the quote;
+- types without a rule (`list-price`, `cart-only`, `bogo`, `unknown`,
+  `needs-review`) must not carry one.
 
 A rejected proposal is reported with its errors, leaves the run untouched, and
 makes the command exit non-zero. Applying a valid `quantity-tier` replaces the

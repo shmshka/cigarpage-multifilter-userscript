@@ -130,7 +130,10 @@ visible through `runs` for debugging.
 5. for qty > 1, falls back to a **fixed** `tier_rule` for the product's source
    (`tier_rule_fixed`), or a **percent** rule applied to the item's list price
    (`tier_rule_percent`);
-6. otherwise returns `no_observation` rather than guessing.
+6. for qty ≥ `minDistinct`, offers a **conditional** bundle price
+   (`bundle_conditional`) with the source's `minDistinct` requirement in
+   `note`; it is never presented as an unconditional per-item price;
+7. otherwise returns `no_observation` rather than guessing.
 
 Probe-based best prices only use **complete** runs. The output includes
 `inStock` and `maxQty`; a qty above `maxQty` returns `max_qty_exceeded` rather

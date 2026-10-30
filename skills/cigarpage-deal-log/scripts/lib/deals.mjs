@@ -6,7 +6,10 @@ import { createHash } from 'node:crypto';
 
 import { insertTierRule } from './db.mjs';
 
-export const DEAL_TYPES = ['quantity-tier', 'cart-only', 'bogo', 'list-price', 'unknown', 'needs-review'];
+export const DEAL_TYPES = [
+  'quantity-tier', 'bundle', 'gift-threshold', 'cart-only', 'bogo',
+  'list-price', 'unknown', 'needs-review',
+];
 
 export function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
@@ -77,6 +80,42 @@ export function validateDeal({ promoText, dealType, rule = null, quote, question
         errors.push(`minQty ${minQty} does not appear in the quote`);
       }
     }
+  } else if (dealType === 'bundle') {
+    if (!rule || typeof rule !== 'object') {
+      errors.push('bundle requires a rule');
+    } else {
+      const minDistinct = Number(rule.minDistinct);
+      const cents = Number(rule.unitPriceCents);
+      if (!Number.isInteger(minDistinct) || minDistinct < 2) {
+        errors.push('rule.minDistinct must be an integer >= 2');
+      }
+      if (!Number.isInteger(cents) || cents <= 0) {
+        errors.push('rule.unitPriceCents must be a positive integer');
+      }
+      const numbers = quoteNumbers(cited);
+      if (Number.isInteger(minDistinct) && !numbers.has(minDistinct)) {
+        errors.push(`minDistinct ${minDistinct} does not appear in the quote`);
+      }
+      if (Number.isInteger(cents) && cents > 0 && !numbers.has(cents / 100)) {
+        errors.push(`price ${(cents / 100).toFixed(2)} does not appear in the quote`);
+      }
+      normalizedRule = { kind: 'bundle', minDistinct, unitPriceCents: cents };
+    }
+  } else if (dealType === 'gift-threshold') {
+    if (!rule || typeof rule !== 'object') {
+      errors.push('gift-threshold requires a rule');
+    } else {
+      const cents = Number(rule.thresholdCents);
+      const gift = normalizeText(rule.gift);
+      if (!Number.isInteger(cents) || cents <= 0) {
+        errors.push('rule.thresholdCents must be a positive integer');
+      } else if (!quoteNumbers(cited).has(cents / 100)) {
+        errors.push(`threshold ${(cents / 100).toFixed(2)} does not appear in the quote`);
+      }
+      if (!gift) errors.push('rule.gift is required');
+      else if (!cited.includes(gift.toLowerCase())) errors.push('rule.gift does not appear in the quote');
+      normalizedRule = { kind: 'gift-threshold', thresholdCents: cents, gift };
+    }
   } else if (rule) {
     errors.push(`${dealType} must not carry a rule`);
   }
@@ -141,7 +180,7 @@ export function applyDeal(db, { sourceRunId = null, promoHash: hash = null, deal
   } else if (hash) {
     ids = db.prepare(`
       SELECT id, promo_text FROM source_runs
-      WHERE deal_type IS NULL AND promo_text IS NOT NULL
+      WHERE (deal_type IS NULL OR deal_type = 'needs-review') AND promo_text IS NOT NULL
     `).all()
       .filter(row => promoHash(row.promo_text) === hash)
       .map(row => row.id);

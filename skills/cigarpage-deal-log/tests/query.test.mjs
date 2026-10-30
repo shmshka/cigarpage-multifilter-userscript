@@ -108,3 +108,44 @@ test('query best applies a stated percent rule to the list price', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('query best offers a conditional bundle price', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'deal-log-query-'));
+  const dbPath = path.join(dir, 'test.sqlite');
+  const db = openDb(dbPath);
+  try {
+    const runId = startRun(db, 'test');
+    const sourceId = upsertSource(db, { url: 'https://www.cigarpage.com/bundle.html' });
+    const sourceRunId = insertSourceRun(db, {
+      runId, sourceId, finalUrl: 'https://www.cigarpage.com/bundle.html', httpStatus: 200,
+      title: 'Bundle', dealGroupId: '789', layout: 'table',
+    });
+    upsertProduct(db, { productId: 333, sku: 'K5-BND', name: 'Bundle Fiver' });
+    upsertSaleItem(db, {
+      sourceRunId, position: 1, productId: 333, rowKey: 'id:333', sku: 'K5-BND',
+      name: 'Bundle Fiver', packLabel: '5-PACK', packCount: 5,
+      pagePriceCents: 2500, inStock: 1, maxQty: 1,
+    });
+    finishSourceRun(db, sourceRunId, {
+      finalUrl: 'https://www.cigarpage.com/bundle.html', httpStatus: 200, title: 'Bundle',
+      dealGroupId: '789', layout: 'table', eol: true, batches: 1, rowsLoaded: 1,
+      rowsParsed: 1, buttons: 1, soldOut: 0, uniqueProducts: 1, complete: 1,
+    });
+    db.prepare(`UPDATE source_runs SET deal_type = 'bundle', deal_source = 'agent',
+                deal_rule = ? WHERE id = ?`)
+      .run(JSON.stringify({ kind: 'bundle', minDistinct: 4, unitPriceCents: 1875 }), sourceRunId);
+    finishRun(db, runId, 'complete');
+
+    const best4 = runQuery(dbPath, ['best', '--name', 'Bundle Fiver', '--qty', '4']);
+    assert.equal(best4[0].unitPriceCents, 1875);
+    assert.equal(best4[0].listPriceCents, 2500);
+    assert.equal(best4[0].basis, 'bundle_conditional');
+    assert.match(best4[0].note, /4 distinct/);
+
+    const best2 = runQuery(dbPath, ['best', '--name', 'Bundle Fiver', '--qty', '2']);
+    assert.equal(best2[0].basis, 'max_qty_exceeded');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
