@@ -97,6 +97,19 @@ The Rumble bundle at $18.75 each is the control: live cart rules still fire for
 the signed-in session. The expired Montes/Toro tiers do not, so they are not
 customer-group-gated — the rules are simply disabled.
 
+### Monte re-test (signed in)
+
+- `get-your-montes-worth-catnip-deal.html` still returns **404** for a signed-in
+  account; the page is not member-gated.
+- Four Monte sale variants in the cart: **$121.81**; no $25 tier.
+- The group loader still returns 40 rows, all out of stock, at **$29**;
+  `deal_salable` 0/1 and `preview` 0/1 are byte-identical, and `/deal/timer/`
+  is empty.
+- The dummy account is **not** a Page Plus member: the membership page offers
+  "Join today! Add to Cart" at $100. Member pricing is untested and would need
+  a paid membership. The Monte email has no Page Plus/member markers, so
+  member-gating is unlikely.
+
 Login is CAPTCHA-protected (Google reCAPTCHA v2), so signed-in sweeps need a
 human-authenticated session. Log out and clear the cart afterward.
 
