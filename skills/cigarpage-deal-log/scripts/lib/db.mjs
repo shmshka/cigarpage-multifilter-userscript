@@ -240,6 +240,14 @@ export function setSourceProbePolicy(db, sourceRunId, policy, evidence = null) {
     .run(policy ?? null, evidence == null ? null : JSON.stringify(evidence), sourceRunId);
 }
 
+export function latestCompleteSourceRunAt(db, sourceId) {
+  const row = db.prepare(`
+    SELECT MAX(finished_at) AS last FROM source_runs
+    WHERE source_id = ? AND complete = 1 AND finished_at IS NOT NULL
+  `).get(sourceId);
+  return row && row.last ? row.last : null;
+}
+
 export function upsertBatch(db, sourceRunId, { counter, status, loadedCount, rows, sha256, attempts = 1, error = null }) {
   db.prepare(
     `INSERT INTO source_run_batches

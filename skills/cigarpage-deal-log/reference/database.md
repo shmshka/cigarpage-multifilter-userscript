@@ -155,6 +155,10 @@ A daily run stores roughly:
 - one qty-1 probe for each detector sample item, plus a full sweep only for
   sources that charge less in the cart than on the page.
 
+Mode B skips a source whose latest complete snapshot is younger than
+`--refresh-days` (default 7), so a daily email run normally stores only pages
+that are new to the log.
+
 Measured during development: a 206-sale-row + 2,802-catalog-row database is
 about 1.4 MB; a full 11-source run with probes is several MB. With normalized
 fields and raw HTML off, expect roughly **0.5–2 GB/year** at daily cadence,

@@ -13,7 +13,7 @@ import {
   upsertBatch, upsertProduct, upsertSaleItem, insertProbe, insertTierRule,
   insertCatalogRun, finishCatalogRun, upsertCatalogItem, insertCartAction,
   upsertEmailMessage, upsertEmailLink, linkEmailMessage, setEmailLink,
-  setSourceProbePolicy,
+  setSourceProbePolicy, latestCompleteSourceRunAt,
 } from './lib/db.mjs';
 import { discoverSources } from './lib/discover.mjs';
 import { parseMbox, resolveEmailLink, classifyEmailLink } from './lib/emails.mjs';
@@ -36,8 +36,8 @@ function parseArgs(argv) {
   const opts = {
     urls: [], discover: false, mode: null, emails: DEFAULT_EMAILS,
     db: DEFAULT_DB, config: DEFAULT_CONFIG,
-    probe: 'auto', tier: 'classify', algolia: true, limit: 0, maxSources: 0,
-    pace: 350, sample: 2, json: false, keepRaw: false, quiet: false, clearCart: false,
+    probe: 'auto', tier: 'stated', algolia: true, limit: 0, maxSources: 0,
+    pace: 350, sample: 2, refreshDays: 7, json: false, keepRaw: false, quiet: false, clearCart: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -61,9 +61,10 @@ function parseArgs(argv) {
       case 'limit':
       case 'maxSources':
       case 'pace':
-      case 'sample': {
+      case 'sample':
+      case 'refreshDays': {
         if (!next || next.startsWith('--')) throw new Error(`Missing value for ${token}`);
-        opts[name] = ['limit', 'maxSources', 'pace', 'sample'].includes(name) ? Number(next) : next;
+        opts[name] = ['limit', 'maxSources', 'pace', 'sample', 'refreshDays'].includes(name) ? Number(next) : next;
         i++;
         break;
       }
@@ -103,6 +104,7 @@ function parseArgs(argv) {
   if (opts.tier === 'classify') opts.tier = 'stated';
   if (!['stated', 'none'].includes(opts.tier)) throw new Error('--tier must be stated or none');
   if (!Number.isInteger(opts.sample) || opts.sample < 1) throw new Error('--sample must be a positive integer');
+  if (!Number.isFinite(opts.refreshDays) || opts.refreshDays < 0) throw new Error('--refresh-days must be zero or a positive number');
   opts.db = path.resolve(opts.db);
   opts.config = path.resolve(opts.config);
   opts.emails = path.resolve(opts.emails);
@@ -262,6 +264,23 @@ async function discoverEmailSources(client, db, opts) {
   }
 
   const statusRows = db.prepare('SELECT status, COUNT(*) n FROM email_links GROUP BY status').all();
+
+  // A page logged within the refresh window is not re-collected just because a
+  // later email links to it again. The prior complete snapshot stays the latest.
+  const cutoff = opts.refreshDays > 0
+    ? new Date(Date.now() - opts.refreshDays * 86400000).toISOString()
+    : null;
+  const freshSkipped = [];
+  const dueSources = [];
+  for (const source of sources) {
+    const lastLoggedAt = cutoff ? latestCompleteSourceRunAt(db, source.sourceId) : null;
+    if (lastLoggedAt && lastLoggedAt >= cutoff) {
+      freshSkipped.push({ slug: source.slug, url: source.url, lastLoggedAt });
+    } else {
+      dueSources.push(source);
+    }
+  }
+
   const email = {
     file: opts.emails,
     messages: messages.length,
@@ -270,6 +289,8 @@ async function discoverEmailSources(client, db, opts) {
     statuses: Object.fromEntries(statusRows.map(row => [row.status, row.n])),
     checkedNow: pending.length,
     acceptedSources: sources.length,
+    freshSkipped: freshSkipped.length,
+    collectedSources: dueSources.length,
     errors: emailErrors,
   };
   const discoveryErrors = [
@@ -277,14 +298,15 @@ async function discoverEmailSources(client, db, opts) {
     ...emailErrors,
   ];
   return {
-    sources,
+    sources: dueSources,
+    freshSkipped,
     rejected: discovery.rejected,
     hubErrors: [],
     discoveryErrors,
     boundaries: {
       mode: 'B',
       emails: opts.emails,
-      note: 'Only CigarPage links found in the configured mbox are checked; accepted sources are re-collected.',
+      note: `Only CigarPage links found in the configured mbox are checked; accepted sources logged within the last ${opts.refreshDays} day(s) are skipped.`,
     },
     email,
   };
@@ -791,6 +813,8 @@ async function main() {
       });
     summary.discovery = {
       sources: discovery.sources.length,
+      freshSkipped: (discovery.freshSkipped || []).length,
+      fresh: discovery.freshSkipped || null,
       rejected: discovery.rejected.length,
       rejections: discovery.rejected.slice(0, 20),
       hubErrors: discovery.hubErrors || [],
@@ -798,6 +822,9 @@ async function main() {
       boundaries: discovery.boundaries,
     };
     if (discovery.email) summary.discovery.email = discovery.email;
+    if (discovery.freshSkipped && discovery.freshSkipped.length) {
+      log(opts, `skipping ${discovery.freshSkipped.length} source(s) logged within ${opts.refreshDays} day(s): ${discovery.freshSkipped.map(s => s.slug).join(', ')}`);
+    }
     const discoveryIncomplete = (discovery.hubErrors || []).length > 0 ||
       (discovery.discoveryErrors || []).length > 0;
     let truncated = false;
@@ -854,6 +881,7 @@ async function main() {
       discovery: opts.discover, urls: opts.urls, algolia: opts.algolia,
       probe: opts.probe, tier: opts.tier, sample: opts.sample,
       limit: opts.limit, maxSources: opts.maxSources,
+      refreshDays: opts.refreshDays,
       clearCart: opts.clearCart,
     };
     finishRun(db, runId, ok ? 'complete' : 'partial', summary);

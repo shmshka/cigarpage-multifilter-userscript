@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   openDb, startRun, finishRun, upsertSource, insertSourceRun, finishSourceRun,
-  upsertProduct, upsertSaleItem, insertProbe,
+  upsertProduct, upsertSaleItem, insertProbe, latestCompleteSourceRunAt,
 } from '../scripts/lib/db.mjs';
 import { toCents, normalizeUrl, slugFromUrl } from '../scripts/lib/util.mjs';
 
@@ -103,4 +103,13 @@ test('money and URL helpers', () => {
   assert.equal(toCents('$25.00'), 2500);
   assert.equal(normalizeUrl('https://www.cigarpage.com/foo.html?utm=x#y'), 'https://www.cigarpage.com/foo.html');
   assert.equal(slugFromUrl('https://www.cigarpage.com/foo.html'), 'foo.html');
+});
+
+test('freshness anchor uses only complete source runs', () => {
+  const db = openDb(':memory:');
+  const complete = seed(db, { complete: 1 });
+  const anchor = latestCompleteSourceRunAt(db, complete.sourceId);
+  assert.ok(anchor, 'complete run should have a finished_at');
+  const partial = seed(db, { complete: 0, sourceSuffix: '-partial' });
+  assert.equal(latestCompleteSourceRunAt(db, partial.sourceId), null);
 });

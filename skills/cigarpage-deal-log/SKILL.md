@@ -85,6 +85,7 @@ limited run is reported as `partial`, never `complete`.
 | `--db <path>` | alternate SQLite file |
 | `--probe auto\|all\|none` | `auto` (default) samples first and sweeps only pages with cart-only prices; `all` probes every in-stock item at qty 1; `none` skips the cart entirely |
 | `--sample N` | detector sample size per source (default 2) |
+| `--refresh-days N` | skip an email-linked source whose latest complete snapshot is younger than N days (default 7; `0` always re-collects) |
 | `--tier stated\|none` | read the stated quantity deal from the deal header (default) or skip it |
 | `--no-algolia` | skip the catalog snapshot |
 | `--limit N` | cap qty-1 probes per source for a smoke run |
@@ -145,13 +146,16 @@ For B, the mbox messages and links are logged in `email_messages`,
 `email_links` and `email_message_links`. Tracking links are resolved to their
 final CigarPage URL, then validated as sale pages. A link already marked
 `accepted`, `rejected`, `404` or `skipped` is never resolved again; `404` sales
-are terminal checked entries. Accepted sources are re-collected each run so
-their prices stay current, but the email link itself is not re-checked. Only
-new or `error` links are attempted.
+are terminal checked entries. An accepted source logged within the last
+`--refresh-days` (default 7) is **not re-collected** when a later email links to
+it again; its prior complete snapshot stays the latest. Older sources are
+collected normally, and the email link itself is never re-checked. Only new or
+`error` links are attempted.
 
 Done when the user's mode is recorded, every candidate/link has an outcome,
-the email log shows new versus previously checked links, and any hub/email
-error is surfaced (errors make the run partial).
+the email log shows new versus previously checked links, fresh sources are
+reported as skipped with their last-logged time, and any hub/email error is
+surfaced (errors make the run partial).
 
 ### 3. Snapshot sales
 
@@ -247,7 +251,8 @@ cart is empty.
   discount and source text, or the raw text stands alone.
 - Catalog: `2,802/2,802`-style equality of `nbHits`, fetched and unique.
 - Email mode: every message and link is logged; every link is terminal or
-  `error`; `checkedNow` reports only new/retried links.
+  `error`; `checkedNow` reports only new/retried links; sources logged within
+  `--refresh-days` are skipped and reported, not silently dropped.
 - Cart: zero lines before and after probes/replay.
 - Run status `complete` only when all of the above hold, no `--max-sources`
   truncation occurred, and the run used Algolia + the cart-price check + the

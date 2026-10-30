@@ -54,9 +54,13 @@ is `skipped`/`rejected`, not a source.
 
 ## Collection behavior
 
-- Accepted email sources are loaded from `sources` and collected every run,
-  even though their raw email link is not re-resolved. This keeps price history
-  current.
+- Accepted email sources are loaded from `sources`, but a source whose latest
+  **complete** source run finished within `--refresh-days` (default 7) is
+  skipped: a page logged this week is not re-logged because a later email links
+  to it again. The prior snapshot remains the latest for that source.
+- `--refresh-days 0` disables the window and always re-collects.
+- The skip is reported in `discovery.freshSkipped` (slug, URL, `lastLoggedAt`)
+  and in `discovery.email.freshSkipped` / `collectedSources`.
 - `error` links are retried on the next B run.
 - A B run with no active sale sources is valid; it still snapshots Algolia and
   logs the email outcomes.
