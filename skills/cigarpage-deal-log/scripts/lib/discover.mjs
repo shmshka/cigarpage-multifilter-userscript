@@ -30,6 +30,28 @@ function manualEntry(entry) {
   return { url: entry.url, label: entry.label || null };
 }
 
+async function domPageInfo(client, url) {
+  try {
+    await client.nav(url);
+    await client.wait('settle', 8);
+    return await client.evalJS(`(() => {
+      const html = document.documentElement.innerHTML;
+      const init = html.match(/GroupedLoader\\.init\\(\\s*['"][^'"]+['"]\\s*,\\s*['"]?(\\d+)['"]?/);
+      const text = document.body ? document.body.innerText : '';
+      return {
+        status: 200,
+        finalUrl: location.href,
+        title: document.title,
+        challenge: /just a moment|verify you are human|attention required|checking your browser/i.test(text),
+        dealGroupId: init ? init[1] : null,
+        dealCode: null,
+      };
+    })()`);
+  } catch {
+    return null;
+  }
+}
+
 export async function discoverSources(client, {
   configPath = null,
   explicitUrls = [],
@@ -72,6 +94,13 @@ export async function discoverSources(client, {
       rejected.push({ url: candidate.url, reason });
       discoveryErrors.push({ url: candidate.url, reason });
       continue;
+    }
+    if (info && (info.challenge || [403, 429, 503].includes(info.status))) {
+      // The validation fetch can be challenged while a normal navigation
+      // succeeds; read the live DOM so a non-sale page is rejected instead of
+      // being retried as an error on every run.
+      const viaDom = await domPageInfo(client, candidate.url);
+      if (viaDom && !viaDom.challenge) info = viaDom;
     }
     if (!info || !info.dealGroupId) {
       const status = info && info.status;

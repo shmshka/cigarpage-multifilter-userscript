@@ -15,6 +15,11 @@ excludes account, cart, catalog, media, brands, category and similar navigation
 links, fetches each candidate, and accepts it only when the HTML contains a
 `GroupedLoader.init(url, '<deal-group-id>', …)` call.
 
+If that validation fetch is challenged (403/429/503 or a Cloudflare page) while a
+normal browser navigation still loads the page, the collector navigates and reads
+the live DOM instead. A page without `GroupedLoader.init` is then rejected, not
+retried as an error on every run.
+
 `sources.json` adds manual pages that are not linked from either hub. As of
 2026-10-28 it contains `cigar-refuge-cigar-deals.html`, which was active but
 absent from both hubs.
