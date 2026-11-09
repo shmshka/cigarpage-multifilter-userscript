@@ -145,6 +145,9 @@ form_key=<page form key>&product=<numeric id>&related_product=&qty=1&isAjax=1
   subtotal; totals are in `#shopping-cart-totals-table`.
 - Remove: follow the `.btn-remove` href. Verify the cart is empty before and
   after each probe.
+- A qualifying order can auto-add a $0 gift line (for example the Boveda
+  humidor bag over `$79`). The probe identifies the added product as the only
+  paid line and clears every line, gift included, before the next item.
 
 ## Prices and tiers
 

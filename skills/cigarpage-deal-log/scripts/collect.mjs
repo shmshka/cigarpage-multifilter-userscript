@@ -652,7 +652,7 @@ async function probeItems(client, db, runId, source, sourceRunId, formKey, items
       const subtotal = result.totals ? toCents(result.totals['Subtotal']) : null;
       const lineQty = result.line && result.line.qty != null ? Number(result.line.qty) : null;
       const success = result.add && result.add.status === 'SUCCESS' &&
-        Number.isFinite(unit) && result.linesBefore === 0 && result.linesAfter === 1 &&
+        Number.isFinite(unit) && result.linesBefore === 0 && result.paidLines === 1 &&
         result.cartLinesAfter === 0 && lineQty === Number(result.qty);
       insertProbe(db, {
         runId, sourceRunId, sourceId: source.sourceId, productId: result.productId,

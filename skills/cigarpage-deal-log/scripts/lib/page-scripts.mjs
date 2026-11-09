@@ -404,6 +404,10 @@ async function loadBatch(params) {
 async function probeBatch(params) {
   const results = [];
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const cents = text => {
+    const value = Number(String(text || '').replace(/[^0-9.]/g, ''));
+    return Number.isFinite(value) ? Math.round(value * 100) : NaN;
+  };
   for (const item of params.items) {
     let before = await window.__cartRead();
     if (before.lines.length) {
@@ -420,7 +424,10 @@ async function probeBatch(params) {
       await sleep(600);
       after = await window.__cartRead();
     }
-    const line = after.lines[0] || null;
+    // A qualifying order can auto-add a $0 gift line. The added product is the
+    // only paid line, so match on that instead of requiring a one-line cart.
+    const paid = after.lines.filter(line => cents(line.price) > 0);
+    const line = paid.length === 1 ? paid[0] : null;
     const result = {
       productId: item.productId,
       qty: item.qty,
@@ -429,11 +436,10 @@ async function probeBatch(params) {
       line,
       linesBefore: before.lines.length,
       linesAfter: after.lines.length,
+      paidLines: paid.length,
       totals: after.totals,
     };
-    if (line && line.removeHref) {
-      await fetch(line.removeHref, { credentials: 'same-origin' });
-    } else if (after.lines.length) {
+    if (after.lines.length) {
       await window.__cartClear();
     }
     const finalState = await window.__cartRead();
