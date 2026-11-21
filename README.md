@@ -105,19 +105,24 @@ The clipboard button copies the visible list as name and size.
 
 ## Versioning
 
-The userscript version comes from git tags, not from a number typed into the
-source. `scripts/build.mjs` stamps `v<major>.<minor>.<patch>` from the nearest
-reachable tag, and a build that is ahead of that tag becomes
-`<version>-pre.<commits>` so a manager never treats unreleased work as the
-release.
+The version lives in `src/header.js` and follows semantic versioning:
+
+| Bump | When |
+|---|---|
+| **major** | a change that can break saved state or removes a feature |
+| **minor** | a new feature, or support for a site layout that did not work before |
+| **patch** | a fix with no new behaviour |
+
+`scripts/build.mjs` refuses to build a version that is not `major.minor.patch`,
+and `tests/unit/build.test.cjs` fails if the built file disagrees with the
+source. Userscript managers compare `@version`, so this is what makes an update
+actually reach people.
 
 ```bash
-git tag -a v2.1.0 -m "…"    # the release
-node scripts/build.mjs      # → @version 2.1.0
+# edit src/header.js @version, then:
+node scripts/build.mjs
+git tag -a v2.1.0 -m "…"
 ```
-
-Userscript managers compare `@version`, so this is what makes an update actually
-reach people.
 
 ## Development
 
