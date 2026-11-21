@@ -5,16 +5,24 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 ## Features
 
 - Filter products by **price**, **gauge**, **length**, **brand**, and **packaging**
+- **Loads the whole listing** — the site shows 12 items at a time and loads the
+  rest on scroll, so the panel keeps scrolling until every item is in, then
+  reports the real total
 - Toggle to **hide sold-out** items
 - **Alphabetize** products by brand, then title
-- **One-click expand** of blend info
+- **One-click details** — injects each product's description under its row
 - **Cart prices on demand** — measure what the cart actually charges, one product
   at a time, at quantity 1 / 4 / 5 / 10 or any quantity you type
 - Brands come from CigarPage's own brand data, so each product belongs to exactly
-  one brand
+  one brand, and any brand the site publishes in lowercase or ALL CAPS is shown
+  in proper case
 - Right-click a brand to **focus** or **purge** it; switch the panel to **Purge by
   SKU** to purge one specific pack instead of a whole brand
 - Settings persist between visits
+
+Filtering never removes a product from the page. Hidden rows stay in the DOM with
+a `cp-row-hidden` class and a `data-cp-hidden` attribute, so the storefront cannot
+re-render them back into view and the panel can always restore them.
 
 Works on all three of the site's product layouts:
 
@@ -68,16 +76,21 @@ checks out.
 
 ### Details and copying
 
-**Details** expands the storefront's own blend info for every row. The clipboard
-button copies the visible list as name and size.
+**Details** injects each product's description beneath its row. It does not
+drive the storefront's own Show Details toggle: that control runs a jQuery
+animation queue that cannot absorb 134 clicks and ends in the wrong state.
+Removing the details and clicking again is immediate and exact.
+
+The clipboard button copies the visible list as name and size.
 
 ## How it works
 
 - **Brands** are read from the storefront itself: `data-product-brand` on deal
-  pages, and CigarPage's own brand directory for canonical spelling. A short,
+  pages, and CigarPage's own 391-brand directory for canonical spelling. A short,
   explicit alias list folds sub-brands into their parent house (ACID and
   UnderCrown into Drew Estate, 601 into Espinosa, and so on). Cain and Nub stay
-  separate on purpose.
+  separate on purpose. Brands the directory does not know are title-cased unless
+  they are an acronym or deliberately mixed-case.
 - **SKUs** come from the product attributes on deal pages. Category cards carry
   only a product ID, so their brand and SKU are resolved through CigarPage's
   SearchSpring catalog index — 2,537 products and 7,763 pack variants, cached for

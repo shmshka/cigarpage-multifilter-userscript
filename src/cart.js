@@ -32,11 +32,15 @@ async function readCart() {
 // storefront rejects it with 422 when a session cart already exists, and has
 // been seen to reject it on a clean session too), so the probe primes the cart
 // through the storefront's own add endpoint, which is what a real click does.
-async function ensureCartFor(productId) {
+//
+// Returns the cart plus whether the priming add already put the requested line
+// in it: on a fresh session it does, and adding again would merge into it.
+async function ensureCartFor(productId, qty) {
   const existing = await readCart();
-  if (existing) return existing;
+  if (existing) return { cart: existing, primed: false };
 
-  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId), {
+  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId)
+    + '&qty=' + encodeURIComponent(qty || 1), {
     credentials: 'same-origin',
     redirect: 'follow',
   });
@@ -44,7 +48,7 @@ async function ensureCartFor(productId) {
 
   const primed = await readCart();
   if (!primed) throw new Error('cart prime produced no cart');
-  return primed;
+  return { cart: primed, primed: true };
 }
 
 function cartLines(cart) {
@@ -72,6 +76,16 @@ async function removeLine(cartId, itemId) {
     headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
   });
   if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
+  return true;
+}
+
+async function updateLine(cartId, itemId, quantity) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
+    method: 'PUT',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lineItem: { quantity } }),
+  });
+  if (!response.ok) throw new Error('cart update failed: HTTP ' + response.status);
   return true;
 }
 
@@ -128,8 +142,11 @@ async function probeCartPrice(request) {
   };
 
   let cart;
+  let primed = false;
   try {
-    cart = await ensureCartFor(request.productId);
+    const ensured = await ensureCartFor(request.productId, result.qty);
+    cart = ensured.cart;
+    primed = ensured.primed;
   } catch (err) {
     result.error = 'cart-unavailable: ' + (err && err.message ? err.message : err);
     return result;
@@ -150,24 +167,33 @@ async function probeCartPrice(request) {
 
   let added = null;
   try {
-    await addLine(cartId, line);
-  } catch (err) {
-    result.error = 'add-failed: ' + (err && err.message ? err.message : err);
-    return result;
-  }
-
-  try {
-    cart = await readCart();
-    // The storefront updates the cart asynchronously after accepting an add, so
-    // poll briefly rather than trusting the first read.
-    let after = cartLines(cart);
-    for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
-      await delay(250);
-      cart = await readCart();
-      after = cartLines(cart);
+    // When the priming add already put this line in the cart, adopting it is
+    // both cheaper and more accurate than adding a second copy, which the
+    // storefront merges into the same line and can renumber.
+    if (primed) {
+      const primingLine = findCartLine(cart, result.sku, result.productId);
+      if (primingLine) {
+        added = primingLine;
+        if (Number(primingLine.quantity) !== result.qty) {
+          await updateLine(cartId, primingLine.id, result.qty);
+        }
+      }
     }
 
-    added = findCartLine(cart, result.sku, result.productId);
+    if (!added) {
+      await addLine(cartId, line);
+      cart = await readCart();
+      // The storefront updates the cart asynchronously after accepting an add,
+      // so poll briefly rather than trusting the first read.
+      let after = cartLines(cart);
+      for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
+        await delay(250);
+        cart = await readCart();
+        after = cartLines(cart);
+      }
+      added = findCartLine(cart, result.sku, result.productId);
+    }
+
     if (!added) {
       result.error = 'line-not-added';
       return result;

@@ -433,6 +433,55 @@ const NON_HOUSE_BRANDS = {
   unknown: 'Unknown',
 };
 
+// Case for display. The catalog publishes brands in inconsistent case
+// ("ace prime", "cohiba", "ROMA CRAFT"), so anything that is shouting or
+// lowercase gets a readable title case.
+//
+// Two things are left exactly as written, because the casing carries meaning:
+//   - a short all-caps token (CAO, ACID, CLE, HVC, JFR, BDL) is an acronym
+//   - a word inside the name mixes case on purpose (ADVentura, AyC), or runs an
+//     initialism into a word (E.P.Carrillo)
+const PROPERCASE_SMALL_WORDS = new Set([
+  'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'of', 'the', 'and', 'a',
+  'an', 'in', 'on', 'at', 'to', 'for', 'by', 'van', 'von', 'da', 'di',
+]);
+
+// How one whitespace-delimited word is capitalised.
+function wordCase(word) {
+  const letters = word.replace(/[^A-Za-z]/g, '');
+  if (!letters) return 'none';
+  if (letters === letters.toLowerCase()) return 'lower';
+  if (letters === letters.toUpperCase()) return 'upper';
+  const runs = word.match(/[A-Za-z]+/g) || [];
+  const isTitle = runs.every(run => /^[A-Z][a-z]*$/.test(run));
+  return isTitle ? 'title' : 'mixed';
+}
+
+function isDeliberateCasing(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (!text) return true;
+  // A whole name that is one short all-caps token is an acronym.
+  if (text.length <= 5 && /^[A-Z0-9&.\s-]+$/.test(text) && /[A-Z]/.test(text)) return true;
+  const words = text.split(/\s+/).filter(Boolean);
+  return words.some(word => wordCase(word) === 'mixed');
+}
+
+function toProperCase(value) {
+  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (isDeliberateCasing(text)) return text;
+
+  const words = text.toLowerCase().split(' ');
+  return words.map((word, index) => {
+    if (!word) return word;
+    // Capitalise at the start and after internal punctuation, so "o'neil" and
+    // "h.upmann" read correctly.
+    const rebuilt = word.replace(/(^|['\-./])([a-z0-9])/g, (match, sep, ch) => sep + ch.toUpperCase());
+    if (index > 0 && PROPERCASE_SMALL_WORDS.has(word) && !/[\d]/.test(word)) return word;
+    return rebuilt;
+  }).join(' ');
+}
+
 function createBrandIndex(entries) {
   const byKey = new Map();
   const bySlug = new Map();
@@ -463,7 +512,7 @@ function createBrandIndex(entries) {
 
     // Unknown to the directory: still honour an alias, because the alias list is
     // the authority on house relationships, then fall back to the site's casing.
-    return fold(cleaned);
+    return fold(toProperCase(cleaned));
   }
 
   function fold(name) {
@@ -930,11 +979,15 @@ async function readCart() {
 // storefront rejects it with 422 when a session cart already exists, and has
 // been seen to reject it on a clean session too), so the probe primes the cart
 // through the storefront's own add endpoint, which is what a real click does.
-async function ensureCartFor(productId) {
+//
+// Returns the cart plus whether the priming add already put the requested line
+// in it: on a fresh session it does, and adding again would merge into it.
+async function ensureCartFor(productId, qty) {
   const existing = await readCart();
-  if (existing) return existing;
+  if (existing) return { cart: existing, primed: false };
 
-  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId), {
+  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId)
+    + '&qty=' + encodeURIComponent(qty || 1), {
     credentials: 'same-origin',
     redirect: 'follow',
   });
@@ -942,7 +995,7 @@ async function ensureCartFor(productId) {
 
   const primed = await readCart();
   if (!primed) throw new Error('cart prime produced no cart');
-  return primed;
+  return { cart: primed, primed: true };
 }
 
 function cartLines(cart) {
@@ -970,6 +1023,16 @@ async function removeLine(cartId, itemId) {
     headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
   });
   if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
+  return true;
+}
+
+async function updateLine(cartId, itemId, quantity) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
+    method: 'PUT',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lineItem: { quantity } }),
+  });
+  if (!response.ok) throw new Error('cart update failed: HTTP ' + response.status);
   return true;
 }
 
@@ -1026,8 +1089,11 @@ async function probeCartPrice(request) {
   };
 
   let cart;
+  let primed = false;
   try {
-    cart = await ensureCartFor(request.productId);
+    const ensured = await ensureCartFor(request.productId, result.qty);
+    cart = ensured.cart;
+    primed = ensured.primed;
   } catch (err) {
     result.error = 'cart-unavailable: ' + (err && err.message ? err.message : err);
     return result;
@@ -1048,24 +1114,33 @@ async function probeCartPrice(request) {
 
   let added = null;
   try {
-    await addLine(cartId, line);
-  } catch (err) {
-    result.error = 'add-failed: ' + (err && err.message ? err.message : err);
-    return result;
-  }
-
-  try {
-    cart = await readCart();
-    // The storefront updates the cart asynchronously after accepting an add, so
-    // poll briefly rather than trusting the first read.
-    let after = cartLines(cart);
-    for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
-      await delay(250);
-      cart = await readCart();
-      after = cartLines(cart);
+    // When the priming add already put this line in the cart, adopting it is
+    // both cheaper and more accurate than adding a second copy, which the
+    // storefront merges into the same line and can renumber.
+    if (primed) {
+      const primingLine = findCartLine(cart, result.sku, result.productId);
+      if (primingLine) {
+        added = primingLine;
+        if (Number(primingLine.quantity) !== result.qty) {
+          await updateLine(cartId, primingLine.id, result.qty);
+        }
+      }
     }
 
-    added = findCartLine(cart, result.sku, result.productId);
+    if (!added) {
+      await addLine(cartId, line);
+      cart = await readCart();
+      // The storefront updates the cart asynchronously after accepting an add,
+      // so poll briefly rather than trusting the first read.
+      let after = cartLines(cart);
+      for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
+        await delay(250);
+        cart = await readCart();
+        after = cartLines(cart);
+      }
+      added = findCartLine(cart, result.sku, result.productId);
+    }
+
     if (!added) {
       result.error = 'line-not-added';
       return result;
@@ -1463,6 +1538,15 @@ const PANEL_CSS = `
   opacity: 0.6;
   font-style: italic;
 }
+.cp-injected-details {
+  margin: 6px 0 4px;
+  padding: 6px 8px;
+  border-left: 3px solid #1E88E5;
+  background: #f5f8fc;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #444;
+}
 #cp-context-menu {
   position: fixed;
   background: #fff;
@@ -1747,10 +1831,37 @@ function rowPassesFilters(entry, skipTabId) {
   return true;
 }
 
+// Hiding a row must be durable: the storefront re-renders rows and can reset an
+// inline `display`. A class plus an attribute survives that, and a
+// stylesheet rule with !important wins over the site's own styles.
+const HIDDEN_CLASS = 'cp-row-hidden';
+const HIDDEN_ATTR = 'data-cp-hidden';
+
+function ensureHiddenRule() {
+  if (document.getElementById('cigarpage-filter-hide-rule')) return;
+  const style = document.createElement('style');
+  style.id = 'cigarpage-filter-hide-rule';
+  style.textContent = '.' + HIDDEN_CLASS + '{display:none !important;}';
+  (document.head || document.documentElement).appendChild(style);
+}
+
 function applyFilters() {
+  ensureHiddenRule();
   for (const [, entry] of rowData) {
     const hide = !rowPassesFilters(entry, null);
-    if (entry.hideTarget) entry.hideTarget.style.display = hide ? 'none' : '';
+    const target = entry.hideTarget;
+    if (!target) continue;
+    // Keep the inline style in step with the class so anything reading
+    // style.display (including the copy action) still sees the truth.
+    if (hide) {
+      target.classList.add(HIDDEN_CLASS);
+      target.setAttribute(HIDDEN_ATTR, '1');
+      target.style.display = 'none';
+    } else if (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none') {
+      target.classList.remove(HIDDEN_CLASS);
+      target.removeAttribute(HIDDEN_ATTR);
+      target.style.display = '';
+    }
   }
 }
 
@@ -2709,8 +2820,8 @@ function updatePanelPreviewUi() {
 function copyVisibleList() {
   const lines = [];
   for (const [, entry] of rowData) {
-    const hideTarget = entry.hideTarget || entry.row;
-    if (hideTarget && hideTarget.style.display === 'none') continue;
+    const target = entry.hideTarget || entry.row;
+    if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none')) continue;
     const name = entry.data.name;
     if (!name) continue;
     const size = Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
@@ -2795,40 +2906,75 @@ function showAllDetails() {
   const btn = panel ? panel.querySelector('#cp-details-btn') : null;
   if (detailsExpanded) {
     if (detailsTimer !== null) { clearTimeout(detailsTimer); detailsTimer = null; }
-    removeAllDetails();
+    removeInjectedDetails();
     if (btn) btn.classList.remove('cp-active');
     detailsExpanded = false;
     return;
   }
-  expandAllBlendInfo();
-  detailsTimer = setTimeout(() => {
-    detailsTimer = null;
-    if (scanRows()) {
-      refreshSorting();
-      renderAllTabs();
-      applyFilters();
-      updateAllCheckboxCounts();
-      updateBadgeText();
-    }
-  }, 250);
+  const injected = injectAllDetails();
+  if (!injected && btn) {
+    // Category listings publish no description at all; say so instead of
+    // showing an "on" button that does nothing.
+    btn.title = 'This page has no product descriptions';
+    return;
+  }
   if (btn) btn.classList.add('cp-active');
   detailsExpanded = true;
 }
 
-// The storefront's own per-row details toggle, when the layout has one.
-function expandAllBlendInfo() {
-  const toggles = document.querySelectorAll('.information-blend-info, .information-show-details');
-  for (const toggle of toggles) {
-    if (toggle.getAttribute('aria-expanded') === 'true') continue;
-    toggle.click();
-  }
+// Details are injected rather than toggled.
+//
+// The storefront's Show Details control drives a jQuery animation queue. Clicking
+// 134 rows in a loop queues 134 animations whose final state is not the state
+// requested — measured directly: synchronous clicks left every box hidden, spaced
+// clicks left 124 of 134 open, and clicking again to collapse re-opened rows
+// instead. Driving that queue is not something to depend on.
+//
+// Instead the description text is read out of the row and written into a block we
+// own. Deterministic, reversible, and independent of the site's handlers.
+const INJECTED_DETAILS_CLASS = 'cp-injected-details';
+
+function detailsTextFor(entry) {
+  const target = entry.hideTarget || entry.row;
+  if (!target || !target.querySelector) return '';
+  // The description lives in the site's own details box on every layout that
+  // has one; the plain `.description` is the same node after that box renders.
+  const node = target.querySelector('.information-show-details-box .description')
+    || target.querySelector('.description');
+  return node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
 }
 
-function removeAllDetails() {
-  for (const toggle of document.querySelectorAll('.information-blend-info, .information-show-details')) {
-    if (toggle.getAttribute('aria-expanded') !== 'true') continue;
-    toggle.click();
+function injectAllDetails() {
+  let injected = 0;
+  for (const [, entry] of rowData) {
+    const target = entry.hideTarget || entry.row;
+    if (!target || !target.querySelector) continue;
+    if (target.querySelector('.' + INJECTED_DETAILS_CLASS)) continue;
+    const text = detailsTextFor(entry);
+    if (!text) continue;
+
+    const block = document.createElement('div');
+    block.className = INJECTED_DETAILS_CLASS;
+    block.textContent = text;
+
+    // Sit the description directly under the product's own info block so it
+    // reads as part of the row, not as a floating panel.
+    const anchor = target.querySelector('.information-data')
+      || target.querySelector('.card-body')
+      || target;
+    anchor.appendChild(block);
+    injected++;
   }
+  return injected;
+}
+
+function removeInjectedDetails() {
+  let removed = 0;
+  for (const block of document.querySelectorAll('.' + INJECTED_DETAILS_CLASS)) {
+    block.remove();
+    removed++;
+  }
+  return removed;
 }
 
 // --- drag -------------------------------------------------------------------
@@ -3261,6 +3407,40 @@ function bootstrapPanel() {
   window.addEventListener('resize', () => refreshSorting());
 }
 
+// Load the rest of the listing, not just the first page.
+//
+// Both deal layouts and category pages fetch 12 rows at a time on scroll. On a
+// deal page the group feed states the exact product count, so the loader stops
+// on a fact; a category page has no published total and stops when scrolling
+// stops producing rows. Either way this runs once, in the background, and the
+// panel keeps working while it happens.
+async function autoLoadAll() {
+  if (!adapter) return;
+  const expected = adapter.layout === 'category' ? null : adapter.expectedCount(dealGroup);
+  const before = rowData.size;
+
+  const summary = await scrollUntilComplete(adapter, expected, {
+    maxScrolls: expected != null ? Math.min(120, Math.ceil(expected / 8) + 20) : 40,
+    quietScrolls: 2,
+    pauseMs: 800,
+  });
+
+  if (summary.total > before) {
+    scanRows();
+    if (panel) {
+      refreshSorting();
+      renderAllTabs();
+      applyFilters();
+      updateAllCheckboxCounts();
+      updateBadgeText();
+    }
+  }
+
+  if (summary.complete === false) {
+    console.log('[CigarPage Filter] partial listing:', summary.total + '/' + expected + ' rows');
+  }
+}
+
 async function init() {
   injectStyles();
 
@@ -3306,6 +3486,10 @@ async function init() {
     updateAllCheckboxCounts();
     updateBadgeText();
   }
+
+  // Load the whole listing before enriching, so the index is only consulted for
+  // rows that actually exist and a full deal page is filterable end to end.
+  await autoLoadAll();
 
   await loadEnrichmentIndex();
   if (panel) {

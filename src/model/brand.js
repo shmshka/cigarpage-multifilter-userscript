@@ -89,6 +89,55 @@ const NON_HOUSE_BRANDS = {
   unknown: 'Unknown',
 };
 
+// Case for display. The catalog publishes brands in inconsistent case
+// ("ace prime", "cohiba", "ROMA CRAFT"), so anything that is shouting or
+// lowercase gets a readable title case.
+//
+// Two things are left exactly as written, because the casing carries meaning:
+//   - a short all-caps token (CAO, ACID, CLE, HVC, JFR, BDL) is an acronym
+//   - a word inside the name mixes case on purpose (ADVentura, AyC), or runs an
+//     initialism into a word (E.P.Carrillo)
+const PROPERCASE_SMALL_WORDS = new Set([
+  'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'of', 'the', 'and', 'a',
+  'an', 'in', 'on', 'at', 'to', 'for', 'by', 'van', 'von', 'da', 'di',
+]);
+
+// How one whitespace-delimited word is capitalised.
+function wordCase(word) {
+  const letters = word.replace(/[^A-Za-z]/g, '');
+  if (!letters) return 'none';
+  if (letters === letters.toLowerCase()) return 'lower';
+  if (letters === letters.toUpperCase()) return 'upper';
+  const runs = word.match(/[A-Za-z]+/g) || [];
+  const isTitle = runs.every(run => /^[A-Z][a-z]*$/.test(run));
+  return isTitle ? 'title' : 'mixed';
+}
+
+function isDeliberateCasing(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (!text) return true;
+  // A whole name that is one short all-caps token is an acronym.
+  if (text.length <= 5 && /^[A-Z0-9&.\s-]+$/.test(text) && /[A-Z]/.test(text)) return true;
+  const words = text.split(/\s+/).filter(Boolean);
+  return words.some(word => wordCase(word) === 'mixed');
+}
+
+function toProperCase(value) {
+  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (isDeliberateCasing(text)) return text;
+
+  const words = text.toLowerCase().split(' ');
+  return words.map((word, index) => {
+    if (!word) return word;
+    // Capitalise at the start and after internal punctuation, so "o'neil" and
+    // "h.upmann" read correctly.
+    const rebuilt = word.replace(/(^|['\-./])([a-z0-9])/g, (match, sep, ch) => sep + ch.toUpperCase());
+    if (index > 0 && PROPERCASE_SMALL_WORDS.has(word) && !/[\d]/.test(word)) return word;
+    return rebuilt;
+  }).join(' ');
+}
+
 function createBrandIndex(entries) {
   const byKey = new Map();
   const bySlug = new Map();
@@ -119,7 +168,7 @@ function createBrandIndex(entries) {
 
     // Unknown to the directory: still honour an alias, because the alias list is
     // the authority on house relationships, then fall back to the site's casing.
-    return fold(cleaned);
+    return fold(toProperCase(cleaned));
   }
 
   function fold(name) {

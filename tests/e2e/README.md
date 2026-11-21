@@ -60,3 +60,8 @@ variant parsing, the catalog loader) runs under `node --test` in `tests/unit/`.
 - `fixtures.cjs` — the fixture-driven parser suite.
 - `live.cjs` — the three-layout suite.
 - `probe.cjs` — the cart-price measurement suite.
+
+The live suite also covers the behaviours a regressing refactor is most likely
+to break: that the whole listing loads, that filtered rows stay in the DOM under
+a hide marker, that details are injected rather than toggled, and that no brand
+is displayed in all lowercase or long-form all caps.

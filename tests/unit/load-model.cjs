@@ -26,6 +26,7 @@ const EXPORTS = [
   'readCustomFields', 'cleanBrand', 'stripHtml',
   'parseVariant', 'parseVariants', 'parseSearchSpringHit', 'parseDealGroup',
   'brandKey', 'brandSlug', 'BRAND_ALIASES', 'NON_HOUSE_BRANDS', 'createBrandIndex',
+  'toProperCase', 'isDeliberateCasing',
   'parseTierFromTitle', 'tierUnitPrice', 'roundMoney', 'perStickPrice',
   'findCartLine', 'cartProbeIsTrustworthy',
   'createEnrichmentIndex', 'loadCatalogue',

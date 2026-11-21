@@ -353,6 +353,15 @@ const PANEL_CSS = `
   opacity: 0.6;
   font-style: italic;
 }
+.cp-injected-details {
+  margin: 6px 0 4px;
+  padding: 6px 8px;
+  border-left: 3px solid #1E88E5;
+  background: #f5f8fc;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #444;
+}
 #cp-context-menu {
   position: fixed;
   background: #fff;

@@ -138,8 +138,15 @@ async function main() {
         return 'ok';
       })()`);
       await client.sleep(400);
-      const restored = (await rowCounts(client, '#grouped-list tr.deals-card')).visible;
-      suite.assert(restored === before, 're-checking restores the baseline', restored + ' vs ' + before);
+      // Auto-load keeps adding rows in the background, so compare against the
+      // total the panel now knows about rather than the earlier row count.
+      const restored = asJson(await client.evalJS(`(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var hidden = rows.filter(function(r){ return r.style.display === 'none' || r.classList.contains('cp-row-hidden'); });
+        return JSON.stringify({total: rows.length, hidden: hidden.length});
+      })()`));
+      suite.assert(restored.hidden === 0, 're-checking reveals every loaded row',
+        restored.hidden + ' still hidden of ' + restored.total);
     }
 
     // --- purge by SKU ---------------------------------------------------
@@ -316,6 +323,90 @@ async function main() {
       })()`);
       const e = typeof errors === 'string' ? JSON.parse(errors) : errors;
       suite.assert(e.panel, 'panel survives the full run');
+    }
+
+    // --- auto-load -------------------------------------------------------
+    await inject(client, PAGES.dealList, 3000);
+    suite.section('auto-loads the whole listing');
+    {
+      const loaded = asJson(await client.evalJS(`(async function(){
+        for (var i = 0; i < 30; i++) {
+          var n = document.querySelectorAll('#grouped-list tr.deals-card').length;
+          if (n > 20) break;
+          await new Promise(function(r){ setTimeout(r, 1000); });
+        }
+        return JSON.stringify({
+          rows: document.querySelectorAll('#grouped-list tr.deals-card').length,
+          count: (document.querySelector('.cp-tab-count') || {}).textContent || ''
+        });
+      })()`));
+      suite.assert(loaded.rows > 20, 'more than the first page of rows is loaded', String(loaded.rows));
+      suite.assert(/\d+\/\d+/.test(loaded.count), 'panel count reflects the loaded rows', loaded.count);
+    }
+
+    // --- hiding is durable -----------------------------------------------
+    suite.section('hidden rows are marked, not removed');
+    {
+      const hide = asJson(await client.evalJS(`(function(){
+        var item = document.querySelector('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item');
+        var cb = item && item.querySelector('input[type="checkbox"]');
+        if (cb) cb.click();
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        return JSON.stringify({
+          inDom: rows.length,
+          marked: document.querySelectorAll('#grouped-list tr.deals-card.cp-row-hidden').length,
+          attr: document.querySelectorAll('[data-cp-hidden="1"]').length,
+          rule: !!document.getElementById('cigarpage-filter-hide-rule'),
+          visible: rows.filter(function(r){ return getComputedStyle(r).display !== 'none'; }).length
+        });
+      })()`));
+      suite.assert(hide.inDom > 0, 'rows stay in the DOM when filtered out', String(hide.inDom));
+      suite.assert(hide.marked > 0, 'filtered rows carry the hide class', String(hide.marked));
+      suite.assert(hide.attr === hide.marked, 'hide class and attribute agree',
+        hide.marked + ' vs ' + hide.attr);
+      suite.assert(hide.rule, 'the hide stylesheet is installed');
+      await client.evalJS(`(function(){
+        var item = document.querySelector('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item');
+        var cb = item && item.querySelector('input[type="checkbox"]');
+        if (cb && !cb.checked) cb.click();
+        return 'ok';
+      })()`);
+      await client.sleep(400);
+    }
+
+    // --- details injection ------------------------------------------------
+    suite.section('details are injected, not toggled');
+    {
+      await client.evalJS(`(function(){
+        var b = document.getElementById('cp-details-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(700);
+      const afterExpand = asJson(await client.evalJS(`JSON.stringify({blocks: document.querySelectorAll('.cp-injected-details').length})`));
+      suite.assert(afterExpand.blocks > 0, 'details blocks were injected', String(afterExpand.blocks));
+
+      await client.evalJS(`(function(){
+        var b = document.getElementById('cp-details-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(500);
+      const afterCollapse = asJson(await client.evalJS(`JSON.stringify({blocks: document.querySelectorAll('.cp-injected-details').length})`));
+      suite.assert(afterCollapse.blocks === 0, 'clicking again removes them',
+        String(afterCollapse.blocks));
+    }
+
+    // --- brand casing -----------------------------------------------------
+    suite.section('brands are shown in proper case');
+    {
+      const brands = await brandLabels(client);
+      const lowercase = brands.filter(name => name === name.toLowerCase() && /[a-z]/.test(name));
+      suite.assert(lowercase.length === 0, 'no brand is displayed in all lowercase',
+        lowercase.slice(0, 5).join(','));
+      const screaming = brands.filter(name => name.length > 6 && name === name.toUpperCase() && /[A-Z]/.test(name));
+      suite.assert(screaming.length === 0, 'no long brand is displayed in all caps',
+        screaming.slice(0, 5).join(','));
     }
 
     // --- cart hygiene ----------------------------------------------------

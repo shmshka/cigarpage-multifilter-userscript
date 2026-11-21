@@ -104,6 +104,53 @@ test('brand index reports unknowns instead of dropping them', () => {
   assert.strictEqual(index.has('Oliva'), true);
 });
 
+test('unresolved brands are shown in proper case, not as typed', () => {
+  // 72 of the catalog's 257 brand spellings miss the directory entirely, and
+  // many are lowercase in the source data.
+  const index = m.createBrandIndex([]);
+  assert.strictEqual(index.resolve('ace prime'), 'Ace Prime');
+  assert.strictEqual(index.resolve('cohiba'), 'Cohiba');
+  assert.strictEqual(index.resolve('trinidad'), 'Trinidad');
+  assert.strictEqual(index.resolve('montcristo'), 'Montcristo');
+  assert.strictEqual(index.resolve('ROMA CRAFT'), 'Roma Craft');
+  assert.strictEqual(index.resolve('yosemite'), 'Yosemite');
+});
+
+test('proper case keeps acronyms and deliberate casing', () => {
+  const index = m.createBrandIndex([]);
+  // Short all-caps tokens are acronyms.
+  assert.strictEqual(index.resolve('CAO'), 'CAO');
+  assert.strictEqual(index.resolve('CLE'), 'CLE');
+  assert.strictEqual(index.resolve('HVC'), 'HVC');
+  assert.strictEqual(index.resolve('BDL'), 'BDL');
+  // Internal capitals mean the author chose the case.
+  assert.strictEqual(index.resolve('ADVentura'), 'ADVentura');
+  assert.strictEqual(index.resolve('AyC'), 'AyC');
+  // An alias still wins over casing, because the alias list is the authority.
+  assert.strictEqual(index.resolve('ACID'), 'Drew Estate');
+  assert.strictEqual(index.resolve('JFR'), 'Aganorsa Leaf');
+});
+
+test('proper case handles particles and internal punctuation', () => {
+  const index = m.createBrandIndex([]);
+  assert.strictEqual(index.resolve('la aroma de cuba'), 'La Aroma de Cuba');
+  assert.strictEqual(index.resolve('h.upmann'), 'H.Upmann');
+  assert.strictEqual(index.resolve('5.11 tactical'), '5.11 Tactical');
+  assert.strictEqual(index.resolve('ROMA CRAFT'), 'Roma Craft');
+  assert.strictEqual(index.resolve("chillin' moose"), "Chillin' Moose");
+});
+
+test('proper case never overrides a directory spelling', () => {
+  const index = m.createBrandIndex([{ name: 'ACID', slug: 'acid' }]);
+  // The directory is authoritative, so an exact hit keeps its casing even
+  // though the alias map would otherwise pull it into Drew Estate.
+  assert.strictEqual(index.resolve('acid'), 'Drew Estate');
+  assert.strictEqual(index.resolve('ACID'), 'Drew Estate');
+
+  const plain = m.createBrandIndex([{ name: 'ROMA CRAFT', slug: 'roma-craft' }]);
+  assert.strictEqual(plain.resolve('roma craft'), 'ROMA CRAFT');
+});
+
 // --- tiers ------------------------------------------------------------------
 
 test('parseTierFromTitle reads the two tier shapes the feed uses', () => {

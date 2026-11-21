@@ -222,10 +222,37 @@ function rowPassesFilters(entry, skipTabId) {
   return true;
 }
 
+// Hiding a row must be durable: the storefront re-renders rows and can reset an
+// inline `display`. A class plus an attribute survives that, and a
+// stylesheet rule with !important wins over the site's own styles.
+const HIDDEN_CLASS = 'cp-row-hidden';
+const HIDDEN_ATTR = 'data-cp-hidden';
+
+function ensureHiddenRule() {
+  if (document.getElementById('cigarpage-filter-hide-rule')) return;
+  const style = document.createElement('style');
+  style.id = 'cigarpage-filter-hide-rule';
+  style.textContent = '.' + HIDDEN_CLASS + '{display:none !important;}';
+  (document.head || document.documentElement).appendChild(style);
+}
+
 function applyFilters() {
+  ensureHiddenRule();
   for (const [, entry] of rowData) {
     const hide = !rowPassesFilters(entry, null);
-    if (entry.hideTarget) entry.hideTarget.style.display = hide ? 'none' : '';
+    const target = entry.hideTarget;
+    if (!target) continue;
+    // Keep the inline style in step with the class so anything reading
+    // style.display (including the copy action) still sees the truth.
+    if (hide) {
+      target.classList.add(HIDDEN_CLASS);
+      target.setAttribute(HIDDEN_ATTR, '1');
+      target.style.display = 'none';
+    } else if (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none') {
+      target.classList.remove(HIDDEN_CLASS);
+      target.removeAttribute(HIDDEN_ATTR);
+      target.style.display = '';
+    }
   }
 }
 
@@ -1184,8 +1211,8 @@ function updatePanelPreviewUi() {
 function copyVisibleList() {
   const lines = [];
   for (const [, entry] of rowData) {
-    const hideTarget = entry.hideTarget || entry.row;
-    if (hideTarget && hideTarget.style.display === 'none') continue;
+    const target = entry.hideTarget || entry.row;
+    if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none')) continue;
     const name = entry.data.name;
     if (!name) continue;
     const size = Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
@@ -1270,40 +1297,75 @@ function showAllDetails() {
   const btn = panel ? panel.querySelector('#cp-details-btn') : null;
   if (detailsExpanded) {
     if (detailsTimer !== null) { clearTimeout(detailsTimer); detailsTimer = null; }
-    removeAllDetails();
+    removeInjectedDetails();
     if (btn) btn.classList.remove('cp-active');
     detailsExpanded = false;
     return;
   }
-  expandAllBlendInfo();
-  detailsTimer = setTimeout(() => {
-    detailsTimer = null;
-    if (scanRows()) {
-      refreshSorting();
-      renderAllTabs();
-      applyFilters();
-      updateAllCheckboxCounts();
-      updateBadgeText();
-    }
-  }, 250);
+  const injected = injectAllDetails();
+  if (!injected && btn) {
+    // Category listings publish no description at all; say so instead of
+    // showing an "on" button that does nothing.
+    btn.title = 'This page has no product descriptions';
+    return;
+  }
   if (btn) btn.classList.add('cp-active');
   detailsExpanded = true;
 }
 
-// The storefront's own per-row details toggle, when the layout has one.
-function expandAllBlendInfo() {
-  const toggles = document.querySelectorAll('.information-blend-info, .information-show-details');
-  for (const toggle of toggles) {
-    if (toggle.getAttribute('aria-expanded') === 'true') continue;
-    toggle.click();
-  }
+// Details are injected rather than toggled.
+//
+// The storefront's Show Details control drives a jQuery animation queue. Clicking
+// 134 rows in a loop queues 134 animations whose final state is not the state
+// requested — measured directly: synchronous clicks left every box hidden, spaced
+// clicks left 124 of 134 open, and clicking again to collapse re-opened rows
+// instead. Driving that queue is not something to depend on.
+//
+// Instead the description text is read out of the row and written into a block we
+// own. Deterministic, reversible, and independent of the site's handlers.
+const INJECTED_DETAILS_CLASS = 'cp-injected-details';
+
+function detailsTextFor(entry) {
+  const target = entry.hideTarget || entry.row;
+  if (!target || !target.querySelector) return '';
+  // The description lives in the site's own details box on every layout that
+  // has one; the plain `.description` is the same node after that box renders.
+  const node = target.querySelector('.information-show-details-box .description')
+    || target.querySelector('.description');
+  return node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
 }
 
-function removeAllDetails() {
-  for (const toggle of document.querySelectorAll('.information-blend-info, .information-show-details')) {
-    if (toggle.getAttribute('aria-expanded') !== 'true') continue;
-    toggle.click();
+function injectAllDetails() {
+  let injected = 0;
+  for (const [, entry] of rowData) {
+    const target = entry.hideTarget || entry.row;
+    if (!target || !target.querySelector) continue;
+    if (target.querySelector('.' + INJECTED_DETAILS_CLASS)) continue;
+    const text = detailsTextFor(entry);
+    if (!text) continue;
+
+    const block = document.createElement('div');
+    block.className = INJECTED_DETAILS_CLASS;
+    block.textContent = text;
+
+    // Sit the description directly under the product's own info block so it
+    // reads as part of the row, not as a floating panel.
+    const anchor = target.querySelector('.information-data')
+      || target.querySelector('.card-body')
+      || target;
+    anchor.appendChild(block);
+    injected++;
   }
+  return injected;
+}
+
+function removeInjectedDetails() {
+  let removed = 0;
+  for (const block of document.querySelectorAll('.' + INJECTED_DETAILS_CLASS)) {
+    block.remove();
+    removed++;
+  }
+  return removed;
 }
 
 // --- drag -------------------------------------------------------------------

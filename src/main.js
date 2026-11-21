@@ -161,6 +161,40 @@ function bootstrapPanel() {
   window.addEventListener('resize', () => refreshSorting());
 }
 
+// Load the rest of the listing, not just the first page.
+//
+// Both deal layouts and category pages fetch 12 rows at a time on scroll. On a
+// deal page the group feed states the exact product count, so the loader stops
+// on a fact; a category page has no published total and stops when scrolling
+// stops producing rows. Either way this runs once, in the background, and the
+// panel keeps working while it happens.
+async function autoLoadAll() {
+  if (!adapter) return;
+  const expected = adapter.layout === 'category' ? null : adapter.expectedCount(dealGroup);
+  const before = rowData.size;
+
+  const summary = await scrollUntilComplete(adapter, expected, {
+    maxScrolls: expected != null ? Math.min(120, Math.ceil(expected / 8) + 20) : 40,
+    quietScrolls: 2,
+    pauseMs: 800,
+  });
+
+  if (summary.total > before) {
+    scanRows();
+    if (panel) {
+      refreshSorting();
+      renderAllTabs();
+      applyFilters();
+      updateAllCheckboxCounts();
+      updateBadgeText();
+    }
+  }
+
+  if (summary.complete === false) {
+    console.log('[CigarPage Filter] partial listing:', summary.total + '/' + expected + ' rows');
+  }
+}
+
 async function init() {
   injectStyles();
 
@@ -206,6 +240,10 @@ async function init() {
     updateAllCheckboxCounts();
     updateBadgeText();
   }
+
+  // Load the whole listing before enriching, so the index is only consulted for
+  // rows that actually exist and a full deal page is filterable end to end.
+  await autoLoadAll();
 
   await loadEnrichmentIndex();
   if (panel) {
