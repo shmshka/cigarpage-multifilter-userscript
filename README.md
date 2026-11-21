@@ -103,8 +103,11 @@ The clipboard button copies the visible list as name and size.
   server-rendered, so `?page=N` returns real rows; category pages are rendered by
   SearchSpring, so the panel rebuilds the page's own query
   (`filter.<field>=<value>`) against the public API. The viewport never moves.
-  Once the fetch is done the site's own scroll loader is disabled, and any row it
-  still manages to add is discarded as a duplicate of a product already managed.
+  The walk is bounded by the deals feed's product count, not by a page cap, so a
+  500-product sale loads all 43 pages. Some groups advertise products that none
+  of their pages render; those are added from the feed and named from the
+  catalog. Once the fetch is done the site's own scroll loader is disabled, and
+  any row it still manages to add is discarded as a duplicate.
 - **Sorting** is by brand, then product name, using the canonical brand the panel
   displays. Folding a sub-brand into its house therefore keeps it in the right
   place rather than filing "ACID" under A while the panel lists it under Drew

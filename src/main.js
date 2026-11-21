@@ -173,7 +173,10 @@ async function autoLoadAll() {
 
   let summary;
   try {
-    summary = await loadWholeListing({ maxPages: 40 });
+    // No page cap is passed: the walk is bounded by the deals feed's product
+    // count (or an empty page), because a fixed ceiling would silently truncate
+    // a large sale. A 508-product page is 43 pages.
+    summary = await loadWholeListing({});
   } catch (err) {
     console.log('[CigarPage Filter] listing load failed:', err && err.message ? err.message : err);
     return;
@@ -245,8 +248,21 @@ async function init() {
     updateBadgeText();
   }
 
-  // Load the whole listing before enriching, so the index is only consulted for
-  // rows that actually exist and a full deal page is filterable end to end.
+  // The catalog index is loaded before the fill on deal pages: filling can add
+  // products the pages never render, and those rows are labelled from the index.
+  if (adapter.layout !== 'category') {
+    await loadEnrichmentIndex();
+    if (panel) {
+      renderAllTabs();
+      applyFilters();
+      updateAllCheckboxCounts();
+      updateBadgeText();
+      renderPriceBar();
+    }
+  }
+
+  // Fill the listing. On a category page this runs before enrichment, because
+  // the index is only consulted for rows that actually exist.
   listingLoad = autoLoadAll();
   try {
     await listingLoad;
@@ -254,7 +270,9 @@ async function init() {
     listingLoad = null;
   }
 
-  await loadEnrichmentIndex();
+  if (adapter.layout === 'category') {
+    await loadEnrichmentIndex();
+  }
   if (panel) {
     renderAllTabs();
     applyFilters();

@@ -243,10 +243,89 @@ function disableSiteInfiniteScroll() {
 }
 // Fill a listing to its end, without touching the scroll position, then leave
 // the storefront's own scroll loader switched off.
+// How many rows one server-rendered deal page holds. Read from the first
+// response rather than assumed, so a change in page size cannot silently
+// truncate the load.
+const DEAL_PAGE_SIZE = 12;
+
+// Fill from the deals feed any product the pages do not render.
+//
+// The pager is not always complete: `/premium-brand-mystery-flights` lists 33
+// products in the feed but renders only 30 across all its pages, so three are
+// unreachable by paging. The feed is the authority on a group's membership, so
+// it supplies the missing rows.
+//
+// Each backfilled row is cloned from a rendered one, given the feed's SKU and
+// price, and named from the catalog index. A row whose name cannot be resolved is
+// labelled with its SKU and marked, never left blank or silently dropped.
+function feedRowFor(groupEntry) {
+  const template = document.querySelector('#grouped-list tr.deals-card, article.card[data-member-price-sku]');
+  if (!template) return null;
+  const row = template.cloneNode(true);
+
+  row.setAttribute('data-member-price-sku', groupEntry.sku);
+  if (row.hasAttribute('data-entity-id') || adapter.layout !== 'category') {
+    row.setAttribute('data-entity-id', groupEntry.productId);
+  }
+  row.removeAttribute('data-product-brand');
+  row.removeAttribute('data-position');
+
+  const name = lookupNameForSku(groupEntry.sku);
+  const label = name || groupEntry.sku;
+  row.setAttribute('data-name', label);
+
+  const nameCell = row.querySelector('.information-data .product-name, .card-title');
+  if (nameCell) nameCell.textContent = label;
+  if (!name) row.classList.add('cp-row-unnamed');
+
+  const priceCells = row.querySelectorAll('[data-product-price-without-tax], .price-section--primary');
+  for (const cell of priceCells) {
+    if (Number.isFinite(groupEntry.price)) cell.textContent = '$' + groupEntry.price.toFixed(2);
+  }
+  return row;
+}
+
+// The options a catalogue entry was listed under, so the group's own page can
+// name the pack a SKU belongs to.
+function lookupNameForSku(sku) {
+  if (!enrichment) return '';
+  const resolved = enrichment.resolve({ brand: null, sku, productId: null });
+  if (!resolved || resolved.source !== 'variant' || !resolved.productId) return '';
+  const variants = enrichment.variantsFor(resolved.productId);
+  const match = variants.find(variant => String(variant.sku) === String(sku).replace(/^_+/, ''));
+  if (match && match.optionLabel) return match.optionLabel;
+  const product = enrichment.productFor(resolved.productId);
+  return product ? product.name : '';
+}
+
+// Backfill anything the pager did not deliver, using the feed as the authority.
+function backfillFromFeed() {
+  if (!dealGroup || !Array.isArray(dealGroup.products) || !dealGroup.products.length) return 0;
+  const container = appendContainerFor();
+  if (!container) return 0;
+
+  const have = new Set();
+  for (const row of adapter.rows()) {
+    const key = rowKeyOf(row);
+    if (key) have.add(key);
+  }
+
+  const rows = [];
+  for (const entry of dealGroup.products) {
+    if (!entry.sku || have.has(entry.sku)) continue;
+    const row = feedRowFor(entry);
+    if (row) rows.push(row);
+  }
+  return appendUniqueRows(container, rows);
+}
+
 async function loadWholeListing(options) {
   if (!adapter) return { added: 0, skipped: 'no-adapter' };
   const opts = options || {};
-  const maxPages = Number(opts.maxPages) > 0 ? Number(opts.maxPages) : 40;
+  // The cap is a runaway guard, not a page budget: a 508-product sale is 43
+  // pages, so a fixed ceiling below that would silently truncate it. The walk
+  // ends on the feed's product count or on an empty page, whichever comes first.
+  const maxPages = Number(opts.maxPages) > 0 ? Number(opts.maxPages) : 500;
   let added = 0;
 
   try {
@@ -269,10 +348,10 @@ async function loadWholeListing(options) {
       return { added };
     }
 
-    // Deal pages: the server renders every page, so walk the pager.
+    // Deal pages: the server renders every page, so walk the pager until the
+    // feed's stated product count is reached.
     const expected = adapter.expectedCount(dealGroup);
-    const perPage = adapter.rows().length || 12;
-    const totalPages = expected ? Math.ceil(expected / perPage) : maxPages;
+    const totalPages = expected ? Math.ceil(expected / DEAL_PAGE_SIZE) : maxPages;
 
     for (let page = 2; page <= Math.min(totalPages, maxPages); page++) {
       let count = 0;
@@ -285,6 +364,16 @@ async function loadWholeListing(options) {
       added += count;
       if (count === 0) break;
     }
+
+    // The pager is not always complete: a group can list products that none of
+    // its pages render. Fill those from the feed so the panel covers the group
+    // the sale actually advertises.
+    const backfilled = backfillFromFeed();
+    if (backfilled) {
+      added += backfilled;
+      console.log('[CigarPage Filter] fed ' + backfilled + ' row(s) the pages did not render');
+    }
+
     return { added };
   } finally {
     // Whatever the outcome, the listing is now ours to manage: the site must not

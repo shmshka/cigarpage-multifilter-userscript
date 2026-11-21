@@ -108,6 +108,39 @@ async function waitForLoadSettle(client, selector, maxMs) {
   return last;
 }
 
+// A sale page big enough that a page cap would truncate it: 508 products across
+// 43 server-rendered pages. This is the case that exposed a hard 40-page ceiling.
+const BIG_SALE_URL = 'https://www.cigarpage.com/welcome-to-value-town';
+
+async function feedCounts(client) {
+  const raw = await client.evalJS(`(async function(){
+    var j = await (await fetch('https://deals.brandshopper.com/pub/deals/2-1')).json();
+    return JSON.stringify(j.data.map(function(d){ return {group: d.groupName, n: d.products.length}; }));
+  })()`);
+  return asJson(raw);
+}
+
+// Wait until the row count stops changing. The listing fill runs after two
+// network phases (the catalog index, then the pages), so a fixed sleep is a
+// coin-flip; this waits for quiet instead.
+async function waitForRowCount(client, selector, target, quietLimit) {
+  let last = -1;
+  let stable = 0;
+  for (let i = 0; i < 80; i++) {
+    await client.sleep(2500);
+    const n = Number(await client.evalJS(`document.querySelectorAll(${JSON.stringify(selector)}).length`));
+    if (target != null && n >= target) return n;
+    if (n === last) {
+      stable++;
+      if (stable >= (quietLimit || 14)) return n;
+    } else {
+      stable = 0;
+      last = n;
+    }
+  }
+  return last;
+}
+
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('live layouts (deal-list, deal-grid, category)');
@@ -548,6 +581,40 @@ async function main() {
       const screaming = brands.filter(name => name.length > 6 && name === name.toUpperCase() && /[A-Z]/.test(name));
       suite.assert(screaming.length === 0, 'no long brand is displayed in all caps',
         screaming.slice(0, 5).join(','));
+    }
+
+    // --- a large sale loads completely ------------------------------------
+    // Runs last because it is the slowest: 43 pages plus the catalog index.
+    await inject(client, BIG_SALE_URL, 4000);
+    suite.section('a 500-product sale page loads every product');
+    {
+      const counts = await feedCounts(client);
+      const group = counts.find(entry => entry.group === 'welcome-to-value-town');
+      suite.assert(!!group, 'the sale is in the deals feed', group ? String(group.n) : 'missing');
+      const expected = group ? group.n : null;
+
+      await waitForRowCount(client, '#grouped-list tr.deals-card', expected, 14);
+
+      const loaded = asJson(await client.evalJS(`(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var keys = rows.map(function(r){ return r.getAttribute('data-member-price-sku'); });
+        var unnamed = rows.filter(function(r){ var el = r.querySelector('.product-name'); return !(el && el.textContent.trim()); }).length;
+        return JSON.stringify({
+          rows: rows.length,
+          unique: new Set(keys).size,
+          unnamed: unnamed,
+          count: (document.querySelector('.cp-tab-count') || {}).textContent || ''
+        });
+      })()`));
+
+      suite.assert(loaded.rows === expected, 'every advertised product is present',
+        'feed=' + expected + ' rows=' + loaded.rows);
+      suite.assert(loaded.unique === loaded.rows, 'no product appears twice',
+        loaded.unique + ' unique of ' + loaded.rows);
+      suite.assert(loaded.unnamed === 0, 'every row has a product name', String(loaded.unnamed));
+      suite.assert(/\d+\/\d+/.test(loaded.count), 'the panel reports the full count', loaded.count);
+      suite.assert(Number(loaded.count.split('/')[1]) === expected,
+        'the panel total matches the feed', loaded.count + ' vs ' + expected);
     }
 
     // --- cart hygiene ----------------------------------------------------

@@ -83,10 +83,16 @@ function createEnrichmentIndex() {
     return product ? product.variants : [];
   }
 
+  // The canonical product behind a parent ID, for callers that need its name.
+  function productFor(productId) {
+    return productsById.get(String(productId)) || null;
+  }
+
   return {
     addHit,
     resolve,
     variantsFor,
+    productFor,
     get size() { return productsById.size; },
     get variantSize() { return variantsBySku.size; },
     get unresolved() { return [...unresolved]; },
