@@ -362,6 +362,22 @@ const PANEL_CSS = `
   line-height: 1.45;
   color: #444;
 }
+.cp-injected-details-fields {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1px 8px;
+  margin: 0 0 4px;
+}
+.cp-injected-details-fields dt {
+  font-weight: 700;
+  color: #555;
+}
+.cp-injected-details-fields dd {
+  margin: 0;
+}
+.cp-injected-details-description {
+  margin: 0;
+}
 #cp-context-menu {
   position: fixed;
   background: #fff;

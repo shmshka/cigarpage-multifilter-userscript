@@ -1370,14 +1370,62 @@ function showAllDetails() {
 // own. Deterministic, reversible, and independent of the site's handlers.
 const INJECTED_DETAILS_CLASS = 'cp-injected-details';
 
-function detailsTextFor(entry) {
+// Everything the storefront knows about a product, in one block.
+//
+// The site splits this across two places: the always-visible `.blend-info`
+// (pack, size, strength, origin, wrapper, filler) and a hidden
+// `.information-show-details-box` that adds the SKU and the description. The grid
+// layout has no inline blend pane at all, so its fields exist only in the hidden
+// box.
+//
+// Details therefore injects the union: every labelled field the box carries, plus
+// the description. The product's own name is skipped because it is already in the
+// row, and injecting it would read as a duplicate.
+function detailsFor(entry) {
   const target = entry.hideTarget || entry.row;
-  if (!target || !target.querySelector) return '';
-  // The description lives in the site's own details box on every layout that
-  // has one; the plain `.description` is the same node after that box renders.
-  const node = target.querySelector('.information-show-details-box .description')
+  if (!target || !target.querySelector) return null;
+
+  const box = target.querySelector('.information-show-details-box');
+  const fields = [];
+  const seenLabels = new Set();
+
+  if (box) {
+    for (const field of box.querySelectorAll('.product-custom-field')) {
+      const labelEl = field.querySelector('strong');
+      const label = labelEl ? labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '') : '';
+      const text = labelEl
+        ? field.textContent.slice(field.textContent.indexOf(labelEl.textContent) + labelEl.textContent.length)
+        : field.textContent;
+      const value = String(text).replace(/\s+/g, ' ').trim();
+      // An unlabelled custom field is the product name; it is redundant here.
+      if (!label || !value) continue;
+      if (seenLabels.has(label.toLowerCase())) continue;
+      seenLabels.add(label.toLowerCase());
+      fields.push({ label, value });
+    }
+  }
+
+  // Fill any gap from the inline blend pane, which is present on every list row.
+  for (const field of target.querySelectorAll('.blend-info .product-custom-field')) {
+    const labelEl = field.querySelector('strong');
+    if (!labelEl) continue;
+    const label = labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '');
+    if (!label || seenLabels.has(label.toLowerCase())) continue;
+    const span = field.querySelector('span');
+    const value = span ? span.textContent.replace(/\s+/g, ' ').trim() : '';
+    if (!value) continue;
+    seenLabels.add(label.toLowerCase());
+    fields.push({ label, value });
+  }
+
+  const descriptionNode = target.querySelector('.information-show-details-box .description')
     || target.querySelector('.description');
-  return node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
+  const description = descriptionNode
+    ? descriptionNode.textContent.replace(/\s+/g, ' ').trim()
+    : '';
+
+  if (!fields.length && !description) return null;
+  return { fields, description };
 }
 
 function injectAllDetails() {
@@ -1386,15 +1434,36 @@ function injectAllDetails() {
     const target = entry.hideTarget || entry.row;
     if (!target || !target.querySelector) continue;
     if (target.querySelector('.' + INJECTED_DETAILS_CLASS)) continue;
-    const text = detailsTextFor(entry);
-    if (!text) continue;
+
+    const details = detailsFor(entry);
+    if (!details) continue;
 
     const block = document.createElement('div');
     block.className = INJECTED_DETAILS_CLASS;
-    block.textContent = text;
 
-    // Sit the description directly under the product's own info block so it
-    // reads as part of the row, not as a floating panel.
+    if (details.fields.length) {
+      const list = document.createElement('dl');
+      list.className = INJECTED_DETAILS_CLASS + '-fields';
+      for (const field of details.fields) {
+        const term = document.createElement('dt');
+        term.textContent = field.label;
+        const value = document.createElement('dd');
+        value.textContent = field.value;
+        list.appendChild(term);
+        list.appendChild(value);
+      }
+      block.appendChild(list);
+    }
+
+    if (details.description) {
+      const text = document.createElement('p');
+      text.className = INJECTED_DETAILS_CLASS + '-description';
+      text.textContent = details.description;
+      block.appendChild(text);
+    }
+
+    // Sit the block directly under the product's own info so it reads as part of
+    // the row, not as a floating panel.
     const anchor = target.querySelector('.information-data')
       || target.querySelector('.card-body')
       || target;

@@ -53,14 +53,40 @@ function appendContainerFor() {
   return wrapper && wrapper.parentNode ? wrapper.parentNode : null;
 }
 
-// Fetch one additional page of a deal listing and append the rows that are not
-// already present. Returns how many were added.
-async function appendDealPage(pageNumber) {
+// The canonical URL of the group being viewed, with pagination removed.
+//
+// This is the fix for a real bug: the loader used to derive its page URLs from
+// `location.href`. Arriving on `?page=3` therefore made it walk 4, 5, 6… and
+// never request pages 1–2, so the listing could never be complete — the earlier
+// pages simply were not in the document. Stripping the pager from the current URL
+// makes the walk independent of how the user got here.
+function baseListingUrl() {
   const url = new URL(location.href);
-  url.searchParams.set('page', String(pageNumber));
+  url.searchParams.delete('page');
+  url.searchParams.delete('p');
   url.hash = '';
+  return url.toString();
+}
 
-  const response = await fetch(url.toString(), { credentials: 'same-origin', cache: 'no-store' });
+function listingPageUrl(pageNumber) {
+  const url = new URL(baseListingUrl());
+  url.searchParams.set('page', String(pageNumber));
+  return url.toString();
+}
+
+// The page the document was served with, or 1 when it is not paginated.
+function currentPageNumber() {
+  const url = new URL(location.href);
+  const raw = url.searchParams.get('page') || url.searchParams.get('p') || '1';
+  const page = parseInt(raw, 10);
+  return Number.isFinite(page) && page > 0 ? page : 1;
+}
+
+// Fetch one additional page of a deal listing and append the rows that are not
+// already present. Returns how many were added and how many the page actually
+// held, because those differ for a page the browser is already showing.
+async function appendDealPage(pageNumber) {
+  const response = await fetch(listingPageUrl(pageNumber), { credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new Error('page ' + pageNumber + ': HTTP ' + response.status);
   const html = await response.text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -70,10 +96,10 @@ async function appendDealPage(pageNumber) {
     : 'article.card[data-member-price-sku]';
 
   const container = appendContainerFor();
-  if (!container) return 0;
-
   const incoming = doc.querySelectorAll(selector);
-  return appendUniqueRows(container, incoming);
+  if (!container) return { added: 0, total: incoming.length };
+
+  return { added: appendUniqueRows(container, incoming), total: incoming.length };
 }
 
 // The product node inside a row or an item wrapper.
@@ -180,6 +206,10 @@ function buildCategoryCard(hit, wrapperTemplate) {
   return wrapper;
 }
 
+// Append one page of category results.
+//
+// `startPage` follows the same rule as the deal walk: when the document opened on
+// a later page, the earlier pages are not in the DOM and must be fetched too.
 async function appendCategoryPage(filters, page, wrapperTemplate) {
   const response = await fetch(searchSpringUrl(filters, page, 100), {
     credentials: 'omit',
@@ -348,21 +378,35 @@ async function loadWholeListing(options) {
       return { added };
     }
 
-    // Deal pages: the server renders every page, so walk the pager until the
-    // feed's stated product count is reached.
+    // Deal pages: the server renders every page, so walk the pager.
+    //
+    // Two rules make this correct rather than merely plausible:
+    //   - start at page 1 when the document did not open on page 1, because
+    //     arriving on `?page=3` means pages 1–2 are absent from the document;
+    //   - keep going past a page that yields nothing new. The page the browser is
+    //     already showing is entirely duplicates by definition, so treating "no
+    //     new rows" as end-of-listing stopped the walk at the current page and
+    //     left everything after it unloaded.
+    //
+    // The walk therefore ends on an empty *response* (no rows at all), which is
+    // the site's real end-of-listing signal. The feed count, when there is one,
+    // only sets an upper bound.
     const expected = adapter.expectedCount(dealGroup);
     const totalPages = expected ? Math.ceil(expected / DEAL_PAGE_SIZE) : maxPages;
+    const startPage = currentPageNumber() > 1 ? 1 : 2;
 
-    for (let page = 2; page <= Math.min(totalPages, maxPages); page++) {
-      let count = 0;
+    for (let page = startPage; page <= Math.min(totalPages, maxPages); page++) {
+      let result;
       try {
-        count = await appendDealPage(page);
+        result = await appendDealPage(page);
       } catch (err) {
         console.log('[CigarPage Filter] page ' + page + ' failed:', err && err.message ? err.message : err);
         break;
       }
-      added += count;
-      if (count === 0) break;
+      added += result.added;
+      // A page with rows but nothing new is the current page or a repeat; a page
+      // with no rows at all is beyond the end of the listing.
+      if (result.total === 0) break;
     }
 
     // The pager is not always complete: a group can list products that none of

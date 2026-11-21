@@ -141,6 +141,10 @@ async function waitForRowCount(client, selector, target, quietLimit) {
   return last;
 }
 
+// A page opened with a pager parameter: pages before the current one are absent
+// from the document, and the page the browser shows is entirely duplicates.
+const PAGED_URL = 'https://www.cigarpage.com/ninety-nine-mazo-pip-em?page=3';
+
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('live layouts (deal-list, deal-grid, category)');
@@ -548,8 +552,8 @@ async function main() {
       await client.sleep(400);
     }
 
-    // --- details injection ------------------------------------------------
-    suite.section('details are injected, not toggled');
+    // --- details are injected, not toggled --------------------------------
+    suite.section('details include blend info and description');
     {
       await client.evalJS(`(function(){
         var b = document.getElementById('cp-details-btn');
@@ -557,8 +561,27 @@ async function main() {
         return 'ok';
       })()`);
       await client.sleep(700);
-      const afterExpand = asJson(await client.evalJS(`JSON.stringify({blocks: document.querySelectorAll('.cp-injected-details').length})`));
-      suite.assert(afterExpand.blocks > 0, 'details blocks were injected', String(afterExpand.blocks));
+
+      const details = asJson(await client.evalJS(`(function(){
+        var block = document.querySelector('.cp-injected-details');
+        if (!block) return JSON.stringify({blocks: 0});
+        var labels = Array.prototype.map.call(block.querySelectorAll('dt'), function(dt){ return dt.textContent.trim(); });
+        var values = Array.prototype.map.call(block.querySelectorAll('dd'), function(dd){ return dd.textContent.trim(); });
+        return JSON.stringify({
+          blocks: document.querySelectorAll('.cp-injected-details').length,
+          labels: labels,
+          hasDescription: !!block.querySelector('.cp-injected-details-description'),
+          emptyValues: values.filter(function(v){ return !v; }).length
+        });
+      })()`));
+
+      suite.assert(details.blocks > 0, 'details blocks were injected', String(details.blocks));
+      suite.assert(details.labels.indexOf('SKU') !== -1, 'the SKU is included',
+        details.labels.join(','));
+      suite.assert(details.labels.length > 1, 'blend fields are included, not just the description',
+        details.labels.join(','));
+      suite.assert(details.hasDescription, 'the description is included');
+      suite.assert(details.emptyValues === 0, 'no field is blank', String(details.emptyValues));
 
       await client.evalJS(`(function(){
         var b = document.getElementById('cp-details-btn');
@@ -615,6 +638,27 @@ async function main() {
       suite.assert(/\d+\/\d+/.test(loaded.count), 'the panel reports the full count', loaded.count);
       suite.assert(Number(loaded.count.split('/')[1]) === expected,
         'the panel total matches the feed', loaded.count + ' vs ' + expected);
+    }
+
+    // --- a paged URL still loads the whole listing ------------------------
+    suite.section('a URL with ?page= still loads every product');
+    {
+      await inject(client, PAGED_URL, 4000);
+      await waitForRowCount(client, '#grouped-list tr.deals-card', null, 12);
+
+      const paged = asJson(await client.evalJS(`(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var keys = rows.map(function(r){ return r.getAttribute('data-member-price-sku'); });
+        return JSON.stringify({rows: rows.length, unique: new Set(keys).size, search: location.search});
+      })()`));
+      suite.assert(paged.search.indexOf('page=3') !== -1, 'the URL still carries the pager',
+        paged.search);
+      suite.assert(paged.unique === paged.rows, 'no duplicates after a paged start',
+        paged.unique + ' unique of ' + paged.rows);
+      // The same group loads 134 products from a clean URL; a paged start must
+      // reach the same total rather than only the pages after the current one.
+      suite.assert(paged.rows > 100, 'rows from before the current page were fetched',
+        String(paged.rows));
     }
 
     // --- cart hygiene ----------------------------------------------------

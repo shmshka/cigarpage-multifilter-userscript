@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      2.2.1
+// @version      2.2.2
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or purge it, or switch the panel to purge-by-SKU and right-click any product
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1048,14 +1048,40 @@ function appendContainerFor() {
   return wrapper && wrapper.parentNode ? wrapper.parentNode : null;
 }
 
-// Fetch one additional page of a deal listing and append the rows that are not
-// already present. Returns how many were added.
-async function appendDealPage(pageNumber) {
+// The canonical URL of the group being viewed, with pagination removed.
+//
+// This is the fix for a real bug: the loader used to derive its page URLs from
+// `location.href`. Arriving on `?page=3` therefore made it walk 4, 5, 6… and
+// never request pages 1–2, so the listing could never be complete — the earlier
+// pages simply were not in the document. Stripping the pager from the current URL
+// makes the walk independent of how the user got here.
+function baseListingUrl() {
   const url = new URL(location.href);
-  url.searchParams.set('page', String(pageNumber));
+  url.searchParams.delete('page');
+  url.searchParams.delete('p');
   url.hash = '';
+  return url.toString();
+}
 
-  const response = await fetch(url.toString(), { credentials: 'same-origin', cache: 'no-store' });
+function listingPageUrl(pageNumber) {
+  const url = new URL(baseListingUrl());
+  url.searchParams.set('page', String(pageNumber));
+  return url.toString();
+}
+
+// The page the document was served with, or 1 when it is not paginated.
+function currentPageNumber() {
+  const url = new URL(location.href);
+  const raw = url.searchParams.get('page') || url.searchParams.get('p') || '1';
+  const page = parseInt(raw, 10);
+  return Number.isFinite(page) && page > 0 ? page : 1;
+}
+
+// Fetch one additional page of a deal listing and append the rows that are not
+// already present. Returns how many were added and how many the page actually
+// held, because those differ for a page the browser is already showing.
+async function appendDealPage(pageNumber) {
+  const response = await fetch(listingPageUrl(pageNumber), { credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new Error('page ' + pageNumber + ': HTTP ' + response.status);
   const html = await response.text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -1065,10 +1091,10 @@ async function appendDealPage(pageNumber) {
     : 'article.card[data-member-price-sku]';
 
   const container = appendContainerFor();
-  if (!container) return 0;
-
   const incoming = doc.querySelectorAll(selector);
-  return appendUniqueRows(container, incoming);
+  if (!container) return { added: 0, total: incoming.length };
+
+  return { added: appendUniqueRows(container, incoming), total: incoming.length };
 }
 
 // The product node inside a row or an item wrapper.
@@ -1175,6 +1201,10 @@ function buildCategoryCard(hit, wrapperTemplate) {
   return wrapper;
 }
 
+// Append one page of category results.
+//
+// `startPage` follows the same rule as the deal walk: when the document opened on
+// a later page, the earlier pages are not in the DOM and must be fetched too.
 async function appendCategoryPage(filters, page, wrapperTemplate) {
   const response = await fetch(searchSpringUrl(filters, page, 100), {
     credentials: 'omit',
@@ -1343,21 +1373,35 @@ async function loadWholeListing(options) {
       return { added };
     }
 
-    // Deal pages: the server renders every page, so walk the pager until the
-    // feed's stated product count is reached.
+    // Deal pages: the server renders every page, so walk the pager.
+    //
+    // Two rules make this correct rather than merely plausible:
+    //   - start at page 1 when the document did not open on page 1, because
+    //     arriving on `?page=3` means pages 1–2 are absent from the document;
+    //   - keep going past a page that yields nothing new. The page the browser is
+    //     already showing is entirely duplicates by definition, so treating "no
+    //     new rows" as end-of-listing stopped the walk at the current page and
+    //     left everything after it unloaded.
+    //
+    // The walk therefore ends on an empty *response* (no rows at all), which is
+    // the site's real end-of-listing signal. The feed count, when there is one,
+    // only sets an upper bound.
     const expected = adapter.expectedCount(dealGroup);
     const totalPages = expected ? Math.ceil(expected / DEAL_PAGE_SIZE) : maxPages;
+    const startPage = currentPageNumber() > 1 ? 1 : 2;
 
-    for (let page = 2; page <= Math.min(totalPages, maxPages); page++) {
-      let count = 0;
+    for (let page = startPage; page <= Math.min(totalPages, maxPages); page++) {
+      let result;
       try {
-        count = await appendDealPage(page);
+        result = await appendDealPage(page);
       } catch (err) {
         console.log('[CigarPage Filter] page ' + page + ' failed:', err && err.message ? err.message : err);
         break;
       }
-      added += count;
-      if (count === 0) break;
+      added += result.added;
+      // A page with rows but nothing new is the current page or a repeat; a page
+      // with no rows at all is beyond the end of the listing.
+      if (result.total === 0) break;
     }
 
     // The pager is not always complete: a group can list products that none of
@@ -1981,6 +2025,22 @@ const PANEL_CSS = `
   font-size: 11px;
   line-height: 1.45;
   color: #444;
+}
+.cp-injected-details-fields {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1px 8px;
+  margin: 0 0 4px;
+}
+.cp-injected-details-fields dt {
+  font-weight: 700;
+  color: #555;
+}
+.cp-injected-details-fields dd {
+  margin: 0;
+}
+.cp-injected-details-description {
+  margin: 0;
 }
 #cp-context-menu {
   position: fixed;
@@ -3414,14 +3474,62 @@ function showAllDetails() {
 // own. Deterministic, reversible, and independent of the site's handlers.
 const INJECTED_DETAILS_CLASS = 'cp-injected-details';
 
-function detailsTextFor(entry) {
+// Everything the storefront knows about a product, in one block.
+//
+// The site splits this across two places: the always-visible `.blend-info`
+// (pack, size, strength, origin, wrapper, filler) and a hidden
+// `.information-show-details-box` that adds the SKU and the description. The grid
+// layout has no inline blend pane at all, so its fields exist only in the hidden
+// box.
+//
+// Details therefore injects the union: every labelled field the box carries, plus
+// the description. The product's own name is skipped because it is already in the
+// row, and injecting it would read as a duplicate.
+function detailsFor(entry) {
   const target = entry.hideTarget || entry.row;
-  if (!target || !target.querySelector) return '';
-  // The description lives in the site's own details box on every layout that
-  // has one; the plain `.description` is the same node after that box renders.
-  const node = target.querySelector('.information-show-details-box .description')
+  if (!target || !target.querySelector) return null;
+
+  const box = target.querySelector('.information-show-details-box');
+  const fields = [];
+  const seenLabels = new Set();
+
+  if (box) {
+    for (const field of box.querySelectorAll('.product-custom-field')) {
+      const labelEl = field.querySelector('strong');
+      const label = labelEl ? labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '') : '';
+      const text = labelEl
+        ? field.textContent.slice(field.textContent.indexOf(labelEl.textContent) + labelEl.textContent.length)
+        : field.textContent;
+      const value = String(text).replace(/\s+/g, ' ').trim();
+      // An unlabelled custom field is the product name; it is redundant here.
+      if (!label || !value) continue;
+      if (seenLabels.has(label.toLowerCase())) continue;
+      seenLabels.add(label.toLowerCase());
+      fields.push({ label, value });
+    }
+  }
+
+  // Fill any gap from the inline blend pane, which is present on every list row.
+  for (const field of target.querySelectorAll('.blend-info .product-custom-field')) {
+    const labelEl = field.querySelector('strong');
+    if (!labelEl) continue;
+    const label = labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '');
+    if (!label || seenLabels.has(label.toLowerCase())) continue;
+    const span = field.querySelector('span');
+    const value = span ? span.textContent.replace(/\s+/g, ' ').trim() : '';
+    if (!value) continue;
+    seenLabels.add(label.toLowerCase());
+    fields.push({ label, value });
+  }
+
+  const descriptionNode = target.querySelector('.information-show-details-box .description')
     || target.querySelector('.description');
-  return node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
+  const description = descriptionNode
+    ? descriptionNode.textContent.replace(/\s+/g, ' ').trim()
+    : '';
+
+  if (!fields.length && !description) return null;
+  return { fields, description };
 }
 
 function injectAllDetails() {
@@ -3430,15 +3538,36 @@ function injectAllDetails() {
     const target = entry.hideTarget || entry.row;
     if (!target || !target.querySelector) continue;
     if (target.querySelector('.' + INJECTED_DETAILS_CLASS)) continue;
-    const text = detailsTextFor(entry);
-    if (!text) continue;
+
+    const details = detailsFor(entry);
+    if (!details) continue;
 
     const block = document.createElement('div');
     block.className = INJECTED_DETAILS_CLASS;
-    block.textContent = text;
 
-    // Sit the description directly under the product's own info block so it
-    // reads as part of the row, not as a floating panel.
+    if (details.fields.length) {
+      const list = document.createElement('dl');
+      list.className = INJECTED_DETAILS_CLASS + '-fields';
+      for (const field of details.fields) {
+        const term = document.createElement('dt');
+        term.textContent = field.label;
+        const value = document.createElement('dd');
+        value.textContent = field.value;
+        list.appendChild(term);
+        list.appendChild(value);
+      }
+      block.appendChild(list);
+    }
+
+    if (details.description) {
+      const text = document.createElement('p');
+      text.className = INJECTED_DETAILS_CLASS + '-description';
+      text.textContent = details.description;
+      block.appendChild(text);
+    }
+
+    // Sit the block directly under the product's own info so it reads as part of
+    // the row, not as a floating panel.
     const anchor = target.querySelector('.information-data')
       || target.querySelector('.card-body')
       || target;

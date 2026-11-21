@@ -7,7 +7,8 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - Filter products by **price**, **gauge**, **length**, **brand**, and **packaging**
 - **Loads the whole listing without moving the page** — the site shows 12 items
   at a time, and the panel fetches the remaining pages in the background, then
-  reports the real total
+  reports the real total. This includes the pages before the one you opened: a
+  URL ending in `?page=3` still loads every product.
 - Toggle to **hide sold-out** items
 - **Alphabetize** products by brand, then title
 - **One-click details** — injects each product's description under its row
@@ -80,10 +81,11 @@ checks out.
 
 ### Details and copying
 
-**Details** injects each product's description beneath its row. It does not
-drive the storefront's own Show Details toggle: that control runs a jQuery
-animation queue that cannot absorb 134 clicks and ends in the wrong state.
-Removing the details and clicking again is immediate and exact.
+**Details** injects a block under every product containing all of its blend data
+— SKU, pack, size, strength, origin, wrapper and filler — followed by the
+description. It does not drive the storefront's own Show Details toggle: that
+control runs a jQuery animation queue that cannot absorb 134 clicks and ends in
+the wrong state. Removing the details and clicking again is immediate and exact.
 
 The clipboard button copies the visible list as name and size.
 
