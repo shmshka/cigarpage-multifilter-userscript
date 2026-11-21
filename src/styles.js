@@ -35,7 +35,6 @@ const PANEL_CSS = `
 #cp-filter-panel.cp-collapsed .cp-controls,
 #cp-filter-panel.cp-collapsed .cp-tab-content,
 #cp-filter-panel.cp-collapsed .cp-footer,
-#cp-filter-panel.cp-collapsed .cp-mode-bar,
 #cp-filter-panel.cp-collapsed .cp-price-bar {
   display: none;
 }
@@ -282,40 +281,6 @@ const PANEL_CSS = `
   max-width: 90px;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-#cp-filter-panel .cp-mode-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-top: 1px solid #ddd;
-  background: #fafafa;
-  font-size: 10px;
-  flex-shrink: 0;
-}
-#cp-filter-panel .cp-mode-bar .cp-mode-label {
-  color: #666;
-  flex-shrink: 0;
-}
-#cp-filter-panel .cp-mode-toggle {
-  flex: 1;
-  display: flex;
-  border: 1px solid #bbb;
-  border-radius: 3px;
-  overflow: hidden;
-}
-#cp-filter-panel .cp-mode-toggle button {
-  flex: 1;
-  border: none;
-  background: #fff;
-  padding: 3px 4px;
-  font-size: 10px;
-  cursor: pointer;
-  color: #555;
-}
-#cp-filter-panel .cp-mode-toggle button.cp-active {
-  background: #1565C0;
-  color: #fff;
 }
 #cp-filter-panel .cp-price-bar {
   display: flex;

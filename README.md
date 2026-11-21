@@ -17,8 +17,8 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - Brands come from CigarPage's own brand data, so each product belongs to exactly
   one brand, and any brand the site publishes in lowercase or ALL CAPS is shown
   in proper case
-- Right-click a brand to **focus** or **purge** it; switch the panel to **Purge by
-  SKU** to purge one specific pack instead of a whole brand
+- Right-click a **product** to purge that exact pack; purge a whole brand from
+  the Brand tab in the floating panel
 - Settings persist between visits
 
 Filtering never removes a product from the page. Hidden rows stay in the DOM with
@@ -49,13 +49,13 @@ Drag it, resize the panel font, and toggle filters to taste.
 
 ### Purge modes
 
-The bar at the bottom of the panel has two buttons:
+Right-clicking a **product** always purges that specific pack. The menu shows the
+SKU and the product name before you commit, and purged SKUs are listed under
+**Hide Always (SKU)** in the Brand tab by their display name, with the SKU on
+hover and a Restore button next to each.
 
-- **Purge by brand** — right-click any product to purge its whole brand, or
-  right-click a brand checkbox for Focus / Hide When Not Bundled / Hide Always.
-- **Purge by SKU** — right-click any product to purge only that specific pack.
-  The menu shows the SKU before you commit, and purged SKUs are listed under
-  **Hide Always (SKU)** in the Brand tab with a Restore button next to each.
+Brands are purged from the floating window: right-click a **brand checkbox** in
+the Brand tab for Focus / Hide When Not Bundled / Hide Always.
 
 Brand purges and SKU purges are independent: purging a SKU leaves the brand
 alone, and purging a brand does not delete SKU entries.

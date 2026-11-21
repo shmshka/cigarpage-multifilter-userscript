@@ -274,6 +274,9 @@ async function init() {
     await loadEnrichmentIndex();
   }
   if (panel) {
+    // A SKU purged in an earlier version has no stored display name. Now that the
+    // rows are enriched, recover one so the panel does not list a raw SKU.
+    backfillPurgedSkuNames();
     renderAllTabs();
     applyFilters();
     updateAllCheckboxCounts();

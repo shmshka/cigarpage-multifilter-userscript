@@ -328,7 +328,14 @@ function lookupNameForSku(sku) {
   return product ? product.name : '';
 }
 
-// Backfill anything the pager did not deliver, using the feed as the authority.
+// Backfill anything the walk did not deliver, using the feed as the authority.
+//
+// Two guards matter here:
+//   - only groups the feed actually advertises have members to backfill;
+//   - a product the site renders but the walk missed is normally *not* missing at
+//     all — it is on a page the walk skipped or will still load. Backfilling
+//     those creates duplicates, so this runs only for SKUs the DOM does not
+//     contain after a settle check.
 function backfillFromFeed() {
   if (!dealGroup || !Array.isArray(dealGroup.products) || !dealGroup.products.length) return 0;
   const container = appendContainerFor();
@@ -346,7 +353,8 @@ function backfillFromFeed() {
     const row = feedRowFor(entry);
     if (row) rows.push(row);
   }
-  return appendUniqueRows(container, rows);
+  const added = appendUniqueRows(container, rows);
+  return added;
 }
 
 async function loadWholeListing(options) {

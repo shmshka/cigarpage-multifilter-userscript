@@ -79,13 +79,41 @@ function asJson(raw) {
   return raw;
 }
 
-async function setPurgeMode(client, mode) {
-  await client.evalJS(`(function(){
-    var b = document.querySelector('.cp-mode-toggle button[data-mode="${mode}"]');
-    if (b) b.click();
-    return 'ok';
-  })()`);
-  await client.sleep(300);
+// Right-clicking a product row, which always targets that product's SKU.
+async function rightClickRow(client, selector) {
+  return asJson(await client.evalJS(`(function(){
+    var row = document.querySelector(${JSON.stringify(selector)});
+    if (!row) return JSON.stringify({none: true});
+    var box = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true,
+      clientX: box.left + 20, clientY: box.top + 20
+    }));
+    var menu = document.getElementById('cp-context-menu');
+    return JSON.stringify({
+      visible: menu ? menu.style.display !== 'none' : false,
+      text: menu ? menu.textContent.replace(/\\s+/g, ' ').trim() : ''
+    });
+  })()`));
+}
+
+// Right-clicking a brand checkbox in the panel, which opens the brand menu.
+async function rightClickBrand(client) {
+  return asJson(await client.evalJS(`(function(){
+    var item = document.querySelector('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item');
+    if (!item) return JSON.stringify({none: true});
+    var box = item.getBoundingClientRect();
+    item.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true,
+      clientX: box.left + 10, clientY: box.top + 5
+    }));
+    var menu = document.getElementById('cp-context-menu');
+    return JSON.stringify({
+      visible: menu ? menu.style.display !== 'none' : false,
+      text: menu ? menu.textContent.replace(/\\s+/g, ' ').trim() : '',
+      brand: item.querySelector('.cp-value-label') ? item.querySelector('.cp-value-label').textContent.trim() : ''
+    });
+  })()`));
 }
 
 // Wait until the listing has stopped growing, so assertions measure a settled
@@ -162,7 +190,8 @@ async function main() {
       suite.assert(ps.panel, 'panel built');
       suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging'], 'three tabs present');
       suite.assert(ps.footer, 'footer links present');
-      suite.assert(ps.mode.length === 2, 'purge-mode toggle has two options', ps.mode.join(','));
+      suite.assert(ps.mode === undefined || ps.mode.length === 0,
+        'the purge-mode toggle is gone', String(ps.mode));
       suite.assert(ps.priceModes.length === 2, 'price-mode control has two options', ps.priceModes.join(','));
 
       const brands = await brandLabels(client);
@@ -212,62 +241,59 @@ async function main() {
     }
 
     // --- purge by SKU ---------------------------------------------------
-    suite.section('purge by SKU');
+    suite.section('right-click on a product purges its SKU');
     {
-      await setPurgeMode(client, 'sku');
-      const modeNow = await client.evalJS(`(function(){
-        var b = document.querySelector('.cp-mode-toggle button[data-mode="sku"]');
-        return b && b.classList.contains('cp-active') ? 'sku' : 'other';
-      })()`);
-      suite.assert(String(modeNow).indexOf('sku') !== -1, 'mode toggle switched to SKU', String(modeNow));
-
-      // Right-click the first row and read the menu without choosing anything.
-      const menu = await client.evalJS(`(function(){
-        var row = document.querySelector('#grouped-list tr.deals-card');
-        var sku = row && row.getAttribute('data-member-price-sku');
-        var box = row.getBoundingClientRect();
-        row.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true,
-          clientX: box.left + 20, clientY: box.top + 20
-        }));
-        var menu = document.getElementById('cp-context-menu');
-        return JSON.stringify({
-          visible: menu ? menu.style.display !== 'none' : false,
-          text: menu ? menu.textContent.replace(/\\s+/g, ' ').trim().slice(0, 160) : '',
-          sku: sku
-        });
-      })()`);
-      const info = typeof menu === 'string' ? JSON.parse(menu) : menu;
-      suite.assert(info.visible, 'right-click opens the SKU menu');
-      suite.assert(info.text.indexOf(info.sku) !== -1, 'menu shows the row SKU',
-        info.sku + ' in "' + info.text + '"');
-      suite.assert(info.text.indexOf('Hide this SKU') !== -1, 'menu offers a SKU purge', info.text);
+      const info = await rightClickRow(client, '#grouped-list tr.deals-card');
+      const sku = String(await client.evalJS(`document.querySelector('#grouped-list tr.deals-card').getAttribute('data-member-price-sku')`));
+      suite.assert(info.visible, 'right-click opens a menu');
+      suite.assert(info.text.indexOf(sku) !== -1, 'the menu names the SKU', sku + ' in "' + info.text + '"');
+      suite.assert(info.text.indexOf('Hide this SKU') !== -1, 'the menu offers a SKU purge', info.text);
+      suite.assert(info.text.indexOf('Hide Always') === -1,
+        'the menu does not offer a brand purge', info.text);
 
       // Choose the purge and confirm the row disappears.
-      const purged = await client.evalJS(`(function(){
+      const purged = asJson(await client.evalJS(`(function(){
         var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
         for (var i = 0; i < items.length; i++) {
           if (/Hide this SKU/.test(items[i].textContent)) { items[i].click(); break; }
         }
         var state = JSON.parse(localStorage.getItem('cigarpage-filter-state') || '{}');
-        return JSON.stringify({purgedSkus: state.purgedSkus || []});
-      })()`);
+        return JSON.stringify({purgedSkus: state.purgedSkus || [], names: state.purgedSkuNames || {}});
+      })()`));
       await client.sleep(500);
-      const p = typeof purged === 'string' ? JSON.parse(purged) : purged;
-      suite.assert(p.purgedSkus.length === 1, 'one SKU persisted to state', JSON.stringify(p.purgedSkus));
+      suite.assert(purged.purgedSkus.length === 1, 'one SKU persisted to state',
+        JSON.stringify(purged.purgedSkus));
+      suite.assert(purged.names[purged.purgedSkus[0]],
+        'the display name was recorded with the purge',
+        JSON.stringify(purged.names));
 
-      const hidden = await client.evalJS(`(function(){
-        var sku = ${JSON.stringify(info.sku)};
+      const hidden = asJson(await client.evalJS(`(function(){
+        var target = ${JSON.stringify(sku)};
         var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-        var matching = rows.filter(function(r){ return r.getAttribute('data-member-price-sku') === sku; });
+        var matching = rows.filter(function(r){ return r.getAttribute('data-member-price-sku') === target; });
         return JSON.stringify({
           matching: matching.length,
-          hidden: matching.filter(function(r){ return r.style.display === 'none'; }).length
+          hidden: matching.filter(function(r){ return r.getBoundingClientRect().height === 0; }).length
         });
-      })()`);
-      const h = typeof hidden === 'string' ? JSON.parse(hidden) : hidden;
-      suite.assert(h.matching > 0 && h.hidden === h.matching,
-        'every row with that SKU is hidden', JSON.stringify(h));
+      })()`));
+      suite.assert(hidden.matching > 0 && hidden.hidden === hidden.matching,
+        'every row with that SKU is hidden', JSON.stringify(hidden));
+
+      // The panel lists the purge by display name, not by SKU.
+      const listed = asJson(await client.evalJS(`(function(){
+        var tab = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="brand"]');
+        if (tab) tab.click();
+        var rows = document.querySelectorAll('#cp-filter-panel .cp-purged-item[data-sku]');
+        if (!rows.length) return JSON.stringify({labels: [], titles: []});
+        return JSON.stringify({
+          labels: Array.prototype.map.call(rows, function(r){ return r.querySelector('.cp-value-label').textContent.trim(); }),
+          titles: Array.prototype.map.call(rows, function(r){ return r.querySelector('.cp-value-label').title; })
+        });
+      })()`));
+      suite.assert(listed.labels.length === 1, 'one SKU purge is listed', String(listed.labels.length));
+      suite.assert(listed.labels[0] !== sku, 'the list shows a name, not the SKU', listed.labels[0]);
+      suite.assert(listed.titles[0].indexOf(sku) !== -1, 'the SKU is still available on hover',
+        listed.titles[0]);
 
       // Restore through the panel so no state leaks into the next page.
       await client.evalJS(`(function(){
@@ -276,26 +302,21 @@ async function main() {
         return 'ok';
       })()`);
       await client.sleep(400);
-      await setPurgeMode(client, 'brand');
     }
 
-    // --- brand purge still works ----------------------------------------
-    suite.section('purge by brand');
+    // --- brand purge lives in the panel ---------------------------------
+    suite.section('brand purges come from the panel only');
     {
-      const result = await client.evalJS(`(function(){
-        var row = document.querySelector('#grouped-list tr.deals-card');
-        var brand = row.getAttribute('data-product-brand');
-        var box = row.getBoundingClientRect();
-        row.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true,
-          clientX: box.left + 20, clientY: box.top + 20
-        }));
-        var menu = document.getElementById('cp-context-menu');
-        var text = menu ? menu.textContent.replace(/\\s+/g, ' ') : '';
-        return JSON.stringify({brand: brand, text: text.slice(0, 120)});
-      })()`);
-      const r = typeof result === 'string' ? JSON.parse(result) : result;
-      suite.assert(r.text.indexOf('Hide Always') !== -1, 'brand menu offers Hide Always', r.text);
+      // A right-click on a product must not offer a brand purge, even with the
+      // Brand tab open. Checked before opening the brand menu, because a product
+      // right-click replaces whatever menu is showing.
+      const rowMenu = await rightClickRow(client, '#grouped-list tr.deals-card');
+      suite.assert(rowMenu.text.indexOf('Hide Always') === -1,
+        'a product right-click never purges a brand', rowMenu.text);
+
+      const menu = await rightClickBrand(client);
+      suite.assert(menu.visible, 'right-clicking a brand checkbox opens the brand menu');
+      suite.assert(menu.text.indexOf('Hide Always') !== -1, 'the menu offers Hide Always', menu.text);
 
       await client.evalJS(`(function(){
         var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
@@ -327,7 +348,8 @@ async function main() {
       const psRaw = await panelState(client);
       const ps = typeof psRaw === 'string' ? JSON.parse(psRaw) : psRaw;
       suite.assert(ps.panel, 'panel built on the grid layout');
-      suite.assert(ps.mode.length === 2, 'purge-mode toggle present', ps.mode.join(','));
+      suite.assert(ps.mode === undefined || ps.mode.length === 0,
+        'the purge-mode toggle is gone on the grid layout', String(ps.mode));
 
       const brandsRaw = await brandLabels(client);
       const brands = typeof brandsRaw === 'string' ? JSON.parse(brandsRaw) : brandsRaw;
@@ -357,19 +379,8 @@ async function main() {
       }
       suite.assert(brands.length > 3, 'category cards enriched with brands', String(brands.length));
 
-      // SKU mode must never offer a name-based purge on an unresolved card.
-      await setPurgeMode(client, 'sku');
-      const menu = await client.evalJS(`(function(){
-        var card = document.querySelector('article.card[data-product-id]');
-        var box = card.getBoundingClientRect();
-        card.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true,
-          clientX: box.left + 10, clientY: box.top + 10
-        }));
-        var m = document.getElementById('cp-context-menu');
-        return JSON.stringify({visible: m ? m.style.display !== 'none' : false, text: m ? m.textContent.replace(/\\s+/g, ' ').trim().slice(0, 160) : ''});
-      })()`);
-      const mInfo = typeof menu === 'string' ? JSON.parse(menu) : menu;
+      // A category card that cannot be resolved must never offer a purge by name.
+      const mInfo = await rightClickRow(client, 'article.card[data-product-id]');
       suite.assert(mInfo.visible, 'right-click opens the menu on a category card');
       const hasSku = /SKU [A-Z0-9]/i.test(mInfo.text);
       const disabledNote = /not known yet/.test(mInfo.text);
@@ -377,8 +388,6 @@ async function main() {
         'menu either shows a real SKU or says it is unknown', mInfo.text);
       suite.assert(!/Hide this SKU/.test(mInfo.text) || hasSku,
         'no SKU purge is offered without a SKU', mInfo.text);
-
-      await setPurgeMode(client, 'brand');
     }
 
     // --- no-JS-error gate ------------------------------------------------
@@ -411,6 +420,10 @@ async function main() {
     // --- filtering survives scrolling -------------------------------------
     suite.section('a filtered page cannot refill itself');
     {
+      // The listing must be fully loaded first: filtering a half-loaded page
+      // measures a page that is still growing, which is not what this asserts.
+      await waitForRowCount(client, '#grouped-list tr.deals-card', null, 12);
+
       await client.evalJS(`(function(){
         var items = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item input'));
         items.forEach(function(cb, i){ if (i > 0 && cb.checked) cb.click(); });

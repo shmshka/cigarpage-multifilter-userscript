@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      2.2.2
+// @version      3.0.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or purge it, or switch the panel to purge-by-SKU and right-click any product
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1323,7 +1323,14 @@ function lookupNameForSku(sku) {
   return product ? product.name : '';
 }
 
-// Backfill anything the pager did not deliver, using the feed as the authority.
+// Backfill anything the walk did not deliver, using the feed as the authority.
+//
+// Two guards matter here:
+//   - only groups the feed actually advertises have members to backfill;
+//   - a product the site renders but the walk missed is normally *not* missing at
+//     all — it is on a page the walk skipped or will still load. Backfilling
+//     those creates duplicates, so this runs only for SKUs the DOM does not
+//     contain after a settle check.
 function backfillFromFeed() {
   if (!dealGroup || !Array.isArray(dealGroup.products) || !dealGroup.products.length) return 0;
   const container = appendContainerFor();
@@ -1341,7 +1348,8 @@ function backfillFromFeed() {
     const row = feedRowFor(entry);
     if (row) rows.push(row);
   }
-  return appendUniqueRows(container, rows);
+  const added = appendUniqueRows(container, rows);
+  return added;
 }
 
 async function loadWholeListing(options) {
@@ -1699,7 +1707,6 @@ const PANEL_CSS = `
 #cp-filter-panel.cp-collapsed .cp-controls,
 #cp-filter-panel.cp-collapsed .cp-tab-content,
 #cp-filter-panel.cp-collapsed .cp-footer,
-#cp-filter-panel.cp-collapsed .cp-mode-bar,
 #cp-filter-panel.cp-collapsed .cp-price-bar {
   display: none;
 }
@@ -1947,40 +1954,6 @@ const PANEL_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#cp-filter-panel .cp-mode-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-top: 1px solid #ddd;
-  background: #fafafa;
-  font-size: 10px;
-  flex-shrink: 0;
-}
-#cp-filter-panel .cp-mode-bar .cp-mode-label {
-  color: #666;
-  flex-shrink: 0;
-}
-#cp-filter-panel .cp-mode-toggle {
-  flex: 1;
-  display: flex;
-  border: 1px solid #bbb;
-  border-radius: 3px;
-  overflow: hidden;
-}
-#cp-filter-panel .cp-mode-toggle button {
-  flex: 1;
-  border: none;
-  background: #fff;
-  padding: 3px 4px;
-  font-size: 10px;
-  cursor: pointer;
-  color: #555;
-}
-#cp-filter-panel .cp-mode-toggle button.cp-active {
-  background: #1565C0;
-  color: #fff;
-}
 #cp-filter-panel .cp-price-bar {
   display: flex;
   align-items: center;
@@ -2130,6 +2103,9 @@ const defaults = {
   purgedBrands: [],
   ignoredBrands: [],
   purgedSkus: [],
+  // Display names for SKU purges, so the panel can list "CAO Brazilia Gol 5pk"
+  // instead of "K5-CAB5056". Purely cosmetic: the SKU stays the identity.
+  purgedSkuNames: {},
   priceRange: { min: null, max: null },
   gaugeRange: { min: null, max: null },
   lengthRange: { min: null, max: null },
@@ -2137,8 +2113,6 @@ const defaults = {
   filtersEnabled: true,
   // Panel font-size scale as a percentage (100 = default).
   fontSize: 100,
-  // Which purge target a right-click on a product row addresses.
-  purgeMode: 'brand',
   // Price display: 'page' or 'cart'. Cart is measured, never inferred.
   priceMode: 'page',
   cartQty: 1,
@@ -2172,14 +2146,14 @@ state.unchecked = freshUnchecked();
 if (!Array.isArray(state.purgedBrands)) state.purgedBrands = [];
 if (!Array.isArray(state.ignoredBrands)) state.ignoredBrands = [];
 if (!Array.isArray(state.purgedSkus)) state.purgedSkus = [];
+if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
 state.priceRange = { min: null, max: null };
 state.gaugeRange = { min: null, max: null };
 state.lengthRange = { min: null, max: null };
 state.hideSoldOut = false;
 state.filtersEnabled = state.filtersEnabled !== false;
 if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200) state.fontSize = 100;
-if (!TAB_CONFIG.find(t => t.id === state.activeTab)) state.activeTab = 'general';
-if (state.purgeMode !== 'brand' && state.purgeMode !== 'sku') state.purgeMode = 'brand';
+if (TAB_CONFIG.find(t => t.id === state.activeTab) === undefined) state.activeTab = 'general';
 if (state.priceMode !== 'page' && state.priceMode !== 'cart') state.priceMode = 'page';
 if (!Number.isFinite(state.cartQty) || state.cartQty < 1) state.cartQty = 1;
 
@@ -2483,17 +2457,48 @@ function restoreBrand(brand) {
   refreshAfterPurge();
 }
 
-function purgeSku(sku) {
+// A SKU purge records the SKU as identity and the pack's display name for the
+// list in the panel. If no name is known the SKU is shown instead, so a purge is
+// never listed as a blank row.
+function purgeSku(sku, displayName) {
   const key = String(sku || '').replace(/^_+/, '');
   if (!key) return false;
   if (!state.purgedSkus.includes(key)) state.purgedSkus.push(key);
+  const name = String(displayName || '').trim();
+  if (name) state.purgedSkuNames[key] = name;
   refreshAfterPurge();
   return true;
 }
 
 function restoreSku(sku) {
   state.purgedSkus = state.purgedSkus.filter(s => s !== sku);
+  if (state.purgedSkuNames[sku]) delete state.purgedSkuNames[sku];
   refreshAfterPurge();
+}
+
+// The label for a purged SKU: its display name, or the SKU when none is known.
+function skuLabelFor(sku) {
+  const name = state.purgedSkuNames[sku];
+  return name ? name : sku;
+}
+
+// A SKU purged before names were recorded has none stored. Recover it from a row
+// currently on the page when possible, so an old purge is not listed as a raw SKU.
+function backfillPurgedSkuNames() {
+  let changed = false;
+  for (const sku of state.purgedSkus) {
+    if (state.purgedSkuNames[sku]) continue;
+    for (const [, entry] of rowData) {
+      if (skuOf(entry) !== sku) continue;
+      const name = String(entry.data.name || '').trim();
+      if (!name) continue;
+      state.purgedSkuNames[sku] = name;
+      changed = true;
+      break;
+    }
+  }
+  if (changed) saveState();
+  return changed;
 }
 
 function isBrandPurged(brand) { return state.purgedBrands.includes(brand); }
@@ -2665,7 +2670,6 @@ function buildPanel() {
   }
 
   container.appendChild(buildPriceBar());
-  container.appendChild(buildModeBar());
   container.appendChild(buildFooterLinks());
 
   if (state.pos.x !== null && state.pos.y !== null) {
@@ -2690,7 +2694,6 @@ function buildPanel() {
   updateTabCounts();
   applyFontSize();
   renderPriceBar();
-  renderModeBar();
   return container;
 }
 
@@ -2918,53 +2921,8 @@ function renderPriceBar() {
   }
 }
 
-// Mode bar: what a right-click on a product row purges.
-function buildModeBar() {
-  const bar = document.createElement('div');
-  bar.className = 'cp-mode-bar';
-  bar.id = 'cp-mode-bar';
-
-  const label = document.createElement('span');
-  label.className = 'cp-mode-label';
-  label.textContent = 'Right-click';
-
-  const toggle = document.createElement('div');
-  toggle.className = 'cp-mode-toggle';
-
-  const brandBtn = document.createElement('button');
-  brandBtn.dataset.mode = 'brand';
-  brandBtn.textContent = 'Purge by brand';
-  brandBtn.title = 'Right-clicking a product purges its whole brand';
-  brandBtn.addEventListener('click', () => setPurgeMode('brand'));
-
-  const skuBtn = document.createElement('button');
-  skuBtn.dataset.mode = 'sku';
-  skuBtn.textContent = 'Purge by SKU';
-  skuBtn.title = 'Right-clicking a product purges only that pack';
-  skuBtn.addEventListener('click', () => setPurgeMode('sku'));
-
-  toggle.appendChild(brandBtn);
-  toggle.appendChild(skuBtn);
-  bar.appendChild(label);
-  bar.appendChild(toggle);
-  return bar;
-}
-
-function setPurgeMode(mode) {
-  if (mode !== 'brand' && mode !== 'sku') return;
-  state.purgeMode = mode;
-  saveState();
-  renderModeBar();
-}
-
-function renderModeBar() {
-  if (!panel) return;
-  const bar = panel.querySelector('#cp-mode-bar');
-  if (!bar) return;
-  for (const btn of bar.querySelectorAll('button[data-mode]')) {
-    btn.classList.toggle('cp-active', btn.dataset.mode === state.purgeMode);
-  }
-}
+// Mode bar removed: right-clicking a product always purges that SKU, and brands
+// are purged by right-clicking a brand checkbox in the Brand tab.
 
 function buildFooterLinks() {
   const footer = document.createElement('div');
@@ -3040,7 +2998,14 @@ function renderTab(tabId) {
     divider.className = 'cp-purged-header';
     divider.textContent = 'Hide Always (SKU)';
     body.appendChild(divider);
-    for (const sku of [...state.purgedSkus].sort((a, b) => a.localeCompare(b))) {
+    // Listed by display name, because a SKU like "K5-CAB5056" does not tell you
+    // which cigar it is. Falls back to the SKU when no name was recorded.
+    const skus = [...state.purgedSkus].sort((a, b) => {
+      const left = skuLabelFor(a);
+      const right = skuLabelFor(b);
+      return left.localeCompare(right) || a.localeCompare(b);
+    });
+    for (const sku of skus) {
       body.appendChild(buildManagedSkuRow(sku));
     }
   }
@@ -3072,8 +3037,9 @@ function buildManagedSkuRow(sku) {
   row.dataset.sku = sku;
   const label = document.createElement('span');
   label.className = 'cp-value-label';
-  label.textContent = sku;
-  label.title = sku + ' — always hidden. Click Restore to show again.';
+  label.textContent = skuLabelFor(sku);
+  // The SKU stays available on hover, since it is what identifies the purge.
+  label.title = skuLabelFor(sku) + ' — ' + sku + ' — always hidden. Click Restore to show again.';
   const restoreBtn = document.createElement('button');
   restoreBtn.className = 'cp-restore-btn';
   restoreBtn.textContent = 'Restore';
@@ -3661,6 +3627,10 @@ function onPanelContextMenu(e) {
 
 // Product-row right-click. Attached to the page, not the panel, because the rows
 // belong to the storefront.
+//
+// Always targets the SKU: a right-click on a product is an act on that product,
+// so it must not reach for the whole brand. Brand purges live in the Brand tab,
+// where a right-click on a brand checkbox opens the brand menu.
 function onPageContextMenu(e) {
   if (!e.target || !e.target.closest || !adapter) return;
   const row = e.target.closest('tr.deals-card, article.card[data-product-id], article.card[data-member-price-sku]');
@@ -3669,19 +3639,14 @@ function onPageContextMenu(e) {
   if (!entry) return;
 
   e.preventDefault();
-  if (state.purgeMode === 'sku') {
-    const sku = skuOf(entry);
-    openMenu({
-      kind: 'sku',
-      sku: sku || null,
-      brand: brandOf(entry),
-      name: entry.data.name,
-      productId: entry.data.productId,
-      entry,
-    }, e.clientX, e.clientY);
-    return;
-  }
-  openMenu({ kind: 'brand', brand: brandOf(entry), entry }, e.clientX, e.clientY);
+  openMenu({
+    kind: 'sku',
+    sku: skuOf(entry) || null,
+    brand: brandOf(entry),
+    name: entry.data.name,
+    productId: entry.data.productId,
+    entry,
+  }, e.clientX, e.clientY);
 }
 
 function ensureContextMenu() {
@@ -3743,9 +3708,10 @@ function openMenu(target, x, y) {
       purge.textContent = state.purgedSkus.includes(target.sku) ? 'Restore this SKU' : '\u{1F6AB} Hide this SKU always';
       purge.addEventListener('click', () => {
         const sku = target.sku;
+        const displayName = target.name;
         closeMenu();
         if (state.purgedSkus.includes(sku)) restoreSku(sku);
-        else purgeSku(sku);
+        else purgeSku(sku, displayName);
       });
       menu.appendChild(purge);
     } else {
@@ -4129,6 +4095,9 @@ async function init() {
     await loadEnrichmentIndex();
   }
   if (panel) {
+    // A SKU purged in an earlier version has no stored display name. Now that the
+    // rows are enriched, recover one so the panel does not list a raw SKU.
+    backfillPurgedSkuNames();
     renderAllTabs();
     applyFilters();
     updateAllCheckboxCounts();
