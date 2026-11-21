@@ -76,6 +76,18 @@ const BRAND_ALIASES = {
   'don pepin': 'Don Pepin Garcia',
   'la gloria': 'La Gloria Cubana',
   'romeo y julieta 1875': 'Romeo y Julieta',
+  // The storefront's directory and its catalog disagree on this house: the
+  // directory publishes "West Tampa Cigar Co." while products are tagged
+  // "West Tampa Tobacco Co.". Without a fold the Brand tab lists it twice.
+  'west tampa tobacco co': 'West Tampa Cigar Co.',
+  'west tampa cigar co': 'West Tampa Cigar Co.',
+  'west tampa tobacco': 'West Tampa Cigar Co.',
+  'west tampa cigar': 'West Tampa Cigar Co.',
+  // Same split as West Tampa: the catalog tags products both "ozgener family
+  // cigars" and "OZ Family Cigars" while the directory publishes only the latter.
+  'ozgener family cigars': 'OZ Family Cigars',
+  'ozgener family': 'OZ Family Cigars',
+  'oz family': 'OZ Family Cigars',
 };
 // Cain and Nub stay separate brands on purpose: Oliva splits are wanted, so
 // folding them into Oliva would collapse filters the user relies on.

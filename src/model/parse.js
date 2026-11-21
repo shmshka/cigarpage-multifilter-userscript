@@ -104,6 +104,51 @@ function cleanBrand(raw) {
     .trim();
 }
 
+// The brands a row belongs to.
+//
+// A normal product belongs to exactly one brand, which the panel uses for
+// grouping, counts and sorting. A mixed multi-brand pack belongs to several, and
+// that only matters for one rule: hiding a brand must not hide a bundle that
+// merely contains it. So the list holds the site's brand plus any other known
+// brand named in the product title, and stays a single entry for ordinary rows.
+function brandsForProduct(row, index) {
+  const primary = row.brand ? index.resolve(row.brand) : null;
+  const found = [];
+  if (primary) found.push(primary);
+
+  // Only titles are consulted, and only for the bundle case: the directory is the
+  // authority on which names are brands, so a random capitalised word cannot
+  // invent one.
+  const title = String(row.name || '');
+  if (title && index && typeof index.names === 'function') {
+    const key = brandKey(title);
+    for (const name of index.names()) {
+      if (found.indexOf(name) !== -1) continue;
+      const nameKey = brandKey(name);
+      if (nameKey.length < 4) continue;
+      if (key.indexOf(nameKey) === -1) continue;
+      found.push(name);
+    }
+  }
+
+  return found.length ? found : [];
+}
+
+// SKUs appear in three notations that must compare equal:
+//   - leading underscores from SearchSpring variant data (`_K5-CAB5056`)
+//   - a `-QARR` suffix the deal pages carry but the catalog's variant SKUs do
+//     not (`K5-RP0555-QARR` vs `K5-RP0555`). Without stripping it, every
+//     sale-bundle row on a page like /cp-swanky-soiree-redux fails to resolve and
+//     is filed under "Unknown".
+//   - trailing whitespace
+// Comparing without any of them is what lets a deal row resolve to its parent.
+function normalizeSku(value) {
+  return String(value == null ? '' : value)
+    .replace(/^_+/, '')
+    .replace(/-QARR$/i, '')
+    .trim();
+}
+
 // Deal page, list layout: tr.deals-card inside #grouped-list.
 function parseDealRow(row) {
   if (!row) return null;

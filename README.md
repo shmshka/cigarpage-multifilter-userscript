@@ -17,8 +17,8 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - Brands come from CigarPage's own brand data, so each product belongs to exactly
   one brand, and any brand the site publishes in lowercase or ALL CAPS is shown
   in proper case
-- Right-click a **product** to purge that exact pack; purge a whole brand from
-  the Brand tab in the floating panel
+- Right-click a **product** to hide that exact pack; right-click a **brand** in
+  the panel's Brand tab to hide the brand
 - Settings persist between visits
 
 Filtering never removes a product from the page. Hidden rows stay in the DOM with
@@ -47,22 +47,15 @@ Works on all three of the site's product layouts:
 A floating panel appears in the bottom-right corner of any CigarPage listing.
 Drag it, resize the panel font, and toggle filters to taste.
 
-### Purge modes
+### Hiding
 
-Right-clicking a **product** always purges that specific pack. The menu shows the
-SKU and the product name before you commit, and purged SKUs are listed under
-**Hide Always (SKU)** in the Brand tab by their display name, with the SKU on
-hover and a Restore button next to each.
+**Hide Brand** (right-click a brand checkbox in the Brand tab) hides that brand's
+own products. A mixed multi-brand pack that merely contains the brand stays
+visible — bundles are what SKU purging is for. There is one hide option, listed
+under **Hidden brands** with a Restore button.
 
-Brands are purged from the floating window: right-click a **brand checkbox** in
-the Brand tab for Focus / Hide When Not Bundled / Hide Always.
-
-Brand purges and SKU purges are independent: purging a SKU leaves the brand
-alone, and purging a brand does not delete SKU entries.
-
-On category pages the site does not publish a SKU until the catalog index loads.
-The menu says **SKU not known yet** rather than guessing, and offers the brand
-purge as an explicit alternative.
+**Hide this SKU** (right-click a product) hides that exact pack, listed under
+**Hidden SKUs** by display name with the SKU on hover.
 
 ### Cart prices
 
@@ -96,7 +89,12 @@ The clipboard button copies the visible list as name and size.
   explicit alias list folds sub-brands into their parent house (ACID and
   UnderCrown into Drew Estate, 601 into Espinosa, and so on). Cain and Nub stay
   separate on purpose. Brands the directory does not know are title-cased unless
-  they are an acronym or deliberately mixed-case.
+  they are an acronym or deliberately mixed-case. Houses the directory and the
+  catalog spell differently — West Tampa Cigar Co. / West Tampa Tobacco Co.,
+  OZ Family Cigars / Ozgener Family — are folded so the tab lists one entry.
+- **SKUs** are compared with leading underscores and the `-QARR` sale-bundle
+  suffix removed. Sale pages carry `-QARR` on rows the catalog stores without it;
+  comparing raw strings left every such row unplaceable.
 - **SKUs** come from the product attributes on deal pages. Category cards carry
   only a product ID, so their brand and SKU are resolved through CigarPage's
   SearchSpring catalog index — 2,537 products and 7,763 pack variants, cached for

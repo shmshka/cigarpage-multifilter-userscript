@@ -16,9 +16,18 @@ function detectPage(doc) {
 // One observer for every layout. Infinite scroll is the only loading mechanism
 // left on the site, so this replaces the old per-page polling.
 //
-// The callback fires only for genuinely new rows. Re-appending a tracked row
-// during sorting also appears as an addition, and treating that as "new" is the
-// infinite sort loop the previous version had to work around.
+// New rows are hidden immediately on arrival, before the 120 ms debounce that
+// registers them. Without that, any row the site adds renders unfiltered for a
+// frame or two — visible as items appearing and vanishing again while scrolling
+// with a brand filter active. They start hidden and the normal filter pass
+// reveals the ones that pass.
+const PENDING_HIDE = 'cp-row-pending';
+
+function hidePendingRow(row) {
+  const unit = row.closest && row.closest('li.product') ? row.closest('li.product') : row;
+  if (unit && unit.classList) unit.classList.add(PENDING_HIDE);
+}
+
 function observeNewRows(adapter, isTracked, onNewRows) {
   let scheduled = null;
   const schedule = () => {
@@ -26,7 +35,10 @@ function observeNewRows(adapter, isTracked, onNewRows) {
     scheduled = setTimeout(() => {
       scheduled = null;
       const fresh = adapter.rows().filter(row => !isTracked(row));
-      if (fresh.length) onNewRows(fresh);
+      if (!fresh.length) return;
+      // Hand the rows over while still hidden; the caller's filter pass decides
+      // which of them should actually show.
+      onNewRows(fresh);
     }, 120);
   };
 
@@ -34,8 +46,22 @@ function observeNewRows(adapter, isTracked, onNewRows) {
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (adapter.rows().indexOf(node) !== -1) { schedule(); return; }
-        if (node.querySelector && node.querySelector('tr.deals-card, article.card')) { schedule(); return; }
+        const matchesRow = node.matches
+          ? node.matches('tr.deals-card, article.card')
+          : false;
+        const wrapsRow = node.querySelector
+          ? !!node.querySelector('tr.deals-card, article.card')
+          : false;
+        if (!matchesRow && !wrapsRow) continue;
+        // Hide on arrival, then let the debounced pass register and filter.
+        for (const row of node.querySelectorAll
+          ? node.querySelectorAll('tr.deals-card, article.card')
+          : []) {
+          hidePendingRow(row);
+        }
+        if (matchesRow) hidePendingRow(node);
+        schedule();
+        return;
       }
     }
   });

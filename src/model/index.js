@@ -25,7 +25,7 @@ function createEnrichmentIndex() {
       : parseSearchSpringHit(hit);
     if (!product || !product.productId) return false;
     productsById.set(product.productId, product);
-    const parentSku = String(product.sku || '').replace(/^_+/, '');
+    const parentSku = normalizeSku(product.sku);
     if (parentSku) productsBySku.set(parentSku, product);
     for (const variant of product.variants || []) {
       if (!variant.sku) continue;
@@ -54,7 +54,7 @@ function createEnrichmentIndex() {
       return { brand: row.brand, sku: row.sku || null, source: 'dom' };
     }
 
-    const rawSku = String(row.sku == null ? '' : row.sku).replace(/^_+/, '');
+    const rawSku = normalizeSku(row.sku);
     if (rawSku) {
       const variant = variantsBySku.get(rawSku);
       if (variant) return { brand: variant.brand, sku: rawSku, source: 'variant' };

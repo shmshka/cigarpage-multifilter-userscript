@@ -366,6 +366,52 @@ test('unresolved products sort last instead of under U', () => {
   assert.deepStrictEqual(rows.map(r => r.brand), ['Alec Bradley', 'Zino', 'Unknown']);
 });
 
+// --- SKU notations ---------------------------------------------------------
+
+test('SKUs compare equal across the notations the site uses', () => {
+  // A deal row carries a -QARR suffix the catalog's variant SKUs do not, and
+  // variant data adds leading underscores. Comparing raw strings filed 25 sale
+  // rows under "Unknown" on pages like /cp-swanky-soiree-redux.
+  assert.strictEqual(m.normalizeSku('K5-RP0555-QARR'), 'K5-RP0555');
+  assert.strictEqual(m.normalizeSku('_K5-RP0555'), 'K5-RP0555');
+  assert.strictEqual(m.normalizeSku('___KB-CAB5056-20-B'), 'KB-CAB5056-20-B');
+  assert.strictEqual(m.normalizeSku('  K5-CAB5056  '), 'K5-CAB5056');
+  assert.strictEqual(m.normalizeSku('k5-rp0555-qarr'), 'k5-rp0555');
+  assert.strictEqual(m.normalizeSku(null), '');
+});
+
+test('a -QARR deal sku resolves to its catalog brand', () => {
+  const index = m.createEnrichmentIndex();
+  index.addHit({
+    uid: '1030524',
+    sku: 'KS-RP',
+    name: 'Rocky Patel Vintage 1990',
+    brand: 'Rocky Patel',
+    ss_variants: JSON.stringify([
+      {
+        mappings: { core: { uid: 1030524, sku: '_K5-RP0555', price: 25, msrp: 50 } },
+        attributes: { quantity: 5, available: true },
+        options: { Child: { value: 'Rocky Patel Vintage 1990 5pk', optionValue: 1, optionId: 2 } },
+      },
+    ]),
+  });
+  const resolved = index.resolve({ brand: null, sku: 'K5-RP0555-QARR', productId: null });
+  assert.strictEqual(resolved.brand, 'Rocky Patel');
+  assert.strictEqual(resolved.source, 'variant');
+});
+
+test('houses the directory and catalog spell differently fold into one entry', () => {
+  const index = m.createBrandIndex([
+    { name: 'West Tampa Cigar Co.', slug: 'west-tampa-cigar-co' },
+    { name: 'OZ Family Cigars', slug: 'oz-family-cigars' },
+  ]);
+  // The catalog tags products "west tampa tobacco co." and "ozgener family cigars".
+  assert.strictEqual(index.resolve('west tampa tobacco co.'), 'West Tampa Cigar Co.');
+  assert.strictEqual(index.resolve('West Tampa Cigar Co.'), 'West Tampa Cigar Co.');
+  assert.strictEqual(index.resolve('ozgener family cigars'), 'OZ Family Cigars');
+  assert.strictEqual(index.resolve('OZ Family Cigars'), 'OZ Family Cigars');
+});
+
 // --- the real brand directory ----------------------------------------------
 
 test('every brand the storefront publishes resolves to itself or its declared house', () => {

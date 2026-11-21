@@ -322,7 +322,7 @@ function lookupNameForSku(sku) {
   const resolved = enrichment.resolve({ brand: null, sku, productId: null });
   if (!resolved || resolved.source !== 'variant' || !resolved.productId) return '';
   const variants = enrichment.variantsFor(resolved.productId);
-  const match = variants.find(variant => String(variant.sku) === String(sku).replace(/^_+/, ''));
+  const match = variants.find(variant => normalizeSku(variant.sku) === normalizeSku(sku));
   if (match && match.optionLabel) return match.optionLabel;
   const product = enrichment.productFor(resolved.productId);
   return product ? product.name : '';

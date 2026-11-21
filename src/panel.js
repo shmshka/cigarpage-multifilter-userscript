@@ -70,6 +70,15 @@ if (!Array.isArray(state.purgedBrands)) state.purgedBrands = [];
 if (!Array.isArray(state.ignoredBrands)) state.ignoredBrands = [];
 if (!Array.isArray(state.purgedSkus)) state.purgedSkus = [];
 if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
+
+// Older versions kept "hide always" and "hide when not bundled" as separate
+// lists. There is one hiding rule now, so any legacy entries join the one list and
+// the old list is emptied on the next save.
+for (const brand of state.ignoredBrands) {
+  if (state.purgedBrands.indexOf(brand) === -1) state.purgedBrands.push(brand);
+}
+state.ignoredBrands = [];
+if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
 state.priceRange = { min: null, max: null };
 state.gaugeRange = { min: null, max: null };
 state.lengthRange = { min: null, max: null };
@@ -190,6 +199,27 @@ function brandOf(entry) {
   return canonical;
 }
 
+// Every brand a row carries, primary first. A mixed pack lists more than one, and
+// that is the only reason brand hiding needs the full list.
+function brandsOf(entry) {
+  if (entry.brands !== undefined) return entry.brands;
+  const primary = brandOf(entry);
+  const brands = [primary];
+  const title = String(entry.data.name || '');
+  if (title && primary !== 'Unknown') {
+    const key = brandKey(title);
+    for (const name of brandIndex.names()) {
+      if (brands.indexOf(name) !== -1) continue;
+      const nameKey = brandKey(name);
+      if (nameKey.length < 4) continue;
+      if (key.indexOf(nameKey) === -1) continue;
+      brands.push(name);
+    }
+  }
+  entry.brands = brands;
+  return brands;
+}
+
 function skuOf(entry) {
   if (entry.sku === undefined) brandOf(entry);
   return entry.sku;
@@ -198,6 +228,7 @@ function skuOf(entry) {
 function refreshResolvedBrands() {
   for (const [, entry] of rowData) {
     delete entry.brand;
+    delete entry.brands;
     delete entry.sku;
     delete entry.resolved;
   }
@@ -232,9 +263,12 @@ function rowPassesFilters(entry, skipTabId) {
   if (previewBrand !== null && brandOf(entry) !== previewBrand) return false;
   if (previewBrand === null && state.hideSoldOut && entry.data.soldOut) return false;
 
-  // Purged: any matching rule hides the row. SKU purges are exact pack matches;
-  // brand purges catch the whole house.
-  if (state.purgedBrands.includes(brandOf(entry))) return false;
+  // A hidden brand hides a product whose brand it is. A mixed multi-brand bundle
+  // carries more than one brand, so hiding one of its brands leaves it visible
+  // until its SKU is purged.
+  const entryBrands = brandsOf(entry);
+  const allBrandsHidden = entryBrands.every(brand => state.purgedBrands.indexOf(brand) !== -1);
+  if (allBrandsHidden) return false;
   const sku = skuOf(entry);
   if (sku && state.purgedSkus.includes(sku)) return false;
 
@@ -264,7 +298,10 @@ function ensureHiddenRule() {
   if (document.getElementById('cigarpage-filter-hide-rule')) return;
   const style = document.createElement('style');
   style.id = 'cigarpage-filter-hide-rule';
-  style.textContent = '.' + HIDDEN_CLASS + '{display:none !important;}';
+  style.textContent = '.' + HIDDEN_CLASS + '{display:none !important;}'
+    // A row the site just added is hidden until the next filter pass judges it,
+    // so it can never flash unfiltered while a filter is active.
+    + '.cp-row-pending{display:none !important;}';
   (document.head || document.documentElement).appendChild(style);
 }
 
@@ -274,6 +311,9 @@ function applyFilters() {
     const hide = !rowPassesFilters(entry, null);
     const target = entry.hideTarget;
     if (!target) continue;
+    // Rows arriving from the site are marked pending by the observer so they
+    // never render unfiltered; this pass decides their real state.
+    target.classList.remove('cp-row-pending');
     // Keep the inline style in step with the class so anything reading
     // style.display (including the copy action) still sees the truth.
     if (hide) {
@@ -362,15 +402,17 @@ function refreshAfterPurge() {
   updateBadgeText();
 }
 
+// Hiding a brand, with one behaviour rather than two.
+//
+// The old pair ("Hide Always" and "Hide When Not Bundled") asked the panel to
+// decide whether a row was a bundle, and bundle detection is guesswork. In
+// practice both modes meant: hide this brand's products, leave mixed multi-brand
+// packs alone — which is what SKU purging covers. So there is one rule now: a
+// hidden brand hides a product that belongs to that brand, and a product carrying
+// several brands is a bundle that stays until its SKU is purged.
 function purgeBrand(brand) {
   state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
   if (!state.purgedBrands.includes(brand)) state.purgedBrands.push(brand);
-  refreshAfterPurge();
-}
-
-function ignoreBrand(brand) {
-  state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
-  if (!state.ignoredBrands.includes(brand)) state.ignoredBrands.push(brand);
   refreshAfterPurge();
 }
 
@@ -384,7 +426,7 @@ function restoreBrand(brand) {
 // list in the panel. If no name is known the SKU is shown instead, so a purge is
 // never listed as a blank row.
 function purgeSku(sku, displayName) {
-  const key = String(sku || '').replace(/^_+/, '');
+  const key = normalizeSku(sku);
   if (!key) return false;
   if (!state.purgedSkus.includes(key)) state.purgedSkus.push(key);
   const name = String(displayName || '').trim();
@@ -425,7 +467,6 @@ function backfillPurgedSkuNames() {
 }
 
 function isBrandPurged(brand) { return state.purgedBrands.includes(brand); }
-function isBrandIgnored(brand) { return state.ignoredBrands.includes(brand); }
 
 // --- preview ----------------------------------------------------------------
 
@@ -882,10 +923,14 @@ function renderTab(tabId) {
   }
 
   const purged = tabId === 'brand' ? state.purgedBrands : [];
-  const ignored = tabId === 'brand' ? state.ignoredBrands : [];
-  const values = getUniqueValues(tabId).filter(v => !purged.includes(v) && !ignored.includes(v));
+  // A brand hidden under the old two-mode scheme was stored separately. Both
+  // lists mean the same thing now, so they are merged on read; the next save
+  // drops the legacy list.
+  const legacyIgnored = tabId === 'brand' ? state.ignoredBrands : [];
+  const hidden = [...new Set([...purged, ...legacyIgnored])];
+  const values = getUniqueValues(tabId).filter(v => hidden.indexOf(v) === -1);
 
-  if (values.length === 0 && purged.length === 0 && ignored.length === 0) {
+  if (values.length === 0 && hidden.length === 0) {
     const msg = document.createElement('div');
     msg.className = 'cp-no-data';
     msg.textContent = 'No values found';
@@ -896,30 +941,20 @@ function renderTab(tabId) {
   const unchecked = state.unchecked[tabId] || [];
   for (const raw of values) body.appendChild(buildCheckboxItem(tabId, raw, unchecked));
 
-  if (ignored.length > 0) {
-    const divider = document.createElement('div');
-    divider.className = 'cp-ignored-header';
-    divider.textContent = 'Hide When Not Bundled';
-    body.appendChild(divider);
-    for (const brand of [...ignored].sort((a, b) => a.localeCompare(b))) {
-      body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden when not bundled. Click Restore to show again.'));
-    }
-  }
-
-  if (purged.length > 0) {
+  if (hidden.length > 0) {
     const divider = document.createElement('div');
     divider.className = 'cp-purged-header';
-    divider.textContent = 'Hide Always (brand)';
+    divider.textContent = 'Hidden brands';
     body.appendChild(divider);
-    for (const brand of [...purged].sort((a, b) => a.localeCompare(b))) {
-      body.appendChild(buildManagedBrandRow(brand, brand + ' — always hidden. Click Restore to show again.'));
+    for (const brand of [...hidden].sort((a, b) => a.localeCompare(b))) {
+      body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.'));
     }
   }
 
   if (tabId === 'brand' && state.purgedSkus.length > 0) {
     const divider = document.createElement('div');
     divider.className = 'cp-purged-header';
-    divider.textContent = 'Hide Always (SKU)';
+    divider.textContent = 'Hidden SKUs';
     body.appendChild(divider);
     // Listed by display name, because a SKU like "K5-CAB5056" does not tell you
     // which cigar it is. Falls back to the SKU when no name was recorded.
@@ -1692,18 +1727,9 @@ function openMenu(target, x, y) {
       startPreview(brand);
     });
 
-    const ignore = document.createElement('div');
-    ignore.className = 'cp-context-item cp-context-warn';
-    ignore.textContent = isBrandIgnored(brand) ? '\u21A9 Un-remove' : '\u26A0\uFE0F Hide When Not Bundled';
-    ignore.addEventListener('click', () => {
-      closeMenu();
-      if (isBrandIgnored(brand)) restoreBrand(brand);
-      else ignoreBrand(brand);
-    });
-
     const purge = document.createElement('div');
     purge.className = 'cp-context-item cp-context-danger';
-    purge.textContent = isBrandPurged(brand) ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Always';
+    purge.textContent = isBrandPurged(brand) ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand';
     purge.addEventListener('click', () => {
       closeMenu();
       if (isBrandPurged(brand)) restoreBrand(brand);
@@ -1711,7 +1737,6 @@ function openMenu(target, x, y) {
     });
 
     menu.appendChild(focus);
-    menu.appendChild(ignore);
     menu.appendChild(purge);
   }
 

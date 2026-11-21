@@ -31,7 +31,7 @@ const EXPORTS = [
   'parseTierFromTitle', 'tierUnitPrice', 'roundMoney', 'perStickPrice',
   'findCartLine', 'cartProbeIsTrustworthy',
   'createEnrichmentIndex', 'loadCatalogue',
-  'compareProductEntries',
+  'compareProductEntries', 'normalizeSku',
 ];
 
 function loadModel(globals) {

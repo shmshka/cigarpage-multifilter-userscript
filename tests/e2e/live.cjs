@@ -173,6 +173,10 @@ async function waitForRowCount(client, selector, target, quietLimit) {
 // from the document, and the page the browser shows is entirely duplicates.
 const PAGED_URL = 'https://www.cigarpage.com/ninety-nine-mazo-pip-em?page=3';
 
+// A sale page whose rows carry -QARR bundle SKUs and no data-product-brand: the
+// combination that used to leave 25 rows labelled "Unknown".
+const QARR_SALE_URL = 'https://www.cigarpage.com/cp-swanky-soiree-redux';
+
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('live layouts (deal-list, deal-grid, category)');
@@ -248,7 +252,7 @@ async function main() {
       suite.assert(info.visible, 'right-click opens a menu');
       suite.assert(info.text.indexOf(sku) !== -1, 'the menu names the SKU', sku + ' in "' + info.text + '"');
       suite.assert(info.text.indexOf('Hide this SKU') !== -1, 'the menu offers a SKU purge', info.text);
-      suite.assert(info.text.indexOf('Hide Always') === -1,
+      suite.assert(info.text.indexOf('Hide Brand') === -1,
         'the menu does not offer a brand purge', info.text);
 
       // Choose the purge and confirm the row disappears.
@@ -311,17 +315,21 @@ async function main() {
       // Brand tab open. Checked before opening the brand menu, because a product
       // right-click replaces whatever menu is showing.
       const rowMenu = await rightClickRow(client, '#grouped-list tr.deals-card');
-      suite.assert(rowMenu.text.indexOf('Hide Always') === -1,
+      suite.assert(rowMenu.text.indexOf('Hide Brand') === -1,
         'a product right-click never purges a brand', rowMenu.text);
 
       const menu = await rightClickBrand(client);
       suite.assert(menu.visible, 'right-clicking a brand checkbox opens the brand menu');
-      suite.assert(menu.text.indexOf('Hide Always') !== -1, 'the menu offers Hide Always', menu.text);
+      suite.assert(menu.text.indexOf('Hide Brand') !== -1, 'the menu offers Hide Brand', menu.text);
+      suite.assert(menu.text.indexOf('Hide When Not Bundled') === -1,
+        'the second hide option is gone', menu.text);
+      suite.assert(menu.text.indexOf('Hide Always') === -1,
+        'the old Hide Always label is gone', menu.text);
 
       await client.evalJS(`(function(){
         var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
         for (var i = 0; i < items.length; i++) {
-          if (/Hide Always/.test(items[i].textContent)) { items[i].click(); break; }
+          if (/Hide Brand/.test(items[i].textContent)) { items[i].click(); break; }
         }
         return 'ok';
       })()`);
@@ -329,6 +337,17 @@ async function main() {
       const state = await client.evalJS(`JSON.parse(localStorage.getItem('cigarpage-filter-state') || '{}').purgedBrands || []`);
       const purged = typeof state === 'string' ? JSON.parse(state) : state;
       suite.assert(purged.length === 1, 'brand purge persisted', JSON.stringify(purged));
+
+      // One list, one heading: no separate "not bundled" group.
+      const listed = asJson(await client.evalJS(`(function(){
+        return JSON.stringify({
+          headings: Array.prototype.map.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-purged-header'), function(h){ return h.textContent.trim(); }),
+          items: Array.prototype.map.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-purged-item[data-brand] .cp-value-label'), function(l){ return l.textContent.trim(); })
+        });
+      })()`));
+      suite.assert(listed.headings.length === 1, 'brands are listed under one heading',
+        listed.headings.join(','));
+      suite.assert(listed.items.length === 1, 'the hidden brand is listed', listed.items.join(','));
 
       await client.evalJS(`(function(){
         var b = document.querySelector('#cp-filter-panel .cp-purged-item[data-brand] .cp-restore-btn');
@@ -462,6 +481,30 @@ async function main() {
       suite.assert(after.visible === before.visible, 'the filter still holds after scrolling',
         before.visible + ' -> ' + after.visible);
       suite.assert(after.visible < after.rows, 'the page did not reset to showing everything');
+
+      // Sampling during the scroll: every intermediate frame must agree with the
+      // settled state. Rows the site appends used to render unfiltered for a
+      // moment before the next pass hid them, which read as items appearing and
+      // vanishing while scrolling.
+      //
+      // Kept short deliberately: a long async eval exceeds bladebro's 30 s CDP
+      // deadline on a 500-row page and the timeout looks like a product failure.
+      const frames = asJson(await client.evalJS(`(async function(){
+        var sel = '#grouped-list tr.deals-card';
+        var samples = [];
+        for (var i = 0; i < 4; i++) {
+          window.scrollTo(0, document.body.scrollHeight);
+          await new Promise(function(r){ setTimeout(r, 200); });
+          samples.push({
+            rows: document.querySelectorAll(sel).length,
+            visible: Array.prototype.filter.call(document.querySelectorAll(sel), function(r){ return r.getBoundingClientRect().height > 0; }).length
+          });
+        }
+        return JSON.stringify(samples);
+      })()`));
+      const unstable = frames.filter(frame => frame.visible !== after.visible || frame.rows < after.rows);
+      suite.assert(unstable.length === 0, 'no frame shows unfiltered rows while scrolling',
+        unstable.length ? JSON.stringify(unstable.slice(0, 3)) : frames.length + ' frames stable');
     }
 
     // --- alphabetize ------------------------------------------------------
@@ -672,6 +715,34 @@ async function main() {
       // reach the same total rather than only the pages after the current one.
       suite.assert(paged.rows > 100, 'rows from before the current page were fetched',
         String(paged.rows));
+    }
+
+    // --- bundle-SKU sale resolves every brand -----------------------------
+    suite.section('a -QARR sale page resolves every brand');
+    {
+      await inject(client, QARR_SALE_URL, 4500);
+      await waitForRowCount(client, '#grouped-list tr.deals-card', null, 14);
+
+      let brands = [];
+      for (let attempt = 0; attempt < 20; attempt++) {
+        brands = await brandLabels(client);
+        if (brands.length > 5) break;
+        await client.sleep(2000);
+      }
+
+      suite.assert(brands.length > 5, 'brands are listed', String(brands.length));
+      suite.assert(brands.indexOf('Unknown') === -1,
+        'no row fell back to Unknown', brands.filter(b => b === 'Unknown').length + ' unknown');
+      suite.assert(brands.indexOf('Rocky Patel') !== -1, 'Rocky Patel resolves', brands.join(','));
+      suite.assert(brands.indexOf('Macanudo') !== -1, 'Macanudo resolves');
+      suite.assert(brands.indexOf('Rojas') !== -1, 'Rojas resolves');
+      suite.assert(brands.indexOf("The Griffin's") !== -1, "The Griffin's resolves");
+
+      // Houses the directory and catalog spell differently must be one entry.
+      const westTampa = brands.filter(name => /west tampa/i.test(name));
+      suite.assert(westTampa.length === 1, 'West Tampa appears once', westTampa.join(','));
+      const oz = brands.filter(name => /^(oz|ozgener)/i.test(name));
+      suite.assert(oz.length === 1, 'Ozgener appears once', oz.join(','));
     }
 
     // --- cart hygiene ----------------------------------------------------
