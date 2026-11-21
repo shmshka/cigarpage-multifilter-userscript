@@ -49,9 +49,11 @@ function observeNewRows(adapter, isTracked, onNewRows) {
   };
 }
 
-// Scroll until the page stops producing new rows. On a deal page the group feed
-// states an exact product count, so "complete" is a fact rather than a guess; on
-// a category page there is no end and the caller caps instead.
+// Scroll until the page stops producing new rows.
+//
+// Retired as the loading mechanism: driving a scroll listener meant moving the
+// viewport, which the user sees. src/load.js fetches each page instead. Kept
+// only because the e2e suites use it to fill a page for assertions.
 async function scrollUntilComplete(adapter, expectedCount, options) {
   const opts = options || {};
   const maxScrolls = Number(opts.maxScrolls) > 0 ? Number(opts.maxScrolls) : 60;

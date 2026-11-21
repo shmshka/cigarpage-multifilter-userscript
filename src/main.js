@@ -123,7 +123,8 @@ async function loadEnrichmentIndex() {
 
 function onNewRows() {
   const hadPanel = panel !== null;
-  if (!scanRows()) return;
+  // Scanning and the observer own the DOM; the loader only appends.
+  scanRows();
   if (!hadPanel) {
     bootstrapPanel();
     return;
@@ -161,38 +162,41 @@ function bootstrapPanel() {
   window.addEventListener('resize', () => refreshSorting());
 }
 
-// Load the rest of the listing, not just the first page.
+// Fill the listing in the background without moving the page.
 //
-// Both deal layouts and category pages fetch 12 rows at a time on scroll. On a
-// deal page the group feed states the exact product count, so the loader stops
-// on a fact; a category page has no published total and stops when scrolling
-// stops producing rows. Either way this runs once, in the background, and the
-// panel keeps working while it happens.
+// Replaces scrolling entirely: the old approach drove a scroll listener, which
+// the user could see. Each layout now has a fetch path, so the viewport never
+// moves and the panel keeps working while pages arrive.
 async function autoLoadAll() {
   if (!adapter) return;
-  const expected = adapter.layout === 'category' ? null : adapter.expectedCount(dealGroup);
   const before = rowData.size;
 
-  const summary = await scrollUntilComplete(adapter, expected, {
-    maxScrolls: expected != null ? Math.min(120, Math.ceil(expected / 8) + 20) : 40,
-    quietScrolls: 2,
-    pauseMs: 800,
-  });
-
-  if (summary.total > before) {
-    scanRows();
-    if (panel) {
-      refreshSorting();
-      renderAllTabs();
-      applyFilters();
-      updateAllCheckboxCounts();
-      updateBadgeText();
-    }
+  let summary;
+  try {
+    summary = await loadWholeListing({ maxPages: 40 });
+  } catch (err) {
+    console.log('[CigarPage Filter] listing load failed:', err && err.message ? err.message : err);
+    return;
   }
 
-  if (summary.complete === false) {
-    console.log('[CigarPage Filter] partial listing:', summary.total + '/' + expected + ' rows');
+  if (!summary.added) {
+    if (summary.skipped) console.log('[CigarPage Filter] listing load skipped:', summary.skipped);
+    return;
   }
+
+  scanRows();
+  if (!panel) return;
+  refreshSorting();
+  renderAllTabs();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+
+  const expected = adapter.layout === 'category' ? null : adapter.expectedCount(dealGroup);
+  if (expected != null && rowData.size < expected) {
+    console.log('[CigarPage Filter] partial listing:', rowData.size + '/' + expected + ' rows');
+  }
+  void before;
 }
 
 async function init() {

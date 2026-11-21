@@ -88,6 +88,26 @@ async function setPurgeMode(client, mode) {
   await client.sleep(300);
 }
 
+// Wait until the listing has stopped growing, so assertions measure a settled
+// page instead of racing the background loader.
+async function waitForLoadSettle(client, selector, maxMs) {
+  const deadline = Date.now() + (maxMs || 30000);
+  let last = -1;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    const n = Number(await client.evalJS(`document.querySelectorAll(${JSON.stringify(selector)}).length`));
+    if (n === last) {
+      stable++;
+      if (stable >= 3) return n;
+    } else {
+      stable = 0;
+      last = n;
+    }
+    await client.sleep(700);
+  }
+  return last;
+}
+
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('live layouts (deal-list, deal-grid, category)');
@@ -95,6 +115,7 @@ async function main() {
   try {
     // --- deal-list -------------------------------------------------------
     await inject(client, PAGES.dealList);
+    await waitForLoadSettle(client, '#grouped-list tr.deals-card', 45000);
     suite.section('deal-list page');
     {
       const rows = await rowCounts(client, '#grouped-list tr.deals-card');
@@ -137,14 +158,18 @@ async function main() {
         if (cb && !cb.checked) cb.click();
         return 'ok';
       })()`);
-      await client.sleep(400);
-      // Auto-load keeps adding rows in the background, so compare against the
-      // total the panel now knows about rather than the earlier row count.
-      const restored = asJson(await client.evalJS(`(function(){
-        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-        var hidden = rows.filter(function(r){ return r.style.display === 'none' || r.classList.contains('cp-row-hidden'); });
-        return JSON.stringify({total: rows.length, hidden: hidden.length});
-      })()`));
+      // Filters re-apply synchronously, but the loader may append rows between
+      // reads, so poll briefly for the settled state rather than racing it.
+      let restored = { total: 0, hidden: 0 };
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await client.sleep(300);
+        restored = asJson(await client.evalJS(`(function(){
+          var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+          var hidden = rows.filter(function(r){ return r.style.display === 'none' || r.classList.contains('cp-row-hidden'); });
+          return JSON.stringify({total: rows.length, hidden: hidden.length});
+        })()`));
+        if (restored.hidden === 0) break;
+      }
       suite.assert(restored.hidden === 0, 're-checking reveals every loaded row',
         restored.hidden + ' still hidden of ' + restored.total);
     }
@@ -276,6 +301,7 @@ async function main() {
 
     // --- category -------------------------------------------------------
     await inject(client, PAGES.category, 4500);
+    await waitForLoadSettle(client, 'article.card[data-product-id]', 45000);
     suite.section('category page');
     {
       const rows = await rowCounts(client, 'article.card[data-product-id]');
@@ -285,10 +311,13 @@ async function main() {
       const ps = typeof psRaw === 'string' ? JSON.parse(psRaw) : psRaw;
       suite.assert(ps.panel, 'panel built on a category page');
 
-      // Enrichment takes 26 requests; give it time, then require real brands.
-      await client.sleep(20000);
-      const brandsRaw = await brandLabels(client);
-      const brands = typeof brandsRaw === 'string' ? JSON.parse(brandsRaw) : brandsRaw;
+      // Enrichment takes 26 requests; poll until it lands rather than guessing.
+      let brands = [];
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await client.sleep(2000);
+        brands = await brandLabels(client);
+        if (brands.length > 3) break;
+      }
       suite.assert(brands.length > 3, 'category cards enriched with brands', String(brands.length));
 
       // SKU mode must never offer a name-based purge on an unresolved card.
@@ -327,8 +356,7 @@ async function main() {
 
     // --- auto-load -------------------------------------------------------
     await inject(client, PAGES.dealList, 3000);
-    suite.section('auto-loads the whole listing');
-    {
+    suite.section('auto-loads the whole listing');    {
       const loaded = asJson(await client.evalJS(`(async function(){
         for (var i = 0; i < 30; i++) {
           var n = document.querySelectorAll('#grouped-list tr.deals-card').length;

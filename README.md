@@ -5,8 +5,8 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 ## Features
 
 - Filter products by **price**, **gauge**, **length**, **brand**, and **packaging**
-- **Loads the whole listing** — the site shows 12 items at a time and loads the
-  rest on scroll, so the panel keeps scrolling until every item is in, then
+- **Loads the whole listing without moving the page** — the site shows 12 items
+  at a time, and the panel fetches the remaining pages in the background, then
   reports the real total
 - Toggle to **hide sold-out** items
 - **Alphabetize** products by brand, then title
@@ -95,9 +95,29 @@ The clipboard button copies the visible list as name and size.
   only a product ID, so their brand and SKU are resolved through CigarPage's
   SearchSpring catalog index — 2,537 products and 7,763 pack variants, cached for
   six hours per session.
+- **Listing pages** are filled by fetching, never by scrolling. Deal pages are
+  server-rendered, so `?page=N` returns real rows; category pages are rendered by
+  SearchSpring, so the panel rebuilds the page's own query
+  (`filter.<field>=<value>`) against the public API. The viewport never moves.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
   storefront calls. A price is only ever displayed after it has been measured.
+
+## Versioning
+
+The userscript version comes from git tags, not from a number typed into the
+source. `scripts/build.mjs` stamps `v<major>.<minor>.<patch>` from the nearest
+reachable tag, and a build that is ahead of that tag becomes
+`<version>-pre.<commits>` so a manager never treats unreleased work as the
+release.
+
+```bash
+git tag -a v2.1.0 -m "…"    # the release
+node scripts/build.mjs      # → @version 2.1.0
+```
+
+Userscript managers compare `@version`, so this is what makes an update actually
+reach people.
 
 ## Development
 
