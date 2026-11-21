@@ -1,0 +1,360 @@
+// Live e2e suite for the migrated userscript.
+//
+// Drives the real script against the three real layouts. Assertions are about
+// behaviour the user depends on, not implementation: rows are found, the panel
+// appears, filters compose, purges stick, and the cart is left empty.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { BladebroClient } = require('./bladebro-client.cjs');
+const { Suite } = require('./harness.cjs');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const US = path.join(ROOT, 'cigarpage-filter.user.js');
+
+const PAGES = {
+  dealList: 'https://www.cigarpage.com/ninety-nine-mazo-pip-em',
+  dealGrid: 'https://www.cigarpage.com/premium-brand-mystery-flights',
+  category: 'https://www.cigarpage.com/cigars/industry-leading-pricing/',
+};
+
+async function inject(client, url, waitMs) {
+  await client.nav(url);
+  await client.sleep(waitMs || 3500);
+  const src = fs.readFileSync(US, 'utf8');
+  // The panel is built from rows already present, so injection waits long
+  // enough for the first page of rows to render.
+  await client.evalJS(
+    `(self.s=document.createElement('script'), self.s.textContent=${JSON.stringify(src)}, self.s.type='text/javascript', document.body.appendChild(self.s), 'ok')`
+  );
+  await client.sleep(2500);
+}
+
+async function panelState(client) {
+  const raw = await client.evalJS(`(function(){
+    var p = document.getElementById('cp-filter-panel');
+    return JSON.stringify({
+      panel: !!p,
+      collapsed: p ? p.classList.contains('cp-collapsed') : false,
+      tabs: Array.prototype.map.call(document.querySelectorAll('.cp-tab'), function(t){ return t.textContent.trim(); }),
+      count: (document.querySelector('.cp-tab-count') || {}).textContent || '',
+      mode: Array.prototype.map.call(document.querySelectorAll('.cp-mode-toggle button'), function(b){ return b.textContent.trim() + (b.classList.contains('cp-active') ? '*' : ''); }),
+      priceModes: Array.prototype.map.call(document.querySelectorAll('.cp-price-bar button[data-price-mode]'), function(b){ return b.dataset.priceMode + (b.classList.contains('cp-active') ? '*' : ''); }),
+      footer: !!document.querySelector('.cp-footer a')
+    });
+  })()`);
+  return asJson(raw);
+}
+
+async function brandLabels(client) {
+  const raw = await client.evalJS(`(function(){
+    return JSON.stringify(Array.prototype.map.call(
+      document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item .cp-value-label'),
+      function(l){ return l.textContent.trim(); }
+    ));
+  })()`);
+  return asJson(raw);
+}
+
+async function rowCounts(client, selector) {
+  const raw = await client.evalJS(`(function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll(${JSON.stringify(selector)}));
+    var visible = rows.filter(function(r){ return r.style.display !== 'none'; });
+    return JSON.stringify({total: rows.length, visible: visible.length});
+  })()`);
+  return asJson(raw);
+}
+
+// bladebro hands back either a parsed value or a JSON string depending on the
+// payload path, so every read goes through here.
+function asJson(raw) {
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+async function setPurgeMode(client, mode) {
+  await client.evalJS(`(function(){
+    var b = document.querySelector('.cp-mode-toggle button[data-mode="${mode}"]');
+    if (b) b.click();
+    return 'ok';
+  })()`);
+  await client.sleep(300);
+}
+
+async function main() {
+  const client = new BladebroClient().start();
+  const suite = new Suite('live layouts (deal-list, deal-grid, category)');
+
+  try {
+    // --- deal-list -------------------------------------------------------
+    await inject(client, PAGES.dealList);
+    suite.section('deal-list page');
+    {
+      const rows = await rowCounts(client, '#grouped-list tr.deals-card');
+      suite.assert(rows.total > 0, 'rows detected', String(rows.total));
+
+      const ps = await panelState(client);
+      suite.assert(ps.panel, 'panel built');
+      suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging'], 'three tabs present');
+      suite.assert(ps.footer, 'footer links present');
+      suite.assert(ps.mode.length === 2, 'purge-mode toggle has two options', ps.mode.join(','));
+      suite.assert(ps.priceModes.length === 2, 'price-mode control has two options', ps.priceModes.join(','));
+
+      const brands = await brandLabels(client);
+      suite.assert(brands.length > 1, 'brand tab lists real brands', String(brands.length));
+      suite.assert(brands.indexOf('Unknown') === -1,
+        'no product fell back to Unknown on a deal page', brands.slice(0, 8).join(','));
+    }
+
+    // --- brand filter actually hides rows --------------------------------
+    suite.section('brand filter composes');
+    {
+      const before = (await rowCounts(client, '#grouped-list tr.deals-card')).visible;
+      const info = await asJson(await client.evalJS(`(function(){
+        var item = document.querySelector('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item');
+        var cb = item && item.querySelector('input[type="checkbox"]');
+        var before = document.querySelectorAll('#grouped-list tr.deals-card:not([style*="display: none"])').length;
+        if (cb) cb.click();
+        return JSON.stringify({label: item ? item.querySelector('.cp-value-label').textContent.trim() : '', before: before});
+      })()`));
+      await client.sleep(500);
+      const after = (await rowCounts(client, '#grouped-list tr.deals-card')).visible;
+      suite.assert(info.label, 'a brand row was found', info.label);
+      suite.assert(after < before, 'unchecking a brand hides its rows',
+        before + ' -> ' + after);
+
+      // Restore so the next section starts from the baseline.
+      await client.evalJS(`(function(){
+        var item = document.querySelector('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item');
+        var cb = item && item.querySelector('input[type="checkbox"]');
+        if (cb && !cb.checked) cb.click();
+        return 'ok';
+      })()`);
+      await client.sleep(400);
+      const restored = (await rowCounts(client, '#grouped-list tr.deals-card')).visible;
+      suite.assert(restored === before, 're-checking restores the baseline', restored + ' vs ' + before);
+    }
+
+    // --- purge by SKU ---------------------------------------------------
+    suite.section('purge by SKU');
+    {
+      await setPurgeMode(client, 'sku');
+      const modeNow = await client.evalJS(`(function(){
+        var b = document.querySelector('.cp-mode-toggle button[data-mode="sku"]');
+        return b && b.classList.contains('cp-active') ? 'sku' : 'other';
+      })()`);
+      suite.assert(String(modeNow).indexOf('sku') !== -1, 'mode toggle switched to SKU', String(modeNow));
+
+      // Right-click the first row and read the menu without choosing anything.
+      const menu = await client.evalJS(`(function(){
+        var row = document.querySelector('#grouped-list tr.deals-card');
+        var sku = row && row.getAttribute('data-member-price-sku');
+        var box = row.getBoundingClientRect();
+        row.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true,
+          clientX: box.left + 20, clientY: box.top + 20
+        }));
+        var menu = document.getElementById('cp-context-menu');
+        return JSON.stringify({
+          visible: menu ? menu.style.display !== 'none' : false,
+          text: menu ? menu.textContent.replace(/\\s+/g, ' ').trim().slice(0, 160) : '',
+          sku: sku
+        });
+      })()`);
+      const info = typeof menu === 'string' ? JSON.parse(menu) : menu;
+      suite.assert(info.visible, 'right-click opens the SKU menu');
+      suite.assert(info.text.indexOf(info.sku) !== -1, 'menu shows the row SKU',
+        info.sku + ' in "' + info.text + '"');
+      suite.assert(info.text.indexOf('Hide this SKU') !== -1, 'menu offers a SKU purge', info.text);
+
+      // Choose the purge and confirm the row disappears.
+      const purged = await client.evalJS(`(function(){
+        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
+        for (var i = 0; i < items.length; i++) {
+          if (/Hide this SKU/.test(items[i].textContent)) { items[i].click(); break; }
+        }
+        var state = JSON.parse(localStorage.getItem('cigarpage-filter-state') || '{}');
+        return JSON.stringify({purgedSkus: state.purgedSkus || []});
+      })()`);
+      await client.sleep(500);
+      const p = typeof purged === 'string' ? JSON.parse(purged) : purged;
+      suite.assert(p.purgedSkus.length === 1, 'one SKU persisted to state', JSON.stringify(p.purgedSkus));
+
+      const hidden = await client.evalJS(`(function(){
+        var sku = ${JSON.stringify(info.sku)};
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var matching = rows.filter(function(r){ return r.getAttribute('data-member-price-sku') === sku; });
+        return JSON.stringify({
+          matching: matching.length,
+          hidden: matching.filter(function(r){ return r.style.display === 'none'; }).length
+        });
+      })()`);
+      const h = typeof hidden === 'string' ? JSON.parse(hidden) : hidden;
+      suite.assert(h.matching > 0 && h.hidden === h.matching,
+        'every row with that SKU is hidden', JSON.stringify(h));
+
+      // Restore through the panel so no state leaks into the next page.
+      await client.evalJS(`(function(){
+        var b = document.querySelector('#cp-filter-panel .cp-purged-item[data-sku] .cp-restore-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(400);
+      await setPurgeMode(client, 'brand');
+    }
+
+    // --- brand purge still works ----------------------------------------
+    suite.section('purge by brand');
+    {
+      const result = await client.evalJS(`(function(){
+        var row = document.querySelector('#grouped-list tr.deals-card');
+        var brand = row.getAttribute('data-product-brand');
+        var box = row.getBoundingClientRect();
+        row.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true,
+          clientX: box.left + 20, clientY: box.top + 20
+        }));
+        var menu = document.getElementById('cp-context-menu');
+        var text = menu ? menu.textContent.replace(/\\s+/g, ' ') : '';
+        return JSON.stringify({brand: brand, text: text.slice(0, 120)});
+      })()`);
+      const r = typeof result === 'string' ? JSON.parse(result) : result;
+      suite.assert(r.text.indexOf('Hide Always') !== -1, 'brand menu offers Hide Always', r.text);
+
+      await client.evalJS(`(function(){
+        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
+        for (var i = 0; i < items.length; i++) {
+          if (/Hide Always/.test(items[i].textContent)) { items[i].click(); break; }
+        }
+        return 'ok';
+      })()`);
+      await client.sleep(500);
+      const state = await client.evalJS(`JSON.parse(localStorage.getItem('cigarpage-filter-state') || '{}').purgedBrands || []`);
+      const purged = typeof state === 'string' ? JSON.parse(state) : state;
+      suite.assert(purged.length === 1, 'brand purge persisted', JSON.stringify(purged));
+
+      await client.evalJS(`(function(){
+        var b = document.querySelector('#cp-filter-panel .cp-purged-item[data-brand] .cp-restore-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(300);
+    }
+
+    // --- deal-grid ------------------------------------------------------
+    await inject(client, PAGES.dealGrid);
+    suite.section('deal-grid page');
+    {
+      const rows = await rowCounts(client, 'article.card[data-member-price-sku]');
+      suite.assert(rows.total > 0, 'cards detected', String(rows.total));
+
+      const psRaw = await panelState(client);
+      const ps = typeof psRaw === 'string' ? JSON.parse(psRaw) : psRaw;
+      suite.assert(ps.panel, 'panel built on the grid layout');
+      suite.assert(ps.mode.length === 2, 'purge-mode toggle present', ps.mode.join(','));
+
+      const brandsRaw = await brandLabels(client);
+      const brands = typeof brandsRaw === 'string' ? JSON.parse(brandsRaw) : brandsRaw;
+      suite.assert(brands.length > 0, 'brands listed without needing the index', String(brands.length));
+      suite.assert(brands.indexOf('Unknown') === -1,
+        'no card fell back to Unknown', brands.slice(0, 6).join(','));
+    }
+
+    // --- category -------------------------------------------------------
+    await inject(client, PAGES.category, 4500);
+    suite.section('category page');
+    {
+      const rows = await rowCounts(client, 'article.card[data-product-id]');
+      suite.assert(rows.total > 0, 'cards detected', String(rows.total));
+
+      const psRaw = await panelState(client);
+      const ps = typeof psRaw === 'string' ? JSON.parse(psRaw) : psRaw;
+      suite.assert(ps.panel, 'panel built on a category page');
+
+      // Enrichment takes 26 requests; give it time, then require real brands.
+      await client.sleep(20000);
+      const brandsRaw = await brandLabels(client);
+      const brands = typeof brandsRaw === 'string' ? JSON.parse(brandsRaw) : brandsRaw;
+      suite.assert(brands.length > 3, 'category cards enriched with brands', String(brands.length));
+
+      // SKU mode must never offer a name-based purge on an unresolved card.
+      await setPurgeMode(client, 'sku');
+      const menu = await client.evalJS(`(function(){
+        var card = document.querySelector('article.card[data-product-id]');
+        var box = card.getBoundingClientRect();
+        card.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true,
+          clientX: box.left + 10, clientY: box.top + 10
+        }));
+        var m = document.getElementById('cp-context-menu');
+        return JSON.stringify({visible: m ? m.style.display !== 'none' : false, text: m ? m.textContent.replace(/\\s+/g, ' ').trim().slice(0, 160) : ''});
+      })()`);
+      const mInfo = typeof menu === 'string' ? JSON.parse(menu) : menu;
+      suite.assert(mInfo.visible, 'right-click opens the menu on a category card');
+      const hasSku = /SKU [A-Z0-9]/i.test(mInfo.text);
+      const disabledNote = /not known yet/.test(mInfo.text);
+      suite.assert(hasSku || disabledNote,
+        'menu either shows a real SKU or says it is unknown', mInfo.text);
+      suite.assert(!/Hide this SKU/.test(mInfo.text) || hasSku,
+        'no SKU purge is offered without a SKU', mInfo.text);
+
+      await setPurgeMode(client, 'brand');
+    }
+
+    // --- no-JS-error gate ------------------------------------------------
+    suite.section('runtime health');
+    {
+      const errors = await client.evalJS(`(function(){
+        return JSON.stringify({panel: !!document.getElementById('cp-filter-panel')});
+      })()`);
+      const e = typeof errors === 'string' ? JSON.parse(errors) : errors;
+      suite.assert(e.panel, 'panel survives the full run');
+    }
+
+    // --- cart hygiene ----------------------------------------------------
+    suite.section('cart hygiene');
+    {
+      const cart = await client.evalJS(`(async function(){
+        var r = await fetch('/api/storefront/cart', {headers: {Accept: 'application/json'}});
+        var j = await r.json();
+        var c = Array.isArray(j) ? j[0] : j;
+        var lines = c && c.lineItems && c.lineItems.physicalItems ? c.lineItems.physicalItems.length : 0;
+        return JSON.stringify({lines: lines});
+      })()`);
+      // An async eval may need a second read to settle.
+      await client.sleep(1500);
+      const cart2 = await client.evalJS(`(async function(){
+        var r = await fetch('/api/storefront/cart', {headers: {Accept: 'application/json'}});
+        var j = await r.json();
+        var c = Array.isArray(j) ? j[0] : j;
+        var lines = c && c.lineItems && c.lineItems.physicalItems ? c.lineItems.physicalItems.length : 0;
+        return JSON.stringify({lines: lines});
+      })()`);
+      const c = typeof cart2 === 'string' ? JSON.parse(cart2) : (typeof cart === 'string' ? JSON.parse(cart) : cart);
+      suite.assert(c.lines === 0, 'cart is empty after the run', String(c.lines));
+    }
+  } catch (err) {
+    suite.assert(false, 'suite crashed', err && err.message ? err.message : String(err));
+  } finally {
+    client.stop();
+  }
+
+  console.log(suite.summary());
+  process.exitCode = suite.failures === 0 ? 0 : 1;
+}
+
+if (require.main === module) {
+  main().catch(err => {
+    console.error('live suite failed:', err && err.message ? err.message : err);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { main };

@@ -96,7 +96,11 @@ class BladebroClient {
   static parseEval(raw) {
     // raw looks like `result: <value>` where <value> is JSON or a string.
     // bladebro double-encodes: `result: "<json-ish string>"`, so unwrap fully.
+    // It also appends advisory text ("--- current page state ---", "note: …")
+    // that is not part of the payload; strip it before parsing.
     let s = String(raw == null ? '' : raw).trim();
+    s = s.split(/\r?\n--- current page state ---/)[0].trim();
+    s = s.split(/\r?\nnote: /)[0].trim();
     const prefix = 'result: ';
     if (s.startsWith(prefix)) s = s.slice(prefix.length).trim();
     // Peel the outer JSON string repeatedly until it's no longer a string

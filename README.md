@@ -7,44 +7,118 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - Filter products by **price**, **gauge**, **length**, **brand**, and **packaging**
 - Toggle to **hide sold-out** items
 - **Alphabetize** products by brand, then title
-- **One-click expand** of product details
-- **Cart-discounted prices** swaps the listed prices for the real cart prices
-  (original struck through, cart price in bold purple)
-- Sub-brands fold into their parent houses (e.g. ACID, Deadwood → Drew Estate)
-- Right-click a brand to **focus** (preview) or **purge** it permanently
+- **One-click expand** of blend info
+- **Cart prices on demand** — measure what the cart actually charges, one product
+  at a time, at quantity 1 / 4 / 5 / 10 or any quantity you type
+- Brands come from CigarPage's own brand data, so each product belongs to exactly
+  one brand
+- Right-click a brand to **focus** or **purge** it; switch the panel to **Purge by
+  SKU** to purge one specific pack instead of a whole brand
 - Settings persist between visits
+
+Works on all three of the site's product layouts:
+
+| Layout | Example |
+|---|---|
+| Deal page, list rows | `/welcome-to-value-town` |
+| Deal page, grid cards | `/premium-brand-mystery-flights` |
+| Category listing | `/cigars.html`, `/brands/<name>/` |
 
 ## Install
 
-1. Install [Violentmonkey](https://violentmonkey.github.io/), [Tampermonkey](https://www.tampermonkey.net/), or other userscript manager of your preference.
+1. Install [Violentmonkey](https://violentmonkey.github.io/), [Tampermonkey](https://www.tampermonkey.net/), or another userscript manager.
 2. Open the [raw userscript](https://github.com/shmshka/cigarpage-multifilter-userscript/raw/main/cigarpage-filter.user.js) and click **Install**.
 
 ## Usage
 
-A floating panel now appears in the
-bottom-right corner of any cigarpage.com listing. Drag it, resize the panel
-font, and toggle filters to taste.
+A floating panel appears in the bottom-right corner of any CigarPage listing.
+Drag it, resize the panel font, and toggle filters to taste.
 
+### Purge modes
 
-## Secret-sale prices (decoded)
+The bar at the bottom of the panel has two buttons:
 
-CigarPage's "secret sales" only reveal the real discount once an item is in the
-cart. The panel shows
-a **"Replace prices with cart-discounted prices."** button. Clicking it strikes
-through the listed price and inserts the real cart price in bold purple;
-clicking again restores the page.
+- **Purge by brand** — right-click any product to purge its whole brand, or
+  right-click a brand checkbox for Focus / Hide When Not Bundled / Hide Always.
+- **Purge by SKU** — right-click any product to purge only that specific pack.
+  The menu shows the SKU before you commit, and purged SKUs are listed under
+  **Hide Always (SKU)** in the Brand tab with a Restore button next to each.
 
-The button appears only when the current has been decoded and saved in this Github repo.
-You don't have to do anything for this to work; it just works.
-Each `decoded/<page>.txt` file is plain, tab-delimited
-text — `Name | Pack | Page $ | Discount % | Cart $` — with the source URL and
-capture date in `#` header comments.
+Brand purges and SKU purges are independent: purging a SKU leaves the brand
+alone, and purging a brand does not delete SKU entries.
 
+On category pages the site does not publish a SKU until the catalog index loads.
+The menu says **SKU not known yet** rather than guessing, and offers the brand
+purge as an explicit alternative.
+
+### Cart prices
+
+CigarPage applies its quantity discounts in the cart, not on the page — a pack
+listed at $25 can ring up at $19.99 each once four are in the cart.
+
+The **Cart $** button switches the panel into measurement mode, and the quantity
+box sets how many units to measure at. Right-click a product and choose
+**Measure cart price @ N** to measure that one row. The row is re-priced in place
+with the old price struck through; rows you have not measured keep the page
+price.
+
+Every measurement adds one line to your cart, reads the real price, and removes
+that line again. The cart is left exactly as it was found, and the script never
+checks out.
+
+### Details and copying
+
+**Details** expands the storefront's own blend info for every row. The clipboard
+button copies the visible list as name and size.
+
+## How it works
+
+- **Brands** are read from the storefront itself: `data-product-brand` on deal
+  pages, and CigarPage's own brand directory for canonical spelling. A short,
+  explicit alias list folds sub-brands into their parent house (ACID and
+  UnderCrown into Drew Estate, 601 into Espinosa, and so on). Cain and Nub stay
+  separate on purpose.
+- **SKUs** come from the product attributes on deal pages. Category cards carry
+  only a product ID, so their brand and SKU are resolved through CigarPage's
+  SearchSpring catalog index — 2,537 products and 7,763 pack variants, cached for
+  six hours per session.
+- **Cart prices** come from CigarPage's own cart service
+  (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
+  storefront calls. A price is only ever displayed after it has been measured.
+
+## Development
+
+The installable file is generated, not hand-edited:
+
+```bash
+node scripts/build.mjs        # src/ -> cigarpage-filter.user.js
+node --test tests/unit/       # pure model functions, no browser
+node tests/e2e/fixtures.cjs   # DOM parsers against captured fixtures
+node tests/e2e/live.cjs       # the three real layouts
+node tests/e2e/probe.cjs      # real cart-price measurement and cleanup
+node tests/site/probe.cjs     # re-capture fixtures after a site change
+```
+
+Source layout:
+
+| Path | Purpose |
+|---|---|
+| `src/model/` | Parsers, brand identity, price/tier maths, catalog index |
+| `src/adapters/` | One adapter per page layout, plus detection |
+| `src/cart.js` | Cart reads/writes and the price probe |
+| `src/panel.js` | Panel UI, filters, sorting, both purge modes |
+| `src/main.js` | Bootstrap, caches, lifecycle |
+| `tests/unit/fixtures/` | Real HTML captured from the live site |
+
+The e2e suites drive the real site through `bladebro`, so they need a browser and
+a network connection. They are not hermetic; `/cigars.html` in particular grows
+without end.
 
 ## Walkthrough Infographics
+
 <details>
 <summary>Click to Expand...</summary>
-    
+
 1. **Introduction** — the floating panel appears in the corner.
 
    ![Introduction](infographic/out/01-intro.png)
@@ -61,8 +135,10 @@ capture date in `#` header comments.
 
    ![Extras](infographic/out/04-extras.png)
 
+   These screenshots predate the current site and the purge-by-SKU toggle.
+
 </details>
-   
+
 ## Buy Me A ~~Coffee~~ <bold>Smoke</bold>
-[![Donate](https://img.shields.io/badge/Donate-PayPal-00457C?logo=paypal&logoColor=white&style=for-the-badge)](https://www.paypal.me/shmshka)  
+[![Donate](https://img.shields.io/badge/Donate-PayPal-00457C?logo=paypal&logoColor=white&style=for-the-badge)](https://www.paypal.me/shmshka)
 <sub>*[paypal.me/shmshka](https://www.paypal.me/shmshka)*</sub>

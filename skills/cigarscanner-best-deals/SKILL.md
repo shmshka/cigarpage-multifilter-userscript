@@ -1,12 +1,12 @@
 ---
 name: cigarscanner-best-deals
-description: Use after decode-cigarpage-sale to turn rows.json + CigarScanner's database into a ranked "best deals" report. Explains how to pull the full CigarScanner catalog via its powersearch API (no login), match sale lines to ratings/price ranges, compute per-stick sale prices, and rank lines by rating (vitola-agnostic) or by savings vs. CigarScanner's price floor.
+description: Turn a CigarPage sale's rows.json plus CigarScanner's database into a ranked "best deals" report. Explains how to pull the full CigarScanner catalog via its powersearch API (no login), match sale lines to ratings/price ranges, compute per-stick sale prices, and rank lines by rating (vitola-agnostic) or by savings vs. CigarScanner's price floor.
 ---
 
 # cigarscanner-best-deals
 
-Turn the output of `decode-cigarpage-sale` into a ranked best-deals list using
-CigarScanner's catalog data. Assumes the decoder skill has already run and you
+Turn a sale's `rows.json` into a ranked best-deals list using CigarScanner's
+catalog data. Assumes the decoder skill has already run and you
 have its `rows.json` (usually `%TEMP%\cigarpage-decode-rows-*.json` or the
 `-RowsPath` you chose) and/or `decoded/<slug>.txt`.
 
@@ -40,8 +40,11 @@ by brand/blend, with size/vitola and pack size removed), each annotated with:
 
 ### 0. Prerequisite
 
-`decode-cigarpage-sale` has produced `rows.json` (array of
-`{name, pack, pagePrice, cartPrice, discount}`) and `decoded/<slug>.txt`.
+A `rows.json` array of `{name, pack, pagePrice, cartPrice, discount}` for the
+sale you want ranked. The old decoder skill that produced this is gone: cart
+prices are now measured by the userscript's **Measure cart price** action, or by
+`POST https://deals.brandshopper.com/pub/cart/{cartId}/adjust` after adding the
+item to the cart. Build the array from either source before starting.
 You also need a browser playing on https://www.cigarscanner.com — start or
 reuse any bladebro-driven browser (the catalog API is the same session).
 

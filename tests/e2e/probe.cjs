@@ -1,0 +1,144 @@
+// Cart-price probe: the one behaviour that cannot be unit-tested, because a
+// real discount only exists in a real cart.
+//
+// This suite drives the userscript's own probe on a page whose deal states a
+// quantity tier, then checks three things the user is promised:
+//   1. a measured price appears and differs from the page price,
+//   2. the number matches the tier the deal itself states,
+//   3. the cart is empty again afterwards.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { BladebroClient } = require('./bladebro-client.cjs');
+const { Suite } = require('./harness.cjs');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const US = path.join(ROOT, 'cigarpage-filter.user.js');
+
+// A live group whose headline states "price drops to $19.99 on 4+". The tier
+// text is read from the feed at run time, so the assertion follows the site
+// rather than a hardcoded number.
+const DEAL_URL = 'https://www.cigarpage.com/big-brand-fiver-nip';
+const FEED_URL = 'https://deals.brandshopper.com/pub/deals/2-1';
+
+function asJson(raw) {
+  if (typeof raw !== 'string') return raw;
+  try { return JSON.parse(raw); } catch (_) { return raw; }
+}
+
+async function cartLineCount(client) {
+  const raw = await client.evalJS(`(async function(){
+    var r = await fetch('/api/storefront/cart', {headers: {Accept: 'application/json'}});
+    var j = await r.json();
+    var c = Array.isArray(j) ? j[0] : j;
+    var lines = c && c.lineItems && c.lineItems.physicalItems ? c.lineItems.physicalItems.length : 0;
+    return JSON.stringify({lines: lines});
+  })()`);
+  return asJson(raw).lines;
+}
+
+async function main() {
+  const client = new BladebroClient().start();
+  const suite = new Suite('cart-price probe');
+  try {
+    await client.nav(DEAL_URL);
+    await client.sleep(4000);
+
+    suite.section('tier text from the deal feed');
+    let tier = null;
+    {
+      const raw = await client.evalJS(`(async function(){
+        var r = await fetch(${JSON.stringify(FEED_URL)});
+        var j = await r.json();
+        var g = (j.data || []).filter(function(d){ return d.groupName === 'big-brand-fiver-nip'; })[0];
+        return JSON.stringify(g ? {title: g.groupTitle, products: g.products.length} : null);
+      })()`);
+      const feed = asJson(raw);
+      suite.assert(!!feed, 'deal group found in the feed', feed ? feed.title : 'missing');
+      if (feed) {
+        const match = String(feed.title).match(/\$(\d+(?:\.\d+)?)\s*(?:each\s*)?on\s*(\d+)\+/i);
+        if (match) tier = { unitPrice: parseFloat(match[1]), minQty: parseInt(match[2], 10) };
+      }
+      suite.assert(!!tier, 'the group states a quantity tier',
+        tier ? '$' + tier.unitPrice + ' on ' + tier.minQty + '+' : String(feed && feed.title));
+    }
+
+    await client.sleep(500);
+    const src = fs.readFileSync(US, 'utf8');
+    await client.evalJS(
+      `(self.s=document.createElement('script'), self.s.textContent=${JSON.stringify(src)}, self.s.type='text/javascript', document.body.appendChild(self.s), 'ok')`
+    );
+    await client.sleep(3000);
+
+    suite.section('probe produces a measured price');
+    {
+      const before = await cartLineCount(client);
+      suite.assert(before === 0, 'cart starts empty', String(before));
+
+      // Set the probe quantity to the tier threshold, then use the panel's own
+      // menu action. This is the real user path: right-click, measure.
+      const clicked = asJson(await client.evalJS(`(function(){
+        var qtyInput = document.querySelector('#cp-price-bar input[type="number"]');
+        if (qtyInput) {
+          qtyInput.value = ${JSON.stringify(String(tier ? tier.minQty : 4))};
+          qtyInput.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        var row = document.querySelector('#grouped-list tr.deals-card');
+        var box = row.getBoundingClientRect();
+        row.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 20
+        }));
+        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
+        var found = null;
+        for (var i = 0; i < items.length; i++) {
+          if (/Measure cart price/.test(items[i].textContent)) { found = items[i].textContent; items[i].click(); break; }
+        }
+        return JSON.stringify({sku: row.getAttribute('data-member-price-sku'), action: found});
+      })()`));
+      suite.assert(/Measure cart price/.test(String(clicked.action)),
+        'menu offers a cart measurement', String(clicked.action));
+
+      await client.sleep(9000);
+
+      const measured = asJson(await client.evalJS(`(function(){
+        var row = document.querySelector('#grouped-list tr.deals-card');
+        var strong = row ? row.querySelector('.cp-price-patched strong') : null;
+        return JSON.stringify({
+          price: strong ? strong.textContent.trim() : null,
+          status: (document.querySelector('#cp-price-status') || {}).textContent || ''
+        });
+      })()`));
+
+      suite.assert(!!measured.price, 'the row was re-priced in place',
+        JSON.stringify(measured));
+
+      if (tier && measured.price) {
+        const value = parseFloat(String(measured.price).replace(/[^0-9.]/g, ''));
+        suite.assert(Math.abs(value - tier.unitPrice) < 0.02,
+          'measured price matches the tier the deal states',
+          'measured ' + value + ' vs stated ' + tier.unitPrice);
+      }
+    }
+
+    suite.section('probe leaves no trace');
+    {
+      const after = await cartLineCount(client);
+      suite.assert(after === 0, 'cart is empty after measuring', String(after));
+    }
+  } catch (err) {
+    suite.assert(false, 'suite crashed', err && err.message ? err.message : String(err));
+  } finally {
+    client.stop();
+  }
+
+  console.log(suite.summary());
+  process.exitCode = suite.failures === 0 ? 0 : 1;
+}
+
+if (require.main === module) {
+  main().catch(err => {
+    console.error('probe suite failed:', err && err.message ? err.message : err);
+    process.exitCode = 1;
+  });
+}

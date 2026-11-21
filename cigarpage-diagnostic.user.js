@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CigarPage Diagnostic Probe
 // @namespace    cigarpage-diagnostic
-// @version      1.0.0
-// @description  One-shot diagnostic for "No product tables found" on Tampermonkey/Firefox/macOS. Logs a structured environment report; changes nothing on the page.
+// @version      2.0.0
+// @description  One-shot diagnostic for "the filter panel did not appear". Logs a structured environment report; changes nothing on the page.
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
 // @match        https://cigarpage.com/*
@@ -21,8 +21,8 @@
   const FINAL_CHECK_MS = 12000;
   let lastReport = '';
 
-  // Unwrap helpers mirror the main fix build so the probe can tell exactly
-  // which access path (if any) sees the product tables.
+  // Unwrap helpers mirror the main script so the probe can tell exactly which
+  // access path (if any) sees the product rows.
   function unwrapPageDoc() {
     try {
       if (typeof wrappedJSObject !== 'undefined' && wrappedJSObject && wrappedJSObject.document) return wrappedJSObject.document;
@@ -33,6 +33,8 @@
     return document;
   }
 
+  // The three layouts the current site serves. A page with none of these has no
+  // filters to show, which is a valid result and not a bug.
   function snapshot(doc) {
     const anyTable = doc.querySelectorAll('table');
     return {
@@ -41,9 +43,11 @@
       docElement: doc.documentElement ? doc.documentElement.tagName : 'NONE',
       elements: doc.querySelectorAll('*').length,
       anyTables: anyTable.length,
-      cigarGrid: doc.querySelectorAll('table.cigar-grid').length,
-      attrLabels: doc.querySelectorAll('.cigar-attr-label').length,
-      groupedItems: doc.querySelectorAll('#grouped-items-container .default-item').length,
+      dealListRows: doc.querySelectorAll('#grouped-list tr.deals-card').length,
+      dealGridCards: doc.querySelectorAll('article.card[data-member-price-sku]').length,
+      categoryCards: doc.querySelectorAll('article.card[data-product-id]').length,
+      hasBrandAttr: doc.querySelectorAll('[data-product-brand]').length,
+      hasCigarFields: doc.querySelectorAll('.product-custom-field').length,
       title: (doc.title || '').slice(0, 60),
       bodyChars: doc.body ? (doc.body.innerText || '').length : -1,
     };
@@ -62,7 +66,7 @@
       add('GM', gm ? gm.scriptHandler + ' ' + (gm.version || '?') : 'GM_info UNAVAILABLE');
     } catch (e) { add('GM', 'ERR:' + e.message); }
 
-    // Sandbox/Xray indicators — the core H1 discriminators.
+    // Sandbox/Xray indicators — the core discriminators.
     try { add('typeofWrappedJSObject', typeof wrappedJSObject); } catch (e) { add('typeofWrappedJSObject', 'ERR'); }
     try { add('typeofUnsafeWindow', typeof unsafeWindow); } catch (e) { add('typeofUnsafeWindow', 'ERR'); }
     let unwrappedDiffers = false;
@@ -80,7 +84,6 @@
       probe.remove();
     } catch (e) { add('inlineScriptExec', 'ERR:' + e.message); }
 
-    // Table visibility per access path.
     const direct = snapshot(document);
     add('DIRECT', JSON.stringify(direct));
     const pageDoc = unwrapPageDoc();
@@ -93,9 +96,8 @@
     const panel = document.getElementById('cp-filter-panel');
     add('filterPanelBuilt', panel ? 'yes' : 'no');
 
-    // Fingerprint of the main filter script: injectStyles() appends a <style>
-    // containing the panel CSS. Present => the main script executed far enough
-    // to inject styles even if the panel was never built.
+    // Fingerprint of the main filter script: it injects a stylesheet. Present
+    // means the script executed far enough to run, even if no panel appeared.
     let mainStyles = 'no';
     try {
       mainStyles = Array.from(document.querySelectorAll('style'))
@@ -103,20 +105,26 @@
     } catch (_) {}
     add('mainScriptStyles', mainStyles);
 
+    let detected = 'none';
+    if (direct.dealListRows > 0) detected = 'deal-list';
+    else if (direct.dealGridCards > 0) detected = 'deal-grid';
+    else if (direct.categoryCards > 0) detected = 'category';
+    add('detectedLayout', detected);
+
     // Verdict heuristics — one line the reporter can paste back.
     let verdict;
     if (direct.anyTables === 0 && direct.elements < 50) {
       verdict = 'DOCUMENT-LOOKS-EMPTY (sandbox or wrong document)';
-    } else if (direct.cigarGrid > 0 && panel) {
-      verdict = 'EVERYTHING-WORKS-HERE (main filter build is fine in this frame)';
-    } else if (direct.cigarGrid > 0 && !panel && mainStyles === 'yes') {
-      verdict = 'MAIN-SCRIPT-RAN-BUT-BAILED (styles present, no panel — look for a "[CigarPage Filter] No product rows found" log)';
-    } else if (direct.cigarGrid > 0 && !panel) {
-      verdict = 'TABLES-VISIBLE (main filter script not running in this frame)';
-    } else if (direct.anyTables > 0 && direct.cigarGrid === 0) {
-      verdict = 'TABLES-EXIST-BUT-NONE-MATCH-SELECTOR';
+    } else if (detected !== 'none' && panel) {
+      verdict = 'EVERYTHING-WORKS-HERE (layout=' + detected + ')';
+    } else if (detected !== 'none' && !panel && mainStyles === 'yes') {
+      verdict = 'MAIN-SCRIPT-RAN-BUT-BUILT-NO-PANEL (look for a "[CigarPage Filter]" log)';
+    } else if (detected !== 'none' && !panel) {
+      verdict = 'PRODUCT-ROWS-VISIBLE-BUT-SCRIPT-NOT-RUNNING (layout=' + detected + ')';
+    } else if (direct.elements > 50) {
+      verdict = 'NO-PRODUCT-ROWS (not a listing page, or rows not loaded yet)';
     } else {
-      verdict = 'NO-TABLES-IN-THIS-DOCUMENT (timing, hydration, or different doc than displayed)';
+      verdict = 'EMPTY-DOCUMENT (timing, hydration, or different doc than displayed)';
     }
     lines.push('VERDICT=' + verdict);
 
@@ -158,26 +166,24 @@
   function start() {
     try { report('idle'); renderOverlay(); } catch (e) { console.error(TAG + ' report failed', e); }
 
-    // Late check — catches documents that populate after document-idle.
     setTimeout(function () {
       try { report('late+' + LATE_CHECK_MS + 'ms'); renderOverlay(); } catch (e) { console.error(TAG + ' late report failed', e); }
     }, LATE_CHECK_MS);
 
-    // Final check — gives the main filter script time to build its panel, so
-    // the report reflects the settled state rather than an idle snapshot.
     setTimeout(function () {
       try { report('final+' + FINAL_CHECK_MS + 'ms'); renderOverlay(); } catch (e) { console.error(TAG + ' final report failed', e); }
     }, FINAL_CHECK_MS);
 
-    // Mutation watch — proves whether tables EVER appear in this document.
+    // Mutation watch — proves whether rows EVER appear in this document, which
+    // is the difference between "wrong page" and "too slow".
     try {
       const started = Date.now();
       let lastCount = -1;
       const observer = new MutationObserver(function () {
-        const count = document.querySelectorAll('table').length;
+        const count = document.querySelectorAll('tr.deals-card, article.card').length;
         if (count !== lastCount) {
           lastCount = count;
-          console.log(TAG + ' mutation: anyTables=' + count + ' at+' + (Date.now() - started) + 'ms');
+          console.log(TAG + ' mutation: productNodes=' + count + ' at+' + (Date.now() - started) + 'ms');
         }
       });
       observer.observe(document.documentElement || document, { childList: true, subtree: true });

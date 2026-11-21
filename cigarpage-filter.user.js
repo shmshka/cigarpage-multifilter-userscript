@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      1.8.2
-// @description  Floating filter panel for cigarpage.com (grid tables + grouped deal items) — filter by price, gauge, length, Brand, and Pack; brands fold to their parent house so each product belongs to exactly one brand (title first, description as fallback); right-click a brand to preview or permanently purge it; swap secret-sale prices for verified cart-discounted prices from the decoded/ folder on GitHub
+// @version      2.0.0
+// @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or purge it, or switch the panel to purge-by-SKU and right-click any product
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
 // @match        https://cigarpage.com/*
@@ -20,1193 +20,1101 @@
 (function () {
   'use strict';
 
-  // @noframes covers compliant managers; guard the rest so the panel and
-  // observers never attach inside a subframe. Accessing window.top throws in
-  // a cross-origin subframe — the one place a non-compliant manager could
-  // leak the script in — so bail there too.
-  try { if (window.top !== window) return; } catch (_) { return; }
+  // ---- src/model/parse.js ----
+// Pure parsers: DOM in, plain data out. No network, no panel, no state.
+//
+// Every function here is exercised against a saved fixture in tests/unit/, so a
+// silent CigarPage markup change fails a test instead of breaking the panel on
+// someone's browser.
 
-  // @grant none keeps this script in the PAGE context, so it shares the page's
-  // globals. cigarpage.com ships Prototype 1.7, which replaces
-  // Array.prototype.find/filter/map/some/every with its own implementations;
-  // those throw "this.each is not a function" unless the receiver is a genuine
-  // Array, so every call site here must stay on real arrays (never a NodeList
-  // or other array-like).
-  console.log('[CigarPage Filter] v1.8.2 loaded');
+const TAB_CONFIG = [
+  { id: 'general', label: 'General', type: 'range' },
+  { id: 'brand', label: 'Brand', type: 'checkbox' },
+  { id: 'pack', label: 'Packaging', type: 'checkbox' },
+];
 
-  const STORAGE_KEY = 'cigarpage-filter-state';
+const RANGE_CONFIG = [
+  { id: 'price', label: 'Price', dataKey: 'price', minKey: 'priceMin', maxKey: 'priceMax', stateKey: 'priceRange', step: 0.25, format: value => '$' + value.toFixed(2) },
+  { id: 'gauge', label: 'Gauge', dataKey: 'sizeGauge', minKey: 'gaugeMin', maxKey: 'gaugeMax', stateKey: 'gaugeRange', step: 1, format: value => String(value) },
+  { id: 'length', label: 'Length', dataKey: 'sizeLength', minKey: 'lengthMin', maxKey: 'lengthMax', stateKey: 'lengthRange', step: 0.05, format: value => Number(value.toFixed(2)).toString() + '"' },
+];
 
-  const TAB_CONFIG = [
-    { id: 'general', label: 'General', type: 'range'    },
-    { id: 'brand',   label: 'Brand',   type: 'checkbox' },
-    { id: 'pack',    label: 'Packaging', type: 'checkbox' },
-  ];
+// Money as displayed, with the site's own whitespace and currency symbol noise
+// removed. Returns NaN rather than 0 so "no price" never looks like "free".
+function parseMoney(text) {
+  const match = String(text == null ? '' : text).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  return match ? parseFloat(match[0]) : NaN;
+}
 
-  const RANGE_CONFIG = [
-    {
-      id: 'price',
-      label: 'Price',
-      dataKey: 'price',
-      minKey: 'priceMin',
-      maxKey: 'priceMax',
-      stateKey: 'priceRange',
-      step: 0.25,
-      format: value => '$' + value.toFixed(2),
-    },
-    {
-      id: 'gauge',
-      label: 'Gauge',
-      dataKey: 'sizeGauge',
-      minKey: 'gaugeMin',
-      maxKey: 'gaugeMax',
-      stateKey: 'gaugeRange',
-      step: 1,
-      format: value => String(value),
-    },
-    {
-      id: 'length',
-      label: 'Length',
-      dataKey: 'sizeLength',
-      minKey: 'lengthMin',
-      maxKey: 'lengthMax',
-      stateKey: 'lengthRange',
-      step: 0.05,
-      format: value => Number(value.toFixed(2)).toString() + '"',
-    },
-  ];
+function textOf(el) {
+  return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+}
 
-  const CHECKBOX_TABS = TAB_CONFIG.filter(tab => tab.type === 'checkbox');
+// Packaging descriptors collapse so equivalent packagings share one filter
+// value. Non-box packaging of N cigars becomes "N Cigars"; BOX stays distinct
+// as "Box of N" because buyers treat a box as a different purchase.
+function normalizePack(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  const isBox = /\bbox\b/.test(lower);
+  const countMatch = lower.match(/(\d+)/);
+  const count = countMatch ? parseInt(countMatch[1], 10) : null;
+  if (isBox) return count !== null ? 'Box of ' + count : 'Box';
+  if (count !== null) return count + ' Cigars';
+  return '';
+}
 
-  // Built with a plain loop rather than Object.fromEntries (ES2019). The
-  // script's effective floor is ES2017 (async/await in the decoded-price
-  // loader), so helpers newer than that are skipped on principle.
-  function freshUnchecked() {
-    const unchecked = {};
-    for (const tab of CHECKBOX_TABS) unchecked[tab.id] = [];
-    return unchecked;
-  }
+// Packaging when only the product name carries it ("- 20 Cigars", "5-Pack",
+// "5pk", "Box of 10"). Used by layouts with no Pack field.
+function derivePackFromName(name) {
+  if (!name) return '';
+  const lower = String(name).toLowerCase();
+  const isBox = /\bbox\b/.test(lower);
+  const m = lower.match(/(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/);
+  const count = m ? parseInt(m[1] || m[2] || m[3], 10) : null;
+  if (isBox) return count !== null ? 'Box of ' + count : 'Box';
+  if (count !== null) return count + ' Cigars';
+  return '';
+}
 
-  const KNOWN_BRANDS = [
-    '1875 Romeo y Julieta',
-    '601',
-    'A. Flores',
-    'ACID',
-    'Aganorsa Leaf',
-    'Aging Room',
-    'Airliner',
-    'AJ Fernandez',
-    'Aksum',
-    'Aladino',
-    'Alec Bradley',
-    'All Saints',
-    'Angelenos',
-    'Antihero',
-    'Antonio y Cleopatra',
-    'Arturo Fuente',
-    'Ashton',
-    'Asylum',
-    'Avanti',
-    'Avo',
-    'Baccarat',
-    'Back Forty',
-    'Backwoods',
-    'BDL',
-    'Big House',
-    'Black & Mild',
-    'Black Label Trading Co.',
-    'Black Works Studio',
-    'Blackened',
-    'Blackened by Drew Estate',
-    'Blackstone',
-    'Blackwatch',
-    'Bolivar',
-    'Brick House',
-    'Buena Vista',
-    'Cain',
-    'Caldwell',
-    'Camacho',
-    'CAO',
-    'Casa 1910',
-    'Casa Fernandez',
-    'Casa Magna',
-    'Casa Turrent',
-    'Cavalier',
-    'Charter Oak',
-    'Chateau Real',
-    'Chillin\' Moose',
-    'Class 34',
-    'CLE',
-    'Cohiba',
-    'Crowned Heads',
-    'Crux',
-    'Cuba Aliados',
-    'Cuesta Rey',
-    'Cumbal',
-    'Curivari',
-    'Cusano',
-    'Dapper',
-    'Davidoff',
-    'DBL',
-    'De Nobili',
-    'Deadwood',
-    'Diamond Crown',
-    'Diesel',
-    'Dissident',
-    'Don Diego',
-    'Don Duarte',
-    'Don Elias',
-    'Don Felix',
-    'Don Pepin',
-    'Don Pepin Garcia',
-    'Drew Estate',
-    'Dunbarton',
-    'Dutch Masters',
-    'E.P. Carrillo',
-    'Eiroa',
-    'El Baton',
-    'El Coto',
-    'El Galan',
-    'El Mago',
-    'El Pulpo',
-    'El Rey del Mundo',
-    'El Septimo',
-    'El Titan de Bronze',
-    'El Viejo Continente',
-    'Emilio Cigars',
-    'Espinosa',
-    'Esteban Carreras',
-    'Exactus',
-    'Excalibur',
-    'Ferio Tego',
-    'Flor de las Antillas',
-    'Florida Man',
-    'Fonseca',
-    'Foundation',
-    'Fratello',
-    'Free Will',
-    'Garcia y Vega',
-    'Gellis Family Cigars',
-    'Gispert',
-    'Got Your 6',
-    'Gran Cantera',
-    'Grande y Gordo',
-    'Graycliff',
-    'Guardian of the Farm',
-    'Gurkha',
-    'H. Upmann',
-    'Havana Q',
-    'Hellas',
-    'Henry Clay',
-    'Herederos',
-    'Herrera Esteli',
-    'Hombre de Oro',
-    'Hondurenos',
-    'Hoofty',
-    'Hooten Young',
-    'Hoyo de Monterrey',
-    'Hoyo La Amistad',
-    'HVC',
-    'Illusione',
-    'Jaime Garcia',
-    'Jas Sum Kral',
-    'Java',
-    'Jawn',
-    'JFR',
-    'John Sr.',
-    'Joya',
-    'Joya de Nicaragua',
-    'Kristoff',
-    'La Aroma de Cuba',
-    'La Aurora',
-    'La Flor Dominicana',
-    'La Gloria Cubana',
-    'La Palina',
-    'Last of My Kind',
-    'Leaf by Oscar',
-    'League of Fat Bastards',
-    'Les Deplorables',
-    'Liga Privada',
-    'Liga Undercrown',
-    'Light Me Up',
-    'Luciano',
-    'Macanudo',
-    'Mas Igneus',
-    'Mayflower',
-    'Megilla',
-    'Megilla Miami',
-    'Merchants Queen',
-    'Montecristo',
-    'Montesino',
-    'Murcielago',
-    'My Father',
-    'NF Cigars',
-    'Nica Rustica',
-    'No Step On Snek',
-    'Nub',
-    'Odyssey',
-    'Oliva',
-    'Oliveros',
-    'Olmec',
-    'Omar Ortez',
-    'One More',
-    'Onyx',
-    'Oscar',
-    'OZ Family Cigars',
-    'Padilla',
-    'Padron',
-    'Parodi',
-    'Partagas',
-    'Patina',
-    'PDR',
-    'Peggy O\'Neal',
-    'Penn Standard',
-    'Perdomo',
-    'Perla del Mar',
-    'Phillies',
-    'Pichardo',
-    'Pirate\'s Gold',
-    'Pirates Gold',
-    'Plasencia',
-    'Prime Minister',
-    'Punch',
-    'Pure Craft',
-    'Puro Ambar',
-    'Puros Indios',
-    'Quesada',
-    'Quorum',
-    'Ramon Allones',
-    'Record Bond',
-    'Remington Cigars',
-    'Roasty Jones',
-    'Rocky Patel',
-    'Rojas',
-    'RoMa Craft',
-    'Romeo y Julieta',
-    'Room 101',
-    'Saint Luis Rey',
-    'San Cristobal',
-    'Sancho Panza',
-    'Sarzedas',
-    'Seal of Minneapolis',
-    'Sinistro',
-    'Southern Draw',
-    'Swisher Sweets',
-    'Tabak Especial',
-    'Tambor Bombero',
-    'Tatiana',
-    'Tatuaje',
-    'Te Amo',
-    'Teufel',
-    'Texas Toast',
-    'The Brand',
-    'The Founder',
-    'The Griffin\'s',
-    'The Tabernacle',
-    'The Upsetters',
-    'The Wise Man',
-    'Toasty Jones',
-    'Toscanello',
-    'Toscano',
-    'Trader Jacks',
-    'Trinidad',
-    'Unclaimed',
-    'Undercrown',
-    'Vega Fina',
-    'Vega Magna',
-    'VegaFina',
-    'Villa Vieja',
-    'Villiger',
-    'Warped',
-    'West Tampa',
-    'Wynwood Hills',
-    'Your Mom',
-    'Zino'
-  ];
-
-  const defaults = {
-    pos: { x: null, y: null },
-    collapsed: false,
-    activeTab: 'general',
-    unchecked: freshUnchecked(),
-    purgedBrands: [],
-    ignoredBrands: [],
-    priceRange: { min: null, max: null },
-    gaugeRange: { min: null, max: null },
-    lengthRange: { min: null, max: null },
-    hideSoldOut: false,
-    filtersEnabled: true,
-    // Panel font-size scale as a percentage (100 = default).
-    fontSize: 100,
+// "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge.
+function parseSize(raw) {
+  const text = String(raw == null ? '' : raw);
+  const lenMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:"|”|x|X)/);
+  const gaugeMatch = text.match(/[xX]\s*(\d+)/);
+  return {
+    sizeLength: lenMatch ? parseFloat(lenMatch[1]) : null,
+    sizeGauge: gaugeMatch ? parseInt(gaugeMatch[1], 10) : null,
   };
+}
 
-  let state = loadState();
-  let rowData = new Map();
-  let panel = null;
-  let tabContents = {};
-  let observer = null;
-  let previewBrand = null;
-  let contextMenu = null;
-  let contextMenuBrand = null;
-  // null = page order; array = snapshot of the original DOM order while sorted
-  let alphabeticalOrder = null;
-  // Whether the "Details" action has injected the product details into the rows.
-  let detailsExpanded = false;
-  let detailsTimer = null;
+// The strength meter exposes its position as a comma-joined range
+// ("mild, medium"). Keep the raw token list; the panel picks a single label.
+function parseStrength(el) {
+  if (!el) return { strength: '', strengthScore: null };
+  const raw = String(el.getAttribute('data-strength') || el.className || '');
+  const tokens = raw.toLowerCase().split(',').map(t => t.trim()).filter(Boolean)
+    .filter(t => /^(mild|medium|full)$/.test(t));
+  if (!tokens.length) return { strength: '', strengthScore: null };
+  const rank = { mild: 0, medium: 1, full: 2 };
+  const max = tokens.reduce((a, b) => (rank[b] > rank[a] ? b : a), tokens[0]);
+  const score = { mild: 20, medium: 50, full: 80 }[max];
+  return { strength: max.charAt(0).toUpperCase() + max.slice(1), strengthScore: score };
+}
 
-  state.unchecked = freshUnchecked();
-  if (!Array.isArray(state.purgedBrands)) state.purgedBrands = [];
-  if (!Array.isArray(state.ignoredBrands)) state.ignoredBrands = [];
-  state.priceRange = { min: null, max: null };
-  state.gaugeRange = { min: null, max: null };
-  state.lengthRange = { min: null, max: null };
-  state.hideSoldOut = false;
-  state.filtersEnabled = state.filtersEnabled !== false;
-  if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200) state.fontSize = 100;
-  if (!TAB_CONFIG.find(t => t.id === state.activeTab)) state.activeTab = 'general';
-
-  function loadState() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        return Object.assign({}, defaults, parsed, {
-          unchecked: Object.assign({}, defaults.unchecked, parsed.unchecked || {}),
-        });
-      }
-    } catch (_) {}
-    return JSON.parse(JSON.stringify(defaults));
+// Field pairs on a deal row: <div class="product-custom-field">
+// <strong>Label:</strong> <span>value</span></div>.
+function readCustomFields(root) {
+  const fields = {};
+  for (const field of root.querySelectorAll('.product-custom-field')) {
+    const labelEl = field.querySelector('strong');
+    if (!labelEl) continue;
+    const label = textOf(labelEl).replace(/:$/, '');
+    const span = field.querySelector('span');
+    const value = span ? textOf(span) : textOf(field);
+    if (label && !(label in fields)) fields[label] = value;
   }
+  return fields;
+}
 
-  function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {}
-  }
+function cleanBrand(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-  function escapeRegExp(text) {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  // Packaging descriptors are case/type normalized so equivalent packagings
-  // collapse into one filter value. Any non-box packaging (bundle, pack,
-  // sampler, loose cigars, etc.) of N cigars becomes "N Cigars"; BOX packaging
-  // stays distinct as "Box of N". So "Bundle of 10" == "10 Cigars" == "10 CIGARS",
-  // but neither equals "Box of 10 Cigars".
-  function normalizePack(raw) {
-    const s = String(raw == null ? '' : raw).trim();
-    if (!s) return s;
-    const lower = s.toLowerCase();
-    const isBox = /\bbox\b/.test(lower);
-    const countMatch = lower.match(/(\d+)/);
-    const count = countMatch ? parseInt(countMatch[1], 10) : null;
-    if (isBox) return count !== null ? 'Box of ' + count : 'Box';
-    if (count !== null) return count + ' Cigars';
-    return null;
-  }
-
-  // Extract a packaging descriptor from a deal item's name, which varies:
-  // "- 20 Cigars", "20-Cigar Sampler", "40-Cigar Super Set", "6-Cigar Collection",
-  // "Box of 10". Returns the canonical value or null when no countable unit.
-  function derivePackFromName(name) {
-    if (!name) return null;
-    const lower = name.toLowerCase();
-    const isBox = /\bbox\b/.test(lower);
-    const m = lower.match(
-      /(\d+)\s*[- ]?\s*(?:cigar|pack|sampler|box|bundle)|(?:cigar|pack|sampler|box|bundle)s?\s*of\s*(\d+)/
-    );
-    const count = m ? parseInt(m[1] || m[2], 10) : null;
-    if (isBox) return count !== null ? 'Box of ' + count : 'Box';
-    if (count !== null) return count + ' Cigars';
-    return null;
-  }
-
-  // Drop periods and collapse whitespace so "A. Flores" == "A.Flores" and
-  // "AJ Fernandez" == "A.J. Fernandez" when matching.
-  function nominalBrand(brand) {
-    return brand.replace(/\./g, '').replace(/\s+/g, ' ').trim();
-  }
-
-  function buildBrandRegex(brand) {
-    const words = nominalBrand(brand).split(' ').filter(Boolean);
-    // Between the letters of a word allow optional periods ("A.J." -> "AJ"),
-    // and between words allow any run of whitespace/periods ("A. Flores").
-    const wordRe = words.map(word =>
-      Array.from(word)
-        .map((c, i) => (i > 0 ? '\\.?' : '') + escapeRegExp(c))
-        .join(''));
-    return new RegExp('(^|[^\\w])' + wordRe.join('[\\s.]+') + '($|[^\\w])', 'i');
-  }
-
-  // Map a raw brand name as it appears on the page to its canonical brand
-  // group. Sub-brands fold into their parent house and never appear as their
-  // own group, so a product ends up in exactly one brand.
-  const BRAND_FOLD = {
-    // Drew Estate — infused/flavored lines
-    'ACID': 'Drew Estate (infused)',
-    'Deadwood': 'Drew Estate (infused)',
-    'Java': 'Drew Estate (infused)',
-    'Tabak Especial': 'Drew Estate (infused)',
-    'Isla Del Sol': 'Drew Estate (infused)',
-    // Drew Estate — premium lines
-    'Blackened': 'Drew Estate',
-    'Blackened by Drew Estate': 'Drew Estate',
-    'Chateau Real': 'Drew Estate',
-    'Herrera Esteli': 'Drew Estate',
-    'Nica Rustica': 'Drew Estate',
-    // Undercrown (Liga Undercrown is part of the Undercrown line)
-    'Liga Undercrown': 'Undercrown',
-    // Espinosa
-    '601': 'Espinosa',
-    'Murcielago': 'Espinosa',
-    // Foundation
-    'Charter Oak': 'Foundation',
-    'The Tabernacle': 'Foundation',
-    'The Upsetters': 'Foundation',
-    'The Wise Man': 'Foundation',
-    // Aganorsa Leaf
-    'Casa Fernandez': 'Aganorsa Leaf',
-    'Guardian of the Farm': 'Aganorsa Leaf',
-    'JFR': 'Aganorsa Leaf',
-    // Quesada
-    'Casa Magna': 'Quesada',
-    'Vega Magna': 'Quesada',
-    'Fonseca': 'Quesada',
-    // Toscano
-    'Avanti': 'Toscano',
-    'Toscanello': 'Toscano',
-    // My Father
-    'Flor de las Antillas': 'My Father',
-    'Jaime Garcia': 'My Father',
-    // Hoyo de Monterrey
-    'Excalibur': 'Hoyo de Monterrey',
-    'Hoyo La Amistad': 'Hoyo de Monterrey',
-    // CLE
-    'Hondurenos': 'CLE',
-    // Black Label Trading Co.
-    'Black Works Studio': 'Black Label Trading Co.',
-    // PDR
-    'A. Flores': 'PDR',
-    // Joya de Nicaragua
-    'Joya': 'Joya de Nicaragua',
-    // Spelling/shorthand consolidations
-    '1875 Romeo y Julieta': 'Romeo y Julieta',
-    'Pirates Gold': "Pirate's Gold",
-    'Vega Fina': 'VegaFina',
-    'Don Pepin': 'Don Pepin Garcia',
-    'La Gloria': 'La Gloria Cubana',
+// Deal page, list layout: tr.deals-card inside #grouped-list.
+function parseDealRow(row) {
+  if (!row) return null;
+  const fields = readCustomFields(row);
+  const name = textOf(row.querySelector('.information-data .product-name'))
+    || cleanBrand(row.getAttribute('data-name'));
+  const button = row.querySelector('button.add-to-cart-button');
+  const size = parseSize(fields.Size || name);
+  const strength = parseStrength(row.querySelector('.strength-bar-content'));
+  const sku = cleanBrand(
+    row.getAttribute('data-member-price-sku')
+    || (button && button.getAttribute('data-product-sku'))
+    || (fields.SKU || '').replace(/^SKU:\s*/i, '')
+  );
+  const stockText = textOf(row.querySelector('.stock'));
+  const priceEl = row.querySelector('td [data-product-price-without-tax]')
+    || row.querySelector('[data-product-price-without-tax]');
+  const msrpEl = row.querySelector('td [data-product-rrp-price-without-tax]')
+    || row.querySelector('[data-product-rrp-price-without-tax]');
+  return {
+    layout: 'deal-list',
+    productId: cleanBrand(row.getAttribute('data-entity-id') || (button && button.getAttribute('data-product-id'))),
+    sku,
+    name,
+    brand: cleanBrand(row.getAttribute('data-product-brand')),
+    pack: normalizePack(fields.Pack) || derivePackFromName(name),
+    packRaw: fields.Pack || '',
+    price: parseMoney(priceEl && priceEl.textContent),
+    msrp: parseMoney(msrpEl && msrpEl.textContent),
+    sizeLength: size.sizeLength,
+    sizeGauge: size.sizeGauge,
+    strength: strength.strength,
+    strengthScore: strength.strengthScore,
+    origin: fields.Origin || '',
+    wrapper: fields.Wrapper || '',
+    filler: fields.Filler || '',
+    description: textOf(row.querySelector('.information-show-details-box .description')),
+    soldOut: /out of stock/i.test(stockText),
+    inStock: /in stock/i.test(stockText),
+    url: (button && button.getAttribute('data-product-url')) || '',
+    position: parseInt(row.getAttribute('data-position') || '0', 10) || null,
   };
+}
 
-  function canonicalBrand(brand) {
-    return BRAND_FOLD[brand] || brand;
+// Deal page, grid layout: article.card[data-member-price-sku].
+function parseDealCard(card) {
+  if (!card) return null;
+  const name = cleanBrand(card.getAttribute('data-name'))
+    || textOf(card.querySelector('.card-title'));
+  const size = parseSize(name);
+  const priceEl = card.querySelector('.price-section--primary');
+  const msrpEl = card.querySelector('.live-price__msrp, .price--rrp');
+  const link = card.querySelector('.card-title a') || card.querySelector('a[href]');
+  return {
+    layout: 'deal-grid',
+    productId: cleanBrand(card.getAttribute('data-entity-id') || card.getAttribute('data-product-id')),
+    sku: cleanBrand(card.getAttribute('data-member-price-sku')),
+    name,
+    brand: cleanBrand(card.getAttribute('data-product-brand')),
+    pack: derivePackFromName(name),
+    packRaw: '',
+    // data-product-price is the authoritative number; the text is a fallback.
+    price: parseMoney(card.getAttribute('data-product-price')) || parseMoney(priceEl && priceEl.textContent),
+    msrp: parseMoney(msrpEl && msrpEl.textContent),
+    sizeLength: size.sizeLength,
+    sizeGauge: size.sizeGauge,
+    strength: '',
+    strengthScore: null,
+    origin: '',
+    wrapper: '',
+    filler: '',
+    description: '',
+    // This layout publishes no stock state at all; enrichment supplies it.
+    soldOut: false,
+    inStock: null,
+    url: link ? link.getAttribute('href') : '',
+    position: parseInt(card.getAttribute('data-position') || '0', 10) || null,
+  };
+}
+
+// Category listing: article.card[data-product-id]. Deliberately thin — the page
+// publishes no brand, SKU or stock, so those stay null and the caller enriches.
+function parseCategoryCard(card) {
+  if (!card) return null;
+  const name = textOf(card.querySelector('.card-title')) || '';
+  const size = parseSize(name);
+  const priceEl = card.querySelector('.price-section--primary, [data-live-amount]');
+  const liveAmount = card.querySelector('[data-live-amount]');
+  const msrpEl = card.querySelector('.live-price__msrp');
+  return {
+    layout: 'category',
+    productId: cleanBrand(card.getAttribute('data-product-id')),
+    sku: null,
+    name,
+    brand: null,
+    pack: derivePackFromName(name),
+    packRaw: '',
+    price: liveAmount ? parseFloat(liveAmount.getAttribute('data-live-amount')) : parseMoney(priceEl && priceEl.textContent),
+    msrp: msrpEl ? parseMoney(msrpEl.textContent) : (card.querySelector('[data-live-msrp]')
+      ? parseFloat(card.querySelector('[data-live-msrp]').getAttribute('data-live-msrp'))
+      : NaN),
+    sizeLength: size.sizeLength,
+    sizeGauge: size.sizeGauge,
+    strength: '',
+    strengthScore: null,
+    origin: '',
+    wrapper: '',
+    filler: '',
+    description: '',
+    soldOut: false,
+    inStock: null,
+    url: (link => (link ? link.getAttribute('href') : ''))(card.querySelector('.card-title a')),
+    position: null,
+  };
+}
+
+// SearchSpring parent product. ss_variants is HTML-escaped JSON inside a
+// string; a malformed payload yields [] rather than throwing, because one bad
+// record must not abort a 2,537-row index.
+function parseVariant(rawVariant) {
+  const core = rawVariant && rawVariant.mappings && rawVariant.mappings.core;
+  if (!core) return null;
+  const option = rawVariant.options && rawVariant.options.Child;
+  return {
+    sku: String(core.sku || '').replace(/^_+/, ''),
+    productId: core.uid == null ? '' : String(core.uid),
+    price: Number(core.price),
+    msrp: Number(core.msrp),
+    quantity: rawVariant.attributes ? Number(rawVariant.attributes.quantity) : null,
+    available: rawVariant.attributes ? rawVariant.attributes.available !== false : null,
+    optionValue: option ? String(option.optionValue) : '',
+    optionId: option ? String(option.optionId) : '',
+    optionLabel: option ? String(option.value || '') : '',
+  };
+}
+
+function parseVariants(raw) {
+  if (raw == null || raw === '') return [];
+  const decoded = String(raw).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  let list;
+  try {
+    list = JSON.parse(decoded);
+  } catch (_) {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const entry of list) {
+    const parsed = parseVariant(entry);
+    if (parsed && parsed.sku) out.push(parsed);
+  }
+  return out;
+}
+
+function parseSearchSpringHit(hit) {
+  if (!hit) return null;
+  return {
+    productId: hit.uid == null ? '' : String(hit.uid),
+    sku: String(hit.sku || ''),
+    name: cleanBrand(hit.name),
+    altName: cleanBrand(hit.custom_name_alternative),
+    brand: cleanBrand(hit.brand),
+    price: Number(hit.price),
+    msrp: Number(hit.msrp),
+    inStock: String(hit.ss_in_stock) === '1',
+    onSale: String(hit.ss_on_sale) === '1',
+    pctOff: Number(hit.ss_pct_off),
+    url: String(hit.url || ''),
+    imageUrl: String(hit.imageUrl || ''),
+    description: stripHtml(hit.custom_uhc_event_desc_2),
+    categories: Array.isArray(hit.categories_hierarchy) ? hit.categories_hierarchy.slice() : [],
+    variants: parseVariants(hit.ss_variants),
+  };
+}
+
+// Marketing copy arrives as HTML in one API and as text in another.
+function stripHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&rsquo;/g, "'")
+    .replace(/&[a-z]+;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Deal feed entry -> the group facts the panel needs.
+function parseDealGroup(entry) {
+  if (!entry) return null;
+  return {
+    groupName: cleanBrand(entry.groupName),
+    title: cleanBrand(entry.groupTitle),
+    layout: cleanBrand(entry.layout),
+    isMarketing: entry.isMarketingDeal === true,
+    isEasterEgg: entry.isEasterEgg === true,
+    status: entry.deal ? cleanBrand(entry.deal.status) : '',
+    startsAt: entry.deal ? entry.deal.startDate : '',
+    endsAt: entry.deal ? entry.deal.endDate : '',
+    bcCategoryId: entry.bcCategoryId == null ? null : String(entry.bcCategoryId),
+    description: stripHtml(entry.description),
+    products: Array.isArray(entry.products)
+      ? entry.products.map(p => ({
+        productId: p.id == null ? '' : String(p.id),
+        sku: cleanBrand(p.sku),
+        price: Number(p.price),
+        sortOrder: Number(p.productSortOrder) || 0,
+      }))
+      : [],
+  };
+}
+
+  // ---- src/model/brand.js ----
+// Brand identity, resolved from the site's own directory instead of a
+// hand-maintained name list. CigarPage publishes 391 brands at /brands.html and
+// stamps data-product-brand on every product; the only remaining job is making
+// those two spellings agree.
+
+// One comparator for every brand string in the app. The source data mixes
+// "Acid", "acid", "ACID" and "Black &amp; Mild", so comparison happens on this
+// key and never on the raw value. Apostrophes are deleted rather than
+// hyphenated, so "Pirate's Gold" and "Pirates Gold" agree.
+function brandKey(value) {
+  return String(value == null ? '' : value)
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .toLowerCase()
+    .replace(/['\u2018\u2019\u201A\u201B"]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+// The directory's slug rule, verified against all 391 entries: lowercase, drop
+// apostrophes/quotes, then hyphenate every other non-alphanumeric run. Deleting
+// the apostrophe is what makes "Pirate's Gold" -> pirates-gold rather than
+// pirate-s-gold, which the site does for 9 of its 391 names.
+function brandSlug(value) {
+  return String(value == null ? '' : value)
+    .replace(/&amp;/g, 'and')
+    .toLowerCase()
+    .replace(/['\u2018\u2019\u201A\u201B"]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Sub-brands that the site lists as their own brand entry but that buyers treat
+// as part of a parent house. Kept deliberately small and explicit: every entry
+// must name a brand the directory actually publishes, and folding is a product
+// decision recorded here rather than guessed from a title string.
+const BRAND_ALIASES = {
+  acid: 'Drew Estate',
+  deadwood: 'Drew Estate',
+  'java by drew estate': 'Drew Estate',
+  'tabak especial': 'Drew Estate',
+  'isla del sol': 'Drew Estate',
+  undercrown: 'Drew Estate',
+  'liga privada': 'Drew Estate',
+  'liga undercrown': 'Drew Estate',
+  'blackened by drew estate': 'Drew Estate',
+  'herrera esteli': 'Drew Estate',
+  'nica rustica': 'Drew Estate',
+  'chateau real': 'Drew Estate',
+  '601': 'Espinosa',
+  murcielago: 'Espinosa',
+  'charter oak': 'Foundation',
+  'the tabernacle': 'Foundation',
+  'the upsetters': 'Foundation',
+  'the wise man': 'Foundation',
+  'guardian of the farm': 'Aganorsa Leaf',
+  'casa fernandez': 'Aganorsa Leaf',
+  jfr: 'Aganorsa Leaf',
+  'casa magna': 'Quesada',
+  'vega magna': 'Quesada',
+  fonseca: 'Quesada',
+  avanti: 'Toscano',
+  toscanello: 'Toscano',
+  'flor de las antillas': 'My Father',
+  'jaime garcia': 'My Father',
+  excalibur: 'Hoyo de Monterrey',
+  'hoyo la amistad': 'Hoyo de Monterrey',
+  hondurenos: 'CLE',
+  'black works studio': 'Black Label Trading Co.',
+  'a flores': 'PDR',
+  joya: 'Joya de Nicaragua',
+  '1875 romeo y julieta': 'Romeo y Julieta',
+  "pirates gold": "Pirate's Gold",
+  'vega fina': 'VegaFina',
+  'don pepin': 'Don Pepin Garcia',
+  'la gloria': 'La Gloria Cubana',
+  'romeo y julieta 1875': 'Romeo y Julieta',
+};
+// Cain and Nub stay separate brands on purpose: Oliva splits are wanted, so
+// folding them into Oliva would collapse filters the user relies on.
+
+// The brands that appear in data-product-brand for mixed or non-cigar listings.
+// They are real directory entries, but they describe the packaging rather than
+// a house, so they are labelled for what they are instead of being folded.
+const NON_HOUSE_BRANDS = {
+  'cigar sampler': 'Cigar Samplers',
+  'cigar samplers': 'Cigar Samplers',
+  unknown: 'Unknown',
+};
+
+function createBrandIndex(entries) {
+  const byKey = new Map();
+  const bySlug = new Map();
+  const display = new Map();
+
+  for (const entry of entries || []) {
+    const name = entry && entry.name ? entry.name : '';
+    if (!name) continue;
+    byKey.set(brandKey(name), name);
+    const slug = entry.slug || brandSlug(name);
+    bySlug.set(slug, name);
+    display.set(name, name);
   }
 
-  // Re-map stored sub-brand names to their canonical group so purges, ignores,
-  // and unchecked boxes from a previous version keep working after the fold.
-  // Runs once here, after BRAND_FOLD is defined (state was loaded earlier).
-  function migrateStoredBrands() {
-    const foldList = (list) => {
-      if (!Array.isArray(list)) return;
-      const mapped = list.map(canonicalBrand).filter(Boolean);
-      list.length = 0;
-      for (const b of new Set(mapped)) list.push(b);
+  function resolve(raw) {
+    const cleaned = String(raw == null ? '' : raw).replace(/&amp;/g, '&').trim();
+    if (!cleaned) return 'Unknown';
+
+    const key = brandKey(cleaned);
+    if (NON_HOUSE_BRANDS[key]) return NON_HOUSE_BRANDS[key];
+
+    // An exact directory hit is the common case and needs no folding.
+    if (byKey.has(key)) return fold(byKey.get(key));
+
+    // The site sometimes publishes a slug form where we hold a display name.
+    const slug = brandSlug(cleaned);
+    if (bySlug.has(slug)) return fold(bySlug.get(slug));
+
+    // Unknown to the directory: still honour an alias, because the alias list is
+    // the authority on house relationships, then fall back to the site's casing.
+    return fold(cleaned);
+  }
+
+  function fold(name) {
+    const alias = BRAND_ALIASES[brandKey(name)];
+    if (!alias) return name;
+    const aliasKey = brandKey(alias);
+    // Prefer the directory's own spelling of the parent when it exists.
+    return byKey.get(aliasKey) || alias;
+  }
+
+  return {
+    size: byKey.size,
+    names: () => [...byKey.values()].sort((a, b) => a.localeCompare(b)),
+    resolve,
+    has: raw => byKey.has(brandKey(raw)) || bySlug.has(brandSlug(raw)),
+  };
+}
+
+  // ---- src/model/price.js ----
+// Price arithmetic and the deal-tier reader.
+//
+// Two price kinds exist now and they are not interchangeable:
+//   page  — what the listing shows.
+//   cart  — what CigarPage actually charges, which a server-side adjustment
+//           applies only after items are in the cart.
+// Nothing here invents a cart price. When the tier is unknown the answer is
+// "no tier", and the panel shows the page price.
+
+// The live feed states a quantity tier in the deal headline for a minority of
+// groups ("...price drops to $19.99 on 4+", "$15 each on 5+"). Flat prices and
+// "from $X" ranges are not tiers, and returning null for them is correct.
+function parseTierFromTitle(title) {
+  const text = String(title == null ? '' : title).replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  const money = '(\\$\\s?\\d+(?:[.,]\\d+)?)';
+  const qty = '(\\d+)';
+
+  const fixed = text.match(new RegExp(money + '\\s*(?:each|apiece|per)\\s*(?:on|at|for)?\\s*' + qty + '\\+', 'i'))
+    || text.match(new RegExp(money + '\\s*(?:each|apiece|per)?\\s*(?:on|at|for)\\s*' + qty + '\\s*\\+', 'i'));
+  if (fixed) {
+    return {
+      kind: 'fixed',
+      minQty: parseInt(fixed[2], 10),
+      unitPrice: parseFloat(fixed[1].replace(/[^0-9.]/g, '')),
+      evidence: fixed[0],
     };
-    foldList(state.purgedBrands);
-    foldList(state.ignoredBrands);
-    for (const tabId of Object.keys(state.unchecked || {})) {
-      foldList(state.unchecked[tabId]);
-    }
   }
 
-  // Fold any stored sub-brand names to their canonical groups, then persist the
-  // one-time result. Re-folding canonical names is a no-op, so this is safe to
-  // run every load.
-  migrateStoredBrands();
-  saveState();
+  const percent = text.match(new RegExp('(\\d+(?:\\.\\d+)?)\\s*%\\s*off[^0-9]{0,20}' + qty + '\\s*\\+', 'i'));
+  if (percent) {
+    return {
+      kind: 'percent',
+      minQty: parseInt(percent[2], 10),
+      percentOff: parseFloat(percent[1]),
+      evidence: percent[0],
+    };
+  }
 
-  // A brand group that acts as an "umbrella" over narrower groups. When both
-  // an umbrella name and its sub-line appear in one title, the more specific
-  // sub-line wins — so "Drew Estate Undercrown 10" groups as Undercrown, not
-  // as the umbrella Drew Estate.
-  const GROUP_PARENT = {
-    'Drew Estate (infused)': 'Drew Estate',
-    'Undercrown': 'Drew Estate',
-    'Liga Privada': 'Drew Estate',
+  return null;
+}
+
+// Stated tier applied to an item's page price. Only whole quantities at or
+// above the threshold qualify; below it the page price stands.
+function tierUnitPrice(tier, pagePrice, qty) {
+  if (!tier || !Number.isFinite(pagePrice)) return null;
+  if (!Number.isFinite(qty) || qty < tier.minQty) return null;
+  if (tier.kind === 'fixed') return tier.unitPrice;
+  if (tier.kind === 'percent') return roundMoney(pagePrice * (1 - tier.percentOff / 100));
+  return null;
+}
+
+function roundMoney(value) {
+  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+// Per-stick price from a pack price. Returns null rather than dividing by a
+// pack count the page did not state.
+function perStickPrice(packPrice, packSize) {
+  if (!Number.isFinite(packPrice) || !Number.isFinite(packSize) || packSize <= 0) return null;
+  return roundMoney(packPrice / packSize);
+}
+
+// The cart line that corresponds to a probe, matched on the normalised SKU so
+// a pack line is found even when the cart echoes a different name.
+function findCartLine(cart, sku, productId) {
+  const items = cart && cart.lineItems && cart.lineItems.physicalItems;
+  if (!Array.isArray(items)) return null;
+  const wanted = String(sku == null ? '' : sku).replace(/^_+/, '');
+  if (wanted) {
+    const bySku = items.find(item => String(item.sku || '').replace(/^_+/, '') === wanted);
+    if (bySku) return bySku;
+  }
+  if (productId != null) {
+    return items.find(item => String(item.productId) === String(productId)) || null;
+  }
+  return null;
+}
+
+// A cart probe is only believable when the cart still holds exactly the lines
+// that were put there. Extra lines mean someone else's cart, so the price is
+// not this item's price.
+function cartProbeIsTrustworthy(before, after) {
+  const count = cart => {
+    const items = cart && cart.lineItems && cart.lineItems.physicalItems;
+    return Array.isArray(items) ? items.length : 0;
   };
+  return count(after) > count(before);
+}
 
-  // Returns whether parentGroup is an umbrella (ancestor) of childGroup.
-  function isAncestorOf(parentGroup, childGroup) {
-    let cur = childGroup;
-    while (GROUP_PARENT[cur]) {
-      cur = GROUP_PARENT[cur];
-      if (cur === parentGroup) return true;
-    }
-    return false;
-  }
+  // ---- src/model/index.js ----
+// The enrichment index: the bridge between the two ID spaces.
+//
+// A category card identifies a parent product (data-product-id = SearchSpring
+// uid). A deal row identifies a pack (data-entity-id + data-member-price-sku).
+// Those two spaces never meet directly. SearchSpring's per-product variant list
+// is the join: it maps every pack SKU back to its parent product and therefore
+// to a brand.
+//
+// Unresolved IDs are recorded, never guessed. A product the index cannot place
+// keeps brand null so the panel can say so.
 
-  // Extra raw brand names to detect on the page beyond the regular brand
-  // names. These are alias/shorthand spellings that fold into a canonical
-  // brand above (e.g. bare "La Gloria" means La Gloria Cubana; "Isla Del Sol"
-  // is a Drew Estate infused line).
-  const BRAND_ALIASES = ['La Gloria', 'Isla Del Sol'];
+function createEnrichmentIndex() {
+  const productsById = new Map();
+  const productsBySku = new Map();
+  const variantsBySku = new Map();
+  const unresolved = new Set();
+  let complete = false;
+  let expected = 0;
 
-  // Longest brands first so compound names win over brands they contain
-  // (e.g. "Hoyo de Monterrey" before "Hoyo", "Don Pepin Garcia" before "Don").
-  // Aliases are appended last so a canonical match always wins when both hit
-  // (the canonical matcher is longer and runs first anyway).
-  const BRAND_MATCHERS = [
-    ...KNOWN_BRANDS
-      .sort((a, b) => nominalBrand(b).length - nominalBrand(a).length)
-      .map(brand => ({
-        raw: brand,
-        canonical: canonicalBrand(brand),
-        regex: buildBrandRegex(brand),
-      })),
-    ...BRAND_ALIASES.map(raw => ({
-      raw,
-      canonical: canonicalBrand(raw),
-      regex: buildBrandRegex(raw),
-    })),
-  ];
-
-  // Returns every raw brand name contained in the text, longest-first with
-  // subsumed names dropped. Callers fold these into canonical groups and then
-  // pick one primary brand.
-  function findBrandsInText(text) {
-    if (!text) return [];
-    const found = [];
-    for (const matcher of BRAND_MATCHERS) {
-      if (!matcher.regex.test(text)) continue;
-      const raw = matcher.raw;
-      // Skip a brand already covered by a matched brand name (a longer name,
-      // or the same name matched via an alias such as "La Gloria").
-      if (found.some(other => other.includes(raw))) continue;
-      found.push(raw);
-    }
-    return found;
-  }
-
-  // Fold raw brand names into distinct canonical groups in encounter order.
-  function canonicalizeBrands(rawList) {
-    const out = [];
-    for (const raw of rawList) {
-      const c = canonicalBrand(raw);
-      if (!out.includes(c)) out.push(c);
-    }
-    return out;
-  }
-
-  // Resolve a set of raw title matches to exactly one canonical brand. When the
-  // title has no brand at all, fall back to the description (a fallback, never
-  // an additional source), then to "Unknown". Among competing brands the most
-  // specific wins: umbrella groups are dropped when a sub-line is also named,
-  // and the longest raw name breaks any remaining tie.
-  function resolvePrimaryBrand(rawTitleMatches, rawDescMatches) {
-    const raws = rawTitleMatches.length ? rawTitleMatches : rawDescMatches;
-    if (raws.length === 0) return 'Unknown';
-
-    const entries = raws.map(raw => ({ raw, group: canonicalBrand(raw) }));
-
-    // Drop an umbrella group when a narrower sub-line is also present.
-    const survivors = entries.filter(e =>
-      !entries.some(o => o.group !== e.group && isAncestorOf(e.group, o.group)));
-
-    survivors.sort((a, b) => b.raw.length - a.raw.length);
-    return survivors[0].group;
-  }
-
-  function isBrandPurged(brand) {
-    return state.purgedBrands.includes(brand);
-  }
-
-  function isBrandIgnored(brand) {
-    return state.ignoredBrands.includes(brand);
-  }
-
-  // A brand lives in at most one of the two lists — the newest action wins.
-  function refreshAfterBrandChange() {
-    saveState();
-    exitPreview();
-    renderTab('brand');
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function purgeBrand(brand) {
-    state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
-    if (!isBrandPurged(brand)) state.purgedBrands.push(brand);
-    refreshAfterBrandChange();
-  }
-
-  function ignoreBrand(brand) {
-    state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
-    if (!isBrandIgnored(brand)) state.ignoredBrands.push(brand);
-    refreshAfterBrandChange();
-  }
-
-  function restoreBrand(brand) {
-    state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
-    state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
-    refreshAfterBrandChange();
-  }
-
-  function exitPreview() {
-    if (previewBrand === null) return;
-    previewBrand = null;
-    updatePanelPreviewUi();
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function startPreview(brand) {
-    previewBrand = brand;
-    updatePanelPreviewUi();
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function extractElementData(el) {
-    const data = {};
-    let name = '';
-
-    if (el.tagName === 'TR') {
-      const altName = el.querySelector('.cigar-alt-name');
-      name = altName ? altName.textContent.trim() : '';
-      const attrRows = el.querySelectorAll('.cigar-attr-row');
-      for (const attrRow of attrRows) {
-        const label = attrRow.querySelector('.cigar-attr-label');
-        if (!label) continue;
-        const labelText = label.textContent.trim();
-        const valueEl = attrRow.querySelector('.cigar-attr-value');
-        switch (labelText) {
-          case 'Size':
-            if (valueEl) {
-              const raw = valueEl.textContent.trim();
-              const lenMatch = raw.match(/([\d.]+)"/);
-              if (lenMatch) data.sizeLength = parseFloat(lenMatch[1]);
-              const gaugeMatch = raw.match(/x\s*(\d+)\s*\)/);
-              if (gaugeMatch) data.sizeGauge = parseInt(gaugeMatch[1], 10);
-            }
-            break;
-          case 'Pack':
-            if (valueEl) data.pack = normalizePack(valueEl.textContent);
-            break;
-        }
-      }
-      data.soldOut = el.querySelector('p.availability.out-of-stock') !== null;
-    } else {
-      // Grouped deal item (div.default-item) loaded by GroupedLoader AJAX.
-      const nameEl = el.querySelector('.item-name');
-      name = nameEl ? nameEl.textContent.trim() : '';
-      const sizeMatch = name.match(/\((\d+(?:\.\d+)?)"\s*x\s*(\d+)\)/);
-      if (sizeMatch) {
-        data.sizeLength = parseFloat(sizeMatch[1]);
-        data.sizeGauge = parseInt(sizeMatch[2], 10);
-      }
-      data.pack = derivePackFromName(name);
-      data.soldOut = /out of stock/i.test(el.textContent);
-    }
-
-    data.name = name;
-
-    const priceSpan = el.querySelector('span.price');
-    if (priceSpan) {
-      const match = priceSpan.textContent.match(/\$([\d.]+)/);
-      if (match) data.price = parseFloat(match[1]);
-    }
-
-    // Brand resolution. The title is the source of truth: if it names any
-    // brand, we use it and never dig into the description. The description is
-    // a fallback only, for products whose title carries no brand.
-    const titleRaws = findBrandsInText(name);
-    const popover = el.querySelector('.popoverBtn[data-content]');
-    const descRaws = popover
-      ? findBrandsInText(decodeHtml(popover.getAttribute('data-content') || ''))
-      : [];
-
-    // primaryBrand: exactly one group per product, for grouping/filtering/
-    // sorting/counts. Resolved from the title first, description as fallback.
-    data.primaryBrand = resolvePrimaryBrand(titleRaws, descRaws);
-
-    // brands: the folded brands for purge/ignore rules, which stay bundle-aware
-    // so a mixed sampler is still caught when any of its brands is purged.
-    data.brands = canonicalizeBrands(
-      Array.from(new Set([...titleRaws, ...descRaws]))
-    );
-    // The product's assigned group must always be in its brand list, otherwise
-    // purging the group it belongs to would fail to hide it (brands can end up
-    // empty/Unknown on an AJAX rescan even when a title brand resolved).
-    if (!data.brands.includes(data.primaryBrand)) data.brands.push(data.primaryBrand);
-    if (data.brands.length === 0) data.brands = ['Unknown'];
-    return data;
-  }
-
-  function getProductRowEntries() {
-    const entries = [];
-    for (const tr of document.querySelectorAll('table.cigar-grid tbody tr')) {
-      entries.push({ el: tr, hideTarget: tr });
-    }
-    for (const item of document.querySelectorAll('#grouped-items-container .default-item')) {
-      if (item.closest('.remove')) continue;
-      entries.push({ el: item, hideTarget: item.closest('[class*="col-"]') || item });
-    }
-    return entries;
-  }
-
-  function extractRowData() {
-    rowData.clear();
-    const rangeStats = new Map(RANGE_CONFIG.map(config => [config.id, {
-      min: Infinity,
-      max: -Infinity,
-    }]));
-    for (const entry of getProductRowEntries()) {
-      const data = extractElementData(entry.el);
-      for (const config of RANGE_CONFIG) {
-        const value = data[config.dataKey];
-        if (!Number.isFinite(value)) continue;
-        const stats = rangeStats.get(config.id);
-        if (value < stats.min) stats.min = value;
-        if (value > stats.max) stats.max = value;
-      }
-      rowData.set(entry.el, {
-        data,
-        hideTarget: entry.hideTarget,
+  // Accepts either a raw SearchSpring hit or an already-normalised product, so
+  // a cached index round-trips without being parsed twice.
+  function addHit(hit) {
+    const product = hit && hit.variants && hit.layout === undefined && hit.productId !== undefined && hit.categories
+      ? hit
+      : parseSearchSpringHit(hit);
+    if (!product || !product.productId) return false;
+    productsById.set(product.productId, product);
+    const parentSku = String(product.sku || '').replace(/^_+/, '');
+    if (parentSku) productsBySku.set(parentSku, product);
+    for (const variant of product.variants || []) {
+      if (!variant.sku) continue;
+      variantsBySku.set(variant.sku, {
+        productId: product.productId,
+        brand: product.brand,
+        name: product.name,
+        price: variant.price,
+        msrp: variant.msrp,
+        quantity: variant.quantity,
+        available: variant.available,
+        optionId: variant.optionId,
+        optionValue: variant.optionValue,
+        optionLabel: variant.optionLabel,
       });
-    }
-    for (const config of RANGE_CONFIG) {
-      const stats = rangeStats.get(config.id);
-      state[config.minKey] = stats.min !== Infinity
-        ? roundRangeValue(stats.min, config.step, 'down')
-        : null;
-      state[config.maxKey] = stats.max !== -Infinity
-        ? roundRangeValue(stats.max, config.step, 'up')
-        : null;
-    }
-    saveState();
-    return rowData.size > 0;
-  }
-
-  function roundRangeValue(value, step, direction) {
-    const quotient = value / step;
-    const epsilon = 1e-9;
-    const rounded = direction === 'down'
-      ? Math.floor(quotient + epsilon)
-      : Math.ceil(quotient - epsilon);
-    return Number((rounded * step).toFixed(10));
-  }
-
-  function getUniqueValues(tabId) {
-    const values = new Set();
-    for (const [, entry] of rowData) {
-      if (tabId === 'brand') {
-        // Each product belongs to exactly one brand group.
-        values.add(entry.data.primaryBrand);
-        continue;
-      }
-      const v = entry.data[tabId];
-      if (v !== undefined && v !== null && v !== '') values.add(v);
-    }
-    const sorted = [...values].sort((a, b) => String(a).localeCompare(String(b)));
-    return sorted;
-  }
-
-  function isTabValueUnchecked(tabId, data) {
-    const unchecked = state.unchecked[tabId];
-    if (!unchecked || unchecked.length === 0) return false;
-    if (tabId === 'brand') {
-      // A product lives in exactly one brand group; it hides only when that
-      // group is unchecked.
-      return unchecked.includes(data.primaryBrand);
-    }
-    const rowVal = data[tabId];
-    if (rowVal === undefined || rowVal === null || rowVal === '') return false;
-    return unchecked.includes(rowVal);
-  }
-
-  // skipTabId lets count queries exclude one tab's own filter so its
-  // checkboxes don't zero out their own counts.
-  function rowPassesFilters(data, skipTabId) {
-    if (!state.filtersEnabled) return true;
-    // Preview focuses a single brand group (the one the product belongs to).
-    if (previewBrand !== null && data.primaryBrand !== previewBrand) return false;
-    if (previewBrand === null && state.hideSoldOut && data.soldOut) return false;
-    // Purged: any match hides the product, even in mixed-brand bundles.
-    if (data.brands.some(brand => isBrandPurged(brand))) return false;
-    // Ignored: only products made up exclusively of ignored brands are hidden.
-    if (data.brands.length > 0 && data.brands.every(brand => isBrandIgnored(brand))) return false;
-
-    for (const config of RANGE_CONFIG) {
-      const range = state[config.stateKey];
-      const value = data[config.dataKey];
-      if (!Number.isFinite(value)) continue;
-      if (range.min !== null && value < range.min) return false;
-      if (range.max !== null && value > range.max) return false;
-    }
-
-    for (const tab of CHECKBOX_TABS) {
-      if (tab.id === skipTabId) continue;
-      if (isTabValueUnchecked(tab.id, data)) return false;
     }
     return true;
   }
 
-  function isRowFilteredOut(entry) {
-    if (!entry) return false;
-    return !rowPassesFilters(entry.data, null);
-  }
+  // A product row on any layout, resolved to a brand. `by` states what the
+  // lookup used, so the panel can distinguish "site told us" from "index says".
+  function resolve(row) {
+    if (!row) return { brand: null, sku: null, source: 'none' };
 
-  function applyFilters() {
-    for (const [, entry] of rowData) {
-      const hide = isRowFilteredOut(entry);
-      // Details live inside the row, so hiding the row hides them too.
-      entry.hideTarget.style.display = hide ? 'none' : '';
+    if (row.brand) {
+      return { brand: row.brand, sku: row.sku || null, source: 'dom' };
     }
-    // Re-measure injected details now that rows' visibility changed; hidden
-    // rows were skipped during injection, and rows becoming visible need their
-    // overlay width/top (re)computed.
-    relayoutInjectedDetails();
-  }
 
-  function getSortGroups() {
-    // Group movable nodes by their parent so multiple tables/containers
-    // on one page are each sorted among themselves.
-    const groups = new Map();
-    for (const [el, entry] of rowData) {
-      // Details live inside the row, so they move with it as a single node.
-      const nodes = [entry.hideTarget];
-      const parent = entry.hideTarget.parentNode;
-      if (!parent) continue;
-      if (!groups.has(parent)) groups.set(parent, []);
-      groups.get(parent).push({
-        nodes,
-        brand: String(entry.data.primaryBrand || '').toLowerCase(),
-        name: String(entry.data.name || '').toLowerCase(),
-      });
+    const rawSku = String(row.sku == null ? '' : row.sku).replace(/^_+/, '');
+    if (rawSku) {
+      const variant = variantsBySku.get(rawSku);
+      if (variant) return { brand: variant.brand, sku: rawSku, source: 'variant' };
+      const product = productsBySku.get(rawSku);
+      if (product) return { brand: product.brand, sku: rawSku, source: 'product' };
+      unresolved.add('sku:' + rawSku);
+      return { brand: null, sku: rawSku, source: 'unresolved' };
     }
-    return groups;
-  }
 
-  function sortRowsByBrand() {
-    const groups = getSortGroups();
-    if (alphabeticalOrder === null) {
-      alphabeticalOrder = [];
-      for (const [, list] of groups) {
-        for (const g of list) alphabeticalOrder.push(g.nodes);
-      }
+    const id = row.productId == null ? '' : String(row.productId);
+    if (id) {
+      const product = productsById.get(id);
+      if (product) return { brand: product.brand, sku: product.sku || null, source: 'uid' };
+      unresolved.add('id:' + id);
+      return { brand: null, sku: null, source: 'unresolved' };
     }
-    for (const [parent, list] of groups) {
-      list.sort((a, b) =>
-        a.brand.localeCompare(b.brand) || a.name.localeCompare(b.name));
-      for (const g of list) {
-        for (const node of g.nodes) parent.appendChild(node);
-      }
-    }
+
+    unresolved.add('row:unknown');
+    return { brand: null, sku: null, source: 'unresolved' };
   }
 
-  function restoreRowOrder() {
-    if (alphabeticalOrder === null) return;
-    for (const nodes of alphabeticalOrder) {
-      const parent = nodes[0] && nodes[0].parentNode;
-      if (!parent) continue;
-      for (const node of nodes) parent.appendChild(node);
-    }
-    alphabeticalOrder = null;
+  // The pack-level option list for a parent product, used when a category card
+  // is expanded into its variants.
+  function variantsFor(productId) {
+    const product = productsById.get(String(productId));
+    return product ? product.variants : [];
   }
 
-  function refreshSorting() {
-    // Keep newly loaded/rescanned rows in sorted order.
-    if (alphabeticalOrder !== null) sortRowsByBrand();
-  }
-
-  function rowHasValue(tabId, data, value) {
-    if (tabId === 'brand') return data.primaryBrand === value;
-    return data[tabId] === value;
-  }
-
-  // A checkbox row shows "visible/total": how many items with this value are
-  // currently visible (after all filtering) versus how many there are before any
-  // filtering. total ignores filters entirely, so it never drops to 0, and the
-  // visible side reflects real visibility so zero-visible rows can gray out.
-  function getCountsFor(tabId, value) {
-    let visible = 0;
-    let total = 0;
-    for (const [, entry] of rowData) {
-      if (!rowHasValue(tabId, entry.data, value)) continue;
-      total++;
-      if (rowPassesFilters(entry.data, null)) visible++;
-    }
-    return { visible, total };
-  }
-
-  function updateAllCheckboxCounts() {
-    if (!panel || !panel.parentNode) return;
-    // The per-tab bar counts (visible/total) apply to every tab.
-    updateTabCounts();
-    const activeTabId = state.activeTab;
-    const activeTab = TAB_CONFIG.find(tab => tab.id === activeTabId);
-    if (!activeTab || activeTab.type !== 'checkbox') return;
-    const tabBody = tabContents[activeTabId];
-    if (!tabBody) return;
-    const checkboxes = tabBody.querySelectorAll('input[type="checkbox"]');
-    for (const cb of checkboxes) {
-      const rawValue = cb.dataset.rawValue;
-      const counts = getCountsFor(activeTabId, rawValue);
-      const item = cb.closest('.cp-checkbox-item');
-      if (item) item.classList.toggle('cp-zero-visible', counts.visible === 0);
-      const countSpan = cb.parentElement.querySelector('.filter-count');
-      if (countSpan) countSpan.textContent = counts.visible + '/' + counts.total;
-    }
-  }
-
-  // =========================================================================
-  // Decoded secret-sale prices
-  // -------------------------------------------------------------------------
-  // CigarPage's "secret sales" only reveal the real discount in the cart. The
-  // decoded/ folder in the userscript's GitHub repo holds per-page files with
-  // manually verified cart prices (see the decode-cigarpage-sale skill). This
-  // module fetches the manifest, finds the file matching the current page, and
-  // swaps listed prices for the real ones on demand: the original price is
-  // struck through and the cart price is shown bold purple.
-  // =========================================================================
-
-  const DECODED_BASE_KEY = 'cigarpage-decoded-base';
-  // Production source: decoded/ on the repo's main branch. For local testing
-  // run `node tests/dev/serve-decoded.cjs` and set localStorage key
-  // 'cigarpage-decoded-base' to e.g. 'http://127.0.0.1:8123/decoded'.
-  const DECODED_BASE = 'https://raw.githubusercontent.com/shmshka/cigarpage-multifilter-userscript/main/decoded';
-
-  const decodedState = {
-    status: 'idle', // idle | loading | none | ready | error
-    entries: [],
-    active: false,
-    error: null,
+  return {
+    addHit,
+    resolve,
+    variantsFor,
+    get size() { return productsById.size; },
+    get variantSize() { return variantsBySku.size; },
+    get unresolved() { return [...unresolved]; },
+    get complete() { return complete; },
+    get expected() { return expected; },
+    markStarted(count) { expected = Number(count) || 0; },
+    markComplete() { complete = true; },
   };
-  let decodedButtonEl = null;
+}
 
-  function getDecodedBase() {
+// The catalogue is 2,537 parents at 100 per page. Fetching it is 26 requests, so
+// the loader is explicit about progress and about shortfall: a partial index is
+// usable but must be reported, never presented as complete.
+async function loadCatalogue(index, options) {
+  const opts = options || {};
+  const origin = opts.origin || 'https://h6158n.a.searchspring.io';
+  const siteId = opts.siteId || 'h6158n';
+  const perPage = 100;
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const pause = Number(opts.pauseMs) >= 0 ? Number(opts.pauseMs) : 120;
+
+  const url = page => origin + '/api/search/search.json?siteId=' + encodeURIComponent(siteId)
+    + '&resultsFormat=native&resultsPerPage=' + perPage + '&page=' + page;
+
+  const first = await fetchJson(url(1));
+  if (!first || !first.pagination) throw new Error('catalogue: unexpected response');
+  index.markStarted(first.pagination.totalResults);
+
+  let fetched = 0;
+  const onHit = typeof opts.onHit === 'function' ? opts.onHit : null;
+  const consume = payload => {
+    const results = Array.isArray(payload.results) ? payload.results : [];
+    for (const hit of results) {
+      const product = parseSearchSpringHit(hit);
+      if (index.addHit(product)) {
+        fetched++;
+        if (onHit) onHit(product);
+      }
+    }
+    return results.length;
+  };
+
+  let pageSize = consume(first);
+  if (onProgress) onProgress(fetched, first.pagination.totalResults);
+
+  const totalPages = Math.max(1, Math.ceil(Number(first.pagination.totalResults) / perPage));
+  for (let page = 2; page <= totalPages; page++) {
+    if (pause) await delay(pause);
+    let payload;
     try {
-      const override = localStorage.getItem(DECODED_BASE_KEY);
-      if (override) return override.replace(/\/+$/, '');
-    } catch (_) {}
-    return DECODED_BASE;
+      payload = await fetchJson(url(page));
+    } catch (err) {
+      // One failed page leaves a hole; stop rather than pretend the rest covers.
+      throw new Error('catalogue: page ' + page + ' failed: ' + (err && err.message ? err.message : err));
+    }
+    pageSize = consume(payload);
+    if (onProgress) onProgress(fetched, first.pagination.totalResults);
+    if (pageSize === 0) break;
   }
 
-  // The manifest key is the page URL's last path segment, e.g.
-  // "redux-on-fiver-saleacious.html".
-  function currentPageSlug() {
-    const parts = location.pathname.split('/').filter(Boolean);
-    if (parts.length === 0) return '';
-    try {
-      return decodeURIComponent(parts[parts.length - 1]);
-    } catch (_) {
-      return parts[parts.length - 1];
+  index.markComplete();
+  return { fetched, expected: Number(first.pagination.totalResults), complete: fetched >= Number(first.pagination.totalResults) };
+}
+
+async function fetchJson(url) {
+  const response = await fetch(url, { credentials: 'omit', headers: { Accept: 'application/json' }, cache: 'no-store' });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+  // ---- src/adapters/dealList.js ----
+// Deal page, list layout: tr.deals-card rows inside #grouped-list.
+function createDealListAdapter() {
+  return {
+    layout: 'deal-list',
+    // The only table on a deal page is #grouped-list, so scoping to it keeps
+    // this from picking up unrelated rows.
+    rows() {
+      return Array.from(document.querySelectorAll('#grouped-list tr.deals-card'));
+    },
+    parse(row) {
+      return parseDealRow(row);
+    },
+    hideTargetFor(row) {
+      return row;
+    },
+    // The deals feed states this group's exact product count, so a complete
+    // listing is verifiable instead of guessed from scroll timing.
+    expectedCount(group) {
+      return group && Array.isArray(group.products) ? group.products.length : null;
+    },
+  };
+}
+
+  // ---- src/adapters/dealGrid.js ----
+// Deal page, grid layout: article.card[data-member-price-sku].
+//
+// This layout publishes no stock state, so inStock stays null and the panel
+// shows "unknown" rather than assuming availability.
+function createDealGridAdapter() {
+  return {
+    layout: 'deal-grid',
+    rows() {
+      return Array.from(document.querySelectorAll('article.card[data-member-price-sku]'));
+    },
+    parse(card) {
+      return parseDealCard(card);
+    },
+    hideTargetFor(card) {
+      // Cards sit in a grid column; hiding the card alone leaves a hole.
+      return card.closest('[class*="col-"]') || card;
+    },
+    expectedCount(group) {
+      return group && Array.isArray(group.products) ? group.products.length : null;
+    },
+  };
+}
+
+  // ---- src/adapters/categoryListing.js ----
+// Category listing: article.card[data-product-id], infinite scroll, no brand,
+// no SKU, no stock, no total count. Everything the filters need comes from the
+// enrichment index, which is why the panel can run here at all.
+function createCategoryAdapter() {
+  return {
+    layout: 'category',
+    rows() {
+      return Array.from(document.querySelectorAll('article.card[data-product-id]'));
+    },
+    parse(card) {
+      return parseCategoryCard(card);
+    },
+    hideTargetFor(card) {
+      return card.closest('[class*="col-"]') || card;
+    },
+    // No published total: only scroll exhaustion is available, and this page has
+    // no end, so the adapter never claims completeness.
+    expectedCount() {
+      return null;
+    },
+  };
+}
+
+  // ---- src/adapters/detect.js ----
+// Layout detection and the shared infinite-scroll machinery.
+//
+// Detection is by selector, never by URL: CigarPage serves deal pages from
+// extensionless paths and category pages from several nested shapes.
+
+// Exactly one adapter matches a page, or none. Deal layouts are tested first
+// because a deal-grid card also satisfies the category card's selector shape.
+function detectPage(doc) {
+  const d = doc || document;
+  if (d.querySelector('#grouped-list tr.deals-card')) return createDealListAdapter();
+  if (d.querySelector('article.card[data-member-price-sku]')) return createDealGridAdapter();
+  if (d.querySelector('article.card[data-product-id]')) return createCategoryAdapter();
+  return null;
+}
+
+// One observer for every layout. Infinite scroll is the only loading mechanism
+// left on the site, so this replaces the old per-page polling.
+//
+// The callback fires only for genuinely new rows. Re-appending a tracked row
+// during sorting also appears as an addition, and treating that as "new" is the
+// infinite sort loop the previous version had to work around.
+function observeNewRows(adapter, isTracked, onNewRows) {
+  let scheduled = null;
+  const schedule = () => {
+    if (scheduled !== null) return;
+    scheduled = setTimeout(() => {
+      scheduled = null;
+      const fresh = adapter.rows().filter(row => !isTracked(row));
+      if (fresh.length) onNewRows(fresh);
+    }, 120);
+  };
+
+  const observer = new MutationObserver(mutations => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (adapter.rows().indexOf(node) !== -1) { schedule(); return; }
+        if (node.querySelector && node.querySelector('tr.deals-card, article.card')) { schedule(); return; }
+      }
+    }
+  });
+
+  observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  return {
+    disconnect() {
+      if (scheduled !== null) { clearTimeout(scheduled); scheduled = null; }
+      observer.disconnect();
+    },
+  };
+}
+
+// Scroll until the page stops producing new rows. On a deal page the group feed
+// states an exact product count, so "complete" is a fact rather than a guess; on
+// a category page there is no end and the caller caps instead.
+async function scrollUntilComplete(adapter, expectedCount, options) {
+  const opts = options || {};
+  const maxScrolls = Number(opts.maxScrolls) > 0 ? Number(opts.maxScrolls) : 60;
+  const quiet = Number(opts.quietScrolls) > 0 ? Number(opts.quietScrolls) : 2;
+  const pause = Number(opts.pauseMs) > 0 ? Number(opts.pauseMs) : 700;
+  let lastCount = adapter.rows().length;
+  let quietRuns = 0;
+
+  for (let i = 0; i < maxScrolls; i++) {
+    if (expectedCount != null && adapter.rows().length >= expectedCount) break;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise(resolve => setTimeout(resolve, pause));
+    const count = adapter.rows().length;
+    if (count === lastCount) {
+      quietRuns++;
+      if (quietRuns >= quiet) break;
+    } else {
+      quietRuns = 0;
+      lastCount = count;
     }
   }
 
-  function requestText(url) {
-    return fetch(url, { cache: 'no-store' }).then(response => {
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      return response.text();
-    });
+  const total = adapter.rows().length;
+  return {
+    total,
+    expected: expectedCount,
+    complete: expectedCount == null ? null : total >= expectedCount,
+  };
+}
+
+  // ---- src/cart.js ----
+// Cart access and price probing.
+//
+// CigarPage's cart is a BigCommerce Storefront cart with one wrinkle that shapes
+// this whole file: the cart does not charge the tier price until a separate
+// deal service is told to adjust it. A line can sit at $25 while the deal says
+// $19.99 on 4+, and only POST …/pub/cart/{id}/adjust moves it.
+//
+// Rules this file exists to enforce:
+//   - A cart price is never inferred from a page price.
+//   - The session cart is reused, never recreated (creation fails once one
+//     exists).
+//   - A probe leaves the cart exactly as it found it.
+//   - No checkout, ever.
+
+const CART_API = '/api/storefront';
+const DEALS_BASE = 'https://deals.brandshopper.com';
+const DEALS_ID = '2-1';
+
+function cartHeaders(extra) {
+  return Object.assign({ Accept: 'application/json' }, extra || {});
+}
+
+async function readCart() {
+  const response = await fetch(CART_API + '/cart', { headers: cartHeaders(), cache: 'no-store' });
+  if (!response.ok) throw new Error('cart read failed: HTTP ' + response.status);
+  const body = await response.json();
+  // The endpoint returns [] when the session has no cart yet.
+  return Array.isArray(body) ? (body[0] || null) : (body || null);
+}
+
+// A fresh session has no cart at all. `POST /carts` is unreliable here (the
+// storefront rejects it with 422 when a session cart already exists, and has
+// been seen to reject it on a clean session too), so the probe primes the cart
+// through the storefront's own add endpoint, which is what a real click does.
+async function ensureCartFor(productId) {
+  const existing = await readCart();
+  if (existing) return existing;
+
+  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId), {
+    credentials: 'same-origin',
+    redirect: 'follow',
+  });
+  if (!response.ok) throw new Error('cart prime failed: HTTP ' + response.status);
+
+  const primed = await readCart();
+  if (!primed) throw new Error('cart prime produced no cart');
+  return primed;
+}
+
+function cartLines(cart) {
+  const items = cart && cart.lineItems && cart.lineItems.physicalItems;
+  return Array.isArray(items) ? items : [];
+}
+
+async function addLine(cartId, line) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items', {
+    method: 'POST',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lineItems: [line] }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    throw new Error(detail);
+  }
+  return body;
+}
+
+async function removeLine(cartId, itemId) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
+    method: 'DELETE',
+    headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
+  });
+  if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
+  return true;
+}
+
+// Asks the deal service to re-price the cart. This is the only call that turns a
+// list price into a real cart price, and it is idempotent per cart state.
+async function adjustCart(cartId) {
+  const response = await fetch(DEALS_BASE + '/pub/cart/' + encodeURIComponent(cartId) + '/adjust', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!response.ok) throw new Error('cart adjust failed: HTTP ' + response.status);
+  return response.json().catch(() => null);
+}
+
+async function readDealGroups() {
+  const response = await fetch(DEALS_BASE + '/pub/deals/' + DEALS_ID, {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('deals feed failed: HTTP ' + response.status);
+  const body = await response.json();
+  return Array.isArray(body && body.data) ? body.data.map(parseDealGroup).filter(Boolean) : [];
+}
+
+// The group whose page is currently open, matched on the slug in the page URL.
+// Extensionless deal paths are the only ones the feed names.
+function currentDealGroup(groups) {
+  const segments = location.pathname.split('/').filter(Boolean);
+  if (!segments.length) return null;
+  const slug = segments[segments.length - 1].replace(/\.html$/i, '');
+  const direct = groups.find(group => group.groupName === slug);
+  if (direct) return direct;
+  // Deal pages also appear under /deals/<slug> and /deals/<slug>/.
+  return groups.find(group => segments.indexOf(group.groupName) !== -1) || null;
+}
+
+// Measure what the cart actually charges for one pack at one quantity.
+//
+// The cart is snapshotted first and any pre-existing lines are left untouched;
+// the probe adds one line, adjusts, reads it, and removes only its own line.
+// The result is always a measured number or an explicit failure.
+async function probeCartPrice(request) {
+  const result = {
+    ok: false,
+    productId: request.productId == null ? null : String(request.productId),
+    sku: request.sku || '',
+    qty: Number(request.qty) || 1,
+    pagePrice: Number(request.pagePrice),
+    unitPrice: null,
+    lineTotal: null,
+    cartAmount: null,
+    error: null,
+    adjustment: null,
+  };
+
+  let cart;
+  try {
+    cart = await ensureCartFor(request.productId);
+  } catch (err) {
+    result.error = 'cart-unavailable: ' + (err && err.message ? err.message : err);
+    return result;
+  }
+  if (!cart || !cart.id) {
+    result.error = 'no-cart';
+    return result;
+  }
+  const cartId = cart.id;
+  const before = cartLines(cart);
+
+  const line = { quantity: result.qty, productId: Number(request.productId) };
+  // Variant selection is mandatory for products with options; passing it
+  // through is what lets a category card be priced at all.
+  if (Array.isArray(request.optionSelections) && request.optionSelections.length) {
+    line.optionSelections = request.optionSelections;
   }
 
-  function decodedEntryMatches(entry, slugLower) {
-    if (String(entry.page || '').toLowerCase() === slugLower) return true;
-    if (String(entry.file || '').toLowerCase() === slugLower + '.txt') return true;
-    if (entry.url) {
+  let added = null;
+  try {
+    await addLine(cartId, line);
+  } catch (err) {
+    result.error = 'add-failed: ' + (err && err.message ? err.message : err);
+    return result;
+  }
+
+  try {
+    cart = await readCart();
+    // The storefront updates the cart asynchronously after accepting an add, so
+    // poll briefly rather than trusting the first read.
+    let after = cartLines(cart);
+    for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
+      await delay(250);
+      cart = await readCart();
+      after = cartLines(cart);
+    }
+
+    added = findCartLine(cart, result.sku, result.productId);
+    if (!added) {
+      result.error = 'line-not-added';
+      return result;
+    }
+
+    await adjustCart(cartId);
+
+    cart = await readCart();
+    const priced = findCartLine(cart, result.sku, result.productId);
+    if (!priced) {
+      result.error = 'line-vanished-after-adjust';
+      return result;
+    }
+    result.unitPrice = priced.salePrice;
+    result.lineTotal = priced.salePrice * priced.quantity;
+    result.cartAmount = cart.cartAmount;
+    result.adjustment = cart.discountAmount;
+    result.ok = Number.isFinite(priced.salePrice);
+  } finally {
+    // Removing only our own line keeps the cart exactly as found. Failure here
+    // is reported, never silently swallowed: a stuck line would corrupt the
+    // next measurement.
+    if (added) {
       try {
-        const parts = new URL(entry.url).pathname.split('/').filter(Boolean);
-        const last = parts.length ? decodeURIComponent(parts[parts.length - 1]) : '';
-        return last.toLowerCase() === slugLower;
-      } catch (_) {}
-    }
-    return false;
-  }
-
-  function parseMoneyCell(value) {
-    const match = String(value == null ? '' : value).replace(/,/g, '').match(/-?\d+(\.\d+)?/);
-    return match ? parseFloat(match[0]) : NaN;
-  }
-
-  // The decoded file is tab-delimited: name, pack, page price, discount %,
-  // cart price. The writer pads cells with spaces before each tab, so cells
-  // are trimmed after splitting.
-  function parseDecodedFile(text) {
-    const entries = [];
-    for (const rawLine of text.split('\n')) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      if (line.startsWith('#')) continue;
-      const cells = line.split('\t').map(cell => cell.trim());
-      if (cells.length < 5) continue;
-      const name = cells[0];
-      const cartPrice = parseMoneyCell(cells[4]);
-      if (!name || !Number.isFinite(cartPrice)) continue;
-      entries.push({
-        name,
-        pack: cells[1] === '-' ? '' : cells[1],
-        pagePrice: parseMoneyCell(cells[2]),
-        discount: parseMoneyCell(cells[3]),
-        cartPrice,
-      });
-    }
-    return entries;
-  }
-
-  async function loadDecodedPrices() {
-    const slug = currentPageSlug();
-    if (!slug) return;
-    decodedState.status = 'loading';
-    decodedState.error = null;
-    renderDecodedUi();
-    const base = getDecodedBase();
-    const manifestUrl = base + '/index.json?v=' + Date.now();
-    try {
-      const manifestText = await requestText(manifestUrl);
-      const manifest = JSON.parse(manifestText);
-      const files = Array.isArray(manifest.files) ? manifest.files : [];
-      const slugLower = slug.toLowerCase();
-      const entry = files.find(item => decodedEntryMatches(item, slugLower));
-      if (!entry) {
-        decodedState.status = 'none';
-        renderDecodedUi();
-        return;
-      }
-      const fileText = await requestText(base + '/' + entry.file + '?v=' + Date.now());
-      decodedState.entries = parseDecodedFile(fileText);
-      decodedState.status = decodedState.entries.length ? 'ready' : 'none';
-    } catch (error) {
-      decodedState.status = 'error';
-      decodedState.error = String((error && error.message) || error);
-      console.log('[CigarPage Filter] decoded prices unavailable:', decodedState.error, manifestUrl);
-    }
-    renderDecodedUi();
-    if (decodedState.active) applyDecodedPrices();
-  }
-
-  // Loose comparison key: case, punctuation, and curly quotes/dashes folded
-  // away so page titles and file names match despite typographic differences.
-  function normalizeMatchText(value) {
-    return String(value == null ? '' : value)
-      .toLowerCase()
-      .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
-      .replace(/[\u201C\u201D]/g, '"')
-      .replace(/[\u2010-\u2015]/g, '-')
-      .replace(/[^a-z0-9 ]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  // The page side stores packs through normalizePack() already, so the file
-  // side goes through it too before comparing.
-  function decodedPackKey(rawPack) {
-    const normalized = normalizePack(rawPack);
-    return normalized == null ? '' : normalized;
-  }
-
-  function buildDecodedMap() {
-    const map = new Map();
-    for (const entry of decodedState.entries) {
-      const key = normalizeMatchText(entry.name);
-      if (!key) continue;
-      if (!map.has(key)) map.set(key, []);
-      map.get(key).push(entry);
-    }
-    return map;
-  }
-
-  // Returns the decoded entry for a page row, or null. Name is required; pack
-  // must match when both sides have one, so the same cigar in two pack sizes
-  // cannot be confused.
-  function findDecodedEntry(map, data) {
-    const key = normalizeMatchText(data.name);
-    if (!key) return null;
-    const candidates = map.get(key);
-    if (!candidates || candidates.length === 0) return null;
-    const pagePack = data.pack == null ? '' : String(data.pack);
-    for (const candidate of candidates) {
-      const filePack = decodedPackKey(candidate.pack);
-      if (!filePack || !pagePack || filePack === pagePack) return candidate;
-    }
-    return null;
-  }
-
-  function removeDecodedPrices() {
-    for (const node of document.querySelectorAll('.cp-decoded-price')) node.remove();
-    for (const node of document.querySelectorAll('.cp-price-original')) {
-      node.classList.remove('cp-price-original');
-    }
-  }
-
-  function applyDecodedPrices() {
-    removeDecodedPrices();
-    if (!decodedState.entries.length || rowData.size === 0) {
-      renderDecodedUi();
-      return;
-    }
-    const map = buildDecodedMap();
-    for (const [el, entry] of rowData) {
-      const found = findDecodedEntry(map, entry.data);
-      if (!found) continue;
-      const livePrice = entry.data.price;
-      // A decoded row whose recorded page price no longer matches the live
-      // page is stale (the sale changed); leave that row alone.
-      if (Number.isFinite(livePrice) && Number.isFinite(found.pagePrice) &&
-          Math.abs(livePrice - found.pagePrice) > 0.01) {
-        continue;
-      }
-      for (const priceNode of el.querySelectorAll('span.price')) {
-        if (!priceNode.parentNode) continue;
-        priceNode.classList.add('cp-price-original');
-        const decodedPrice = document.createElement('span');
-        decodedPrice.className = 'cp-decoded-price';
-        decodedPrice.textContent = '$' + found.cartPrice.toFixed(2);
-        decodedPrice.title = (Number.isFinite(found.discount) ? found.discount.toFixed(1) + '% off' : '') ||
-          'cart price';
-        priceNode.parentNode.insertBefore(decodedPrice, priceNode.nextSibling);
+        await removeLine(cartId, added.id);
+      } catch (err) {
+        result.error = result.error || 'remove-failed: ' + (err && err.message ? err.message : err);
       }
     }
-    renderDecodedUi();
   }
 
-  function toggleDecodedPrices() {
-    if (decodedState.status !== 'ready') return;
-    decodedState.active = !decodedState.active;
-    if (decodedState.active) {
-      applyDecodedPrices();
-    } else {
-      removeDecodedPrices();
-      renderDecodedUi();
-    }
-  }
+  return result;
+}
 
-  function renderDecodedUi() {
-    if (!decodedButtonEl) return;
-    const show = decodedState.status === 'ready';
-    decodedButtonEl.style.display = show ? '' : 'none';
-    decodedButtonEl.classList.toggle('cp-active', decodedState.active);
-  }
+// A completeness check for the probe path: callers must not present a price
+// from a cart that still holds someone else's lines.
+async function cartLineCount() {
+  const cart = await readCart();
+  return cartLines(cart).length;
+}
 
-  function buildDecodedUi(container, afterNode) {
-    decodedButtonEl = document.createElement('button');
-    decodedButtonEl.className = 'cp-decoded-btn';
-    decodedButtonEl.textContent = 'Replace prices with cart-discounted prices.';
-    decodedButtonEl.title = 'Swap listed prices for the verified cart prices in the decoded/ folder (click again to restore)';
-    decodedButtonEl.style.display = 'none';
-    decodedButtonEl.addEventListener('click', toggleDecodedPrices);
-    if (afterNode.nextSibling) {
-      container.insertBefore(decodedButtonEl, afterNode.nextSibling);
-    } else {
-      container.appendChild(decodedButtonEl);
-    }
-  }
+  // ---- src/styles.js ----
+// Panel styling. Injected once as a single <style> element.
+//
+// Kept as a template string rather than a stylesheet file because the
+// userscript has to ship as one file with no fetches. Class names are all
+// cp-prefixed so nothing collides with the storefront's own CSS.
 
-  function injectStyles() {
-    const style = document.createElement('style');
-    style.id = 'cigarpage-filter-styles';
-    style.textContent = `
+const PANEL_CSS = `
 #cp-filter-panel {
   position: fixed;
   bottom: 20px;
@@ -1237,7 +1145,8 @@
 #cp-filter-panel.cp-collapsed .cp-controls,
 #cp-filter-panel.cp-collapsed .cp-tab-content,
 #cp-filter-panel.cp-collapsed .cp-footer,
-#cp-filter-panel.cp-collapsed .cp-decoded-btn {
+#cp-filter-panel.cp-collapsed .cp-mode-bar,
+#cp-filter-panel.cp-collapsed .cp-price-bar {
   display: none;
 }
 #cp-filter-panel .cp-drag-handle {
@@ -1363,49 +1272,27 @@
   overflow-y: auto;
   max-height: 300px;
   flex: 1;
-}
-#cp-filter-panel .cp-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 8px;
-  border-top: 1px solid #ddd;
-  background: #f5f5f5;
-  flex-shrink: 0;
-  font-size: 10px;
-  line-height: 1;
-}
-#cp-filter-panel .cp-footer a {
-  color: #777;
-  text-decoration: none;
-  font-weight: 600;
-  white-space: nowrap;
-}
-#cp-filter-panel .cp-footer a:hover {
-  color: #1976D2;
-  text-decoration: underline;
+  padding: 4px 0;
 }
 #cp-filter-panel .cp-checkbox-item {
   display: flex;
   align-items: center;
-  padding: 3px 8px;
-  border-bottom: 1px solid #f0f0f0;
-  cursor: pointer;
   gap: 6px;
+  padding: 2px 10px;
+  cursor: pointer;
+  font-size: 11px;
 }
 #cp-filter-panel .cp-checkbox-item:hover {
-  background: #f8f8f8;
+  background: #f0f4f8;
 }
 #cp-filter-panel .cp-checkbox-item.cp-zero-visible {
-  background: rgba(128, 128, 128, 0.15);
-  opacity: 0.6;
+  opacity: 0.45;
 }
 #cp-filter-panel .cp-checkbox-item input[type="checkbox"] {
   margin: 0;
   flex-shrink: 0;
 }
-#cp-filter-panel .cp-checkbox-item .cp-value-label {
+#cp-filter-panel .cp-value-label {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1413,172 +1300,35 @@
 }
 #cp-filter-panel .cp-checkbox-item .filter-count {
   font-size: 10px;
-  color: #999;
+  color: #888;
   flex-shrink: 0;
-  margin-left: 4px;
-}
-#cp-filter-panel .cp-no-data {
-  padding: 12px;
-  text-align: center;
-  color: #999;
-  font-style: italic;
-}
-#cp-filter-panel .cp-preview-chip {
-  display: none;
-  cursor: pointer;
-  background: #1565C0;
-  color: #fff;
-  border-radius: 10px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 150px;
-}
-#cp-filter-panel .cp-preview-chip:hover {
-  background: #0D47A1;
-}
-#cp-filter-panel .cp-purged-header {
-  padding: 6px 8px 3px;
-  font-size: 10px;
-  font-weight: 700;
-  color: #B71C1C;
-  text-transform: uppercase;
-}
-#cp-filter-panel .cp-ignored-header {
-  padding: 6px 8px 3px;
-  font-size: 10px;
-  font-weight: 700;
-  color: #E65100;
-  text-transform: uppercase;
-}
-#cp-filter-panel .cp-checkbox-item.cp-purged-item {
-  color: #999;
-}
-#cp-filter-panel .cp-checkbox-item.cp-purged-item .cp-value-label {
-  text-decoration: line-through;
-}
-#cp-filter-panel .cp-restore-btn {
-  cursor: pointer;
-  background: none;
-  border: 1px solid #ccc;
-  border-radius: 3px;
-  padding: 1px 6px;
-  font-size: 10px;
-  color: #555;
-  flex-shrink: 0;
-}
-#cp-filter-panel .cp-restore-btn:hover {
-  background: #e8e8e8;
-}
-#cp-context-menu {
-  display: none;
-  position: fixed;
-  background: #fff;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.25);
-  z-index: 1000000;
-  min-width: 170px;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 12px;
-  color: #333;
-  overflow: hidden;
-  -webkit-user-select: none;
-  user-select: none;
-}
-#cp-context-menu .cp-context-item {
-  padding: 7px 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-#cp-context-menu .cp-context-item:hover {
-  background: #e8f0fe;
-}
-#cp-context-menu .cp-context-item.cp-context-danger {
-  color: #B71C1C;
-}
-#cp-context-menu .cp-context-item.cp-context-danger:hover {
-  background: #fdecea;
-}
-#cp-context-menu .cp-context-item.cp-context-warn {
-  color: #E65100;
-}
-#cp-context-menu .cp-context-item.cp-context-warn:hover {
-  background: #fff3e0;
 }
 #cp-filter-panel .cp-range-section {
-  padding: 8px 12px;
-  border-bottom: 1px solid #ddd;
-  flex-shrink: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid #eee;
 }
-#cp-filter-panel .cp-range-section .cp-range-title {
+#cp-filter-panel .cp-range-title {
+  font-weight: 600;
   font-size: 11px;
-  color: #333;
-  font-weight: 700;
   margin-bottom: 4px;
 }
-#cp-filter-panel .cp-range-section .cp-range-values {
+#cp-filter-panel .cp-range-values {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
-  color: #333;
-  font-weight: 600;
+  font-size: 10px;
+  color: #666;
+  margin-bottom: 2px;
 }
-#cp-filter-panel .cp-range-section .cp-range-wrapper {
-  position: relative;
-  height: 20px;
-  margin: 4px 0;
+#cp-filter-panel .cp-range-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-#cp-filter-panel .cp-range-section input[type="range"] {
-  position: absolute;
+#cp-filter-panel .cp-range-wrapper input[type="range"] {
   width: 100%;
-  top: 50%;
-  transform: translateY(-50%);
-  margin: 0;
-  pointer-events: none;
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  outline: none;
-}
-#cp-filter-panel .cp-range-section input[type="range"]::-webkit-slider-runnable-track {
-  height: 4px;
-  background: #ddd;
-  border-radius: 2px;
-}
-#cp-filter-panel .cp-range-section input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #1976D2;
-  border: 2px solid #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-  cursor: pointer;
-  pointer-events: auto;
-  margin-top: -5px;
-}
-#cp-filter-panel .cp-range-section input[type="range"]::-moz-range-track {
-  height: 4px;
-  background: #ddd;
-  border-radius: 2px;
-  border: none;
-}
-#cp-filter-panel .cp-range-section input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #1976D2;
-  border: 2px solid #fff;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-  cursor: pointer;
-  pointer-events: auto;
 }
 #cp-filter-panel .cp-range-section button {
+  margin-top: 3px;
   font-size: 10px;
   padding: 2px 6px;
   cursor: pointer;
@@ -1586,1156 +1336,1998 @@
   border: 1px solid #ccc;
   border-radius: 3px;
   color: #555;
-  margin-top: 4px;
-  width: 100%;
 }
-#cp-filter-panel .cp-range-section button:hover {
-  background: #e8e8e8;
-}
-/* Details injected inside a grid row's second <td>, overlaying the full row. */
-table.cigar-grid .cigar-details.injected_by_userscript {
-  padding: 6px 8px;
+#cp-filter-panel .cp-no-data {
+  padding: 10px;
   font-size: 11px;
-  line-height: 1.4;
-  color: #333;
-  background: #f9f9f9;
-  border-top: 1px dashed #ddd;
-  box-sizing: border-box;
+  color: #888;
+  text-align: center;
 }
-/* In-flow spacer that reserves the details' height without taking up width. */
-table.cigar-grid .cigar-details-spacer {
-  height: 0;
+#cp-filter-panel .cp-purged-header,
+#cp-filter-panel .cp-ignored-header {
+  padding: 6px 10px 2px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #888;
+  border-top: 1px solid #eee;
 }
-/* Decoded secret-sale prices: the listed price stays, struck through, next to
-   the real cart price. These are applied outside the panel, so they are not
-   nested under #cp-filter-panel. */
-span.cp-price-original {
+#cp-filter-panel .cp-purged-item .cp-value-label {
+  color: #999;
   text-decoration: line-through;
-  opacity: 0.65;
 }
-span.cp-decoded-price {
-  font-weight: 700;
-  color: #7B1FA2;
-  margin-left: 4px;
-  white-space: nowrap;
-}
-#cp-filter-panel .cp-decoded-btn {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
+#cp-filter-panel .cp-restore-btn {
+  font-size: 10px;
+  padding: 1px 5px;
   cursor: pointer;
-  background: #f3e5f5;
+  background: none;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  color: #555;
+}
+#cp-filter-panel .cp-footer {
+  display: flex;
+  gap: 8px;
+  padding: 5px 8px;
+  border-top: 1px solid #ddd;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+#cp-filter-panel .cp-footer a {
+  color: #1976D2;
+  text-decoration: none;
+}
+#cp-filter-panel .cp-footer a:hover {
+  text-decoration: underline;
+}
+#cp-filter-panel .cp-preview-chip {
+  background: #1565C0;
+  color: #fff;
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#cp-filter-panel .cp-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-top: 1px solid #ddd;
+  background: #fafafa;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+#cp-filter-panel .cp-mode-bar .cp-mode-label {
+  color: #666;
+  flex-shrink: 0;
+}
+#cp-filter-panel .cp-mode-toggle {
+  flex: 1;
+  display: flex;
+  border: 1px solid #bbb;
+  border-radius: 3px;
+  overflow: hidden;
+}
+#cp-filter-panel .cp-mode-toggle button {
+  flex: 1;
   border: none;
-  border-bottom: 1px solid #ddd;
-  color: #6a1b9a;
-  font-size: 11px;
-  font-weight: 700;
-  text-align: left;
+  background: #fff;
+  padding: 3px 4px;
+  font-size: 10px;
+  cursor: pointer;
+  color: #555;
 }
-#cp-filter-panel .cp-decoded-btn:hover {
-  background: #ede7f6;
-}
-#cp-filter-panel .cp-decoded-btn.cp-active {
-  background: #7B1FA2;
+#cp-filter-panel .cp-mode-toggle button.cp-active {
+  background: #1565C0;
   color: #fff;
 }
-#cp-filter-panel .cp-decoded-btn.cp-active:hover {
-  background: #6a1b9a;
+#cp-filter-panel .cp-price-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-top: 1px solid #ddd;
+  font-size: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+#cp-filter-panel .cp-price-bar button {
+  font-size: 10px;
+  padding: 2px 6px;
+  cursor: pointer;
+  background: none;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  color: #555;
+}
+#cp-filter-panel .cp-price-bar button.cp-active {
+  background: #6A1B9A;
+  color: #fff;
+  border-color: #4A148C;
+}
+#cp-filter-panel .cp-price-bar .cp-price-status {
+  flex-basis: 100%;
+  color: #888;
+  font-size: 10px;
+}
+#cp-filter-panel .cp-price-status.cp-price-error {
+  color: #c62828;
+}
+#cp-filter-panel .cp-unknown {
+  opacity: 0.6;
+  font-style: italic;
+}
+#cp-context-menu {
+  position: fixed;
+  background: #fff;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+  z-index: 1000000;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11px;
+  padding: 3px 0;
+  min-width: 150px;
+  display: none;
+}
+#cp-context-menu .cp-context-item {
+  padding: 4px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#cp-context-menu .cp-context-item:hover {
+  background: #f0f4f8;
+}
+#cp-context-menu .cp-context-danger {
+  color: #c62828;
+}
+#cp-context-menu .cp-context-warn {
+  color: #e65100;
+}
+#cp-context-menu .cp-context-heading {
+  padding: 4px 12px 2px;
+  color: #888;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+#cp-context-menu .cp-context-sku {
+  padding: 2px 12px 5px;
+  color: #333;
+  font-family: monospace;
+  font-size: 10px;
+  border-bottom: 1px solid #eee;
+  margin-bottom: 2px;
+}
+#cp-context-menu .cp-context-disabled {
+  color: #999;
+  cursor: default;
+}
+#cp-context-menu .cp-context-disabled:hover {
+  background: none;
 }
 `;
-    (document.head || document.documentElement).appendChild(style);
+
+function injectStyles() {
+  if (document.getElementById('cigarpage-filter-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'cigarpage-filter-styles';
+  style.textContent = PANEL_CSS;
+  (document.head || document.documentElement).appendChild(style);
+}
+
+  // ---- src/panel.js ----
+// Panel UI: state, filters, sorting, both purge modes, and the price controls.
+//
+// Everything here is a function over the model layer. The DOM is only touched
+// to build controls and to show/hide rows, so the filtering rules stay testable
+// and the layout quirks stay in the adapters.
+
+const STORAGE_KEY = 'cigarpage-filter-state';
+const BRAND_CACHE_KEY = 'cigarpage-brand-cache-v2';
+const INDEX_CACHE_KEY = 'cigarpage-index-cache-v2';
+const BRAND_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const INDEX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+function freshUnchecked() {
+  const unchecked = {};
+  for (const tab of TAB_CONFIG) {
+    if (tab.type === 'checkbox') unchecked[tab.id] = [];
   }
+  return unchecked;
+}
 
-  // Safari (desktop and iOS) rejects the async Clipboard API outside a user
-  // gesture, and a .catch() continuation has already lost that activation —
-  // so there the synchronous execCommand path must run inside the click
-  // handler itself. Everyone else keeps the modern API, with the textarea +
-  // execCommand fallback as a last resort for non-secure contexts.
-  const IS_SAFARI_LIKE = (() => {
-    const ua = navigator.userAgent || '';
-    return /safari/i.test(ua) && !/chrome|chromium|crios|fxios|android/i.test(ua);
-  })();
+const defaults = {
+  pos: { x: null, y: null },
+  collapsed: false,
+  activeTab: 'general',
+  unchecked: freshUnchecked(),
+  purgedBrands: [],
+  ignoredBrands: [],
+  purgedSkus: [],
+  priceRange: { min: null, max: null },
+  gaugeRange: { min: null, max: null },
+  lengthRange: { min: null, max: null },
+  hideSoldOut: false,
+  filtersEnabled: true,
+  // Panel font-size scale as a percentage (100 = default).
+  fontSize: 100,
+  // Which purge target a right-click on a product row addresses.
+  purgeMode: 'brand',
+  // Price display: 'page' or 'cart'. Cart is measured, never inferred.
+  priceMode: 'page',
+  cartQty: 1,
+};
 
-  function copyTextToClipboard(text) {
-    if (IS_SAFARI_LIKE) {
-      fallbackCopyText(text);
-      return;
+let state = loadState();
+let rowData = new Map();
+let panel = null;
+let tabContents = {};
+let observer = null;
+let adapter = null;
+let brandIndex = null;
+let enrichment = null;
+let dealGroup = null;
+let previewBrand = null;
+let contextMenu = null;
+let contextTarget = null;
+let alphabeticalOrder = null;
+let detailsExpanded = false;
+let detailsTimer = null;
+let priceProbe = { status: 'idle', message: '', prices: new Map() };
+
+// Rows in the storefront's own listing are not always a complete record. The
+// panel never mutates page data, but it does need one place to remember what a
+// row resolved to so counts, sorting and purges agree.
+state.unchecked = freshUnchecked();
+if (!Array.isArray(state.purgedBrands)) state.purgedBrands = [];
+if (!Array.isArray(state.ignoredBrands)) state.ignoredBrands = [];
+if (!Array.isArray(state.purgedSkus)) state.purgedSkus = [];
+state.priceRange = { min: null, max: null };
+state.gaugeRange = { min: null, max: null };
+state.lengthRange = { min: null, max: null };
+state.hideSoldOut = false;
+state.filtersEnabled = state.filtersEnabled !== false;
+if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200) state.fontSize = 100;
+if (!TAB_CONFIG.find(t => t.id === state.activeTab)) state.activeTab = 'general';
+if (state.purgeMode !== 'brand' && state.purgeMode !== 'sku') state.purgeMode = 'brand';
+if (state.priceMode !== 'page' && state.priceMode !== 'cart') state.priceMode = 'page';
+if (!Number.isFinite(state.cartQty) || state.cartQty < 1) state.cartQty = 1;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return Object.assign({}, defaults, parsed, {
+        unchecked: Object.assign({}, defaults.unchecked, parsed.unchecked || {}),
+      });
     }
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
-        return;
-      }
-    } catch (_) {}
-    fallbackCopyText(text);
+  } catch (_) { /* corrupt state is discarded rather than breaking the page */ }
+  return JSON.parse(JSON.stringify(defaults));
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (_) { /* storage full or blocked: the panel still works for this visit */ }
+}
+
+// --- row scanning -----------------------------------------------------------
+
+function scanRows() {
+  if (!adapter) return false;
+  const found = adapter.rows();
+  const known = new Set(rowData.keys());
+  for (const row of found) {
+    if (known.has(row)) continue;
+    const parsed = adapter.parse(row);
+    if (!parsed) continue;
+    rowData.set(row, { data: parsed, hideTarget: adapter.hideTargetFor(row) });
+  }
+  // Rows the storefront removed (a filter change) must not linger in counts.
+  for (const row of Array.from(rowData.keys())) {
+    if (found.indexOf(row) !== -1) continue;
+    rowData.delete(row);
+  }
+  recomputeRanges();
+  saveState();
+  return rowData.size > 0;
+}
+
+function recomputeRanges() {
+  const stats = new Map(RANGE_CONFIG.map(config => [config.id, { min: Infinity, max: -Infinity }]));
+  for (const [, entry] of rowData) {
+    for (const config of RANGE_CONFIG) {
+      const value = entry.data[config.dataKey];
+      if (!Number.isFinite(value)) continue;
+      const bucket = stats.get(config.id);
+      if (value < bucket.min) bucket.min = value;
+      if (value > bucket.max) bucket.max = value;
+    }
+  }
+  for (const config of RANGE_CONFIG) {
+    const bucket = stats.get(config.id);
+    state[config.minKey] = bucket.min !== Infinity ? roundRangeValue(bucket.min, config.step, 'down') : null;
+    state[config.maxKey] = bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
+  }
+}
+
+function roundRangeValue(value, step, direction) {
+  const quotient = value / step;
+  const epsilon = 1e-9;
+  const rounded = direction === 'down'
+    ? Math.floor(quotient + epsilon)
+    : Math.ceil(quotient - epsilon);
+  return Number((rounded * step).toFixed(10));
+}
+
+// The brand a row belongs to, resolved once and cached on the entry. Resolution
+// order is deliberate: the site's own data first, the enrichment index second,
+// an explicit unknown last. Never a name guess.
+function brandOf(entry) {
+  if (entry.brand !== undefined) return entry.brand;
+  const resolved = enrichment
+    ? enrichment.resolve(entry.data)
+    : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
+  const canonical = resolved.brand ? brandIndex.resolve(resolved.brand) : 'Unknown';
+  entry.resolved = resolved;
+  entry.brand = canonical;
+  entry.sku = resolved.sku || entry.data.sku || null;
+  return canonical;
+}
+
+function skuOf(entry) {
+  if (entry.sku === undefined) brandOf(entry);
+  return entry.sku;
+}
+
+function refreshResolvedBrands() {
+  for (const [, entry] of rowData) {
+    delete entry.brand;
+    delete entry.sku;
+    delete entry.resolved;
+  }
+}
+
+// --- filtering --------------------------------------------------------------
+
+function getUniqueValues(tabId) {
+  const values = new Set();
+  for (const [, entry] of rowData) {
+    if (tabId === 'brand') {
+      values.add(brandOf(entry));
+      continue;
+    }
+    const v = entry.data[tabId];
+    if (v !== undefined && v !== null && v !== '') values.add(v);
+  }
+  return [...values].sort((a, b) => String(a).localeCompare(String(b)));
+}
+
+function isTabValueUnchecked(tabId, entry) {
+  const unchecked = state.unchecked[tabId];
+  if (!unchecked || unchecked.length === 0) return false;
+  if (tabId === 'brand') return unchecked.includes(brandOf(entry));
+  const rowVal = entry.data[tabId];
+  if (rowVal === undefined || rowVal === null || rowVal === '') return false;
+  return unchecked.includes(rowVal);
+}
+
+function rowPassesFilters(entry, skipTabId) {
+  if (!state.filtersEnabled) return true;
+  if (previewBrand !== null && brandOf(entry) !== previewBrand) return false;
+  if (previewBrand === null && state.hideSoldOut && entry.data.soldOut) return false;
+
+  // Purged: any matching rule hides the row. SKU purges are exact pack matches;
+  // brand purges catch the whole house.
+  if (state.purgedBrands.includes(brandOf(entry))) return false;
+  const sku = skuOf(entry);
+  if (sku && state.purgedSkus.includes(sku)) return false;
+
+  for (const config of RANGE_CONFIG) {
+    const range = state[config.stateKey];
+    const value = entry.data[config.dataKey];
+    if (!Number.isFinite(value)) continue;
+    if (range.min !== null && value < range.min) return false;
+    if (range.max !== null && value > range.max) return false;
   }
 
-  function fallbackCopyText(text) {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      (document.body || document.documentElement).appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    } catch (_) {}
+  for (const tab of TAB_CONFIG) {
+    if (tab.id === skipTabId) continue;
+    if (tab.type !== 'checkbox') continue;
+    if (isTabValueUnchecked(tab.id, entry)) return false;
+  }
+  return true;
+}
+
+function applyFilters() {
+  for (const [, entry] of rowData) {
+    const hide = !rowPassesFilters(entry, null);
+    if (entry.hideTarget) entry.hideTarget.style.display = hide ? 'none' : '';
+  }
+}
+
+function getCountsFor(tabId, value) {
+  let visible = 0;
+  let total = 0;
+  for (const [, entry] of rowData) {
+    const matches = tabId === 'brand' ? brandOf(entry) === value : entry.data[tabId] === value;
+    if (!matches) continue;
+    total++;
+    if (rowPassesFilters(entry, null)) visible++;
+  }
+  return { visible, total };
+}
+
+// --- sorting ----------------------------------------------------------------
+
+function getSortGroups() {
+  const groups = new Map();
+  for (const [, entry] of rowData) {
+    if (!entry.hideTarget) continue;
+    const parent = entry.hideTarget.parentNode;
+    if (!parent) continue;
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push({
+      node: entry.hideTarget,
+      brand: String(brandOf(entry) || '').toLowerCase(),
+      name: String(entry.data.name || '').toLowerCase(),
+    });
+  }
+  return groups;
+}
+
+function sortRowsByBrand() {
+  const groups = getSortGroups();
+  if (alphabeticalOrder === null) {
+    alphabeticalOrder = [];
+    for (const [, list] of groups) {
+      for (const item of list) alphabeticalOrder.push(item.node);
+    }
+  }
+  for (const [parent, list] of groups) {
+    list.sort((a, b) => a.brand.localeCompare(b.brand) || a.name.localeCompare(b.name));
+    for (const item of list) parent.appendChild(item.node);
+  }
+}
+
+function restoreRowOrder() {
+  if (alphabeticalOrder === null) return;
+  for (const node of alphabeticalOrder) {
+    const parent = node.parentNode;
+    if (parent) parent.appendChild(node);
+  }
+  alphabeticalOrder = null;
+}
+
+function refreshSorting() {
+  if (alphabeticalOrder !== null) sortRowsByBrand();
+}
+
+// --- purge actions ----------------------------------------------------------
+
+function refreshAfterPurge() {
+  saveState();
+  exitPreview();
+  renderTab('brand');
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+function purgeBrand(brand) {
+  state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
+  if (!state.purgedBrands.includes(brand)) state.purgedBrands.push(brand);
+  refreshAfterPurge();
+}
+
+function ignoreBrand(brand) {
+  state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
+  if (!state.ignoredBrands.includes(brand)) state.ignoredBrands.push(brand);
+  refreshAfterPurge();
+}
+
+function restoreBrand(brand) {
+  state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
+  state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
+  refreshAfterPurge();
+}
+
+function purgeSku(sku) {
+  const key = String(sku || '').replace(/^_+/, '');
+  if (!key) return false;
+  if (!state.purgedSkus.includes(key)) state.purgedSkus.push(key);
+  refreshAfterPurge();
+  return true;
+}
+
+function restoreSku(sku) {
+  state.purgedSkus = state.purgedSkus.filter(s => s !== sku);
+  refreshAfterPurge();
+}
+
+function isBrandPurged(brand) { return state.purgedBrands.includes(brand); }
+function isBrandIgnored(brand) { return state.ignoredBrands.includes(brand); }
+
+// --- preview ----------------------------------------------------------------
+
+function exitPreview() {
+  if (previewBrand === null) return;
+  previewBrand = null;
+  updatePanelPreviewUi();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+function startPreview(brand) {
+  previewBrand = brand;
+  updatePanelPreviewUi();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+// --- price probing ----------------------------------------------------------
+
+// Cart prices are measured one product at a time, on request. A page with 500
+// rows cannot afford 500 cart writes, and an invented number is worse than an
+// honest "page price".
+async function probePriceFor(entry) {
+  const row = entry.data;
+  if (!row || !row.productId) {
+    priceProbe = { status: 'error', message: 'No product ID for this row', prices: priceProbe.prices };
+    renderPriceBar();
+    return null;
   }
 
-  function buildFooterLinks() {
-    const footer = document.createElement('div');
-    footer.className = 'cp-footer';
-    const share = document.createElement('a');
-    share.href = 'https://github.com/shmshka/cigarpage-multifilter-userscript';
-    share.target = '_blank';
-    share.rel = 'noopener noreferrer';
-    share.textContent = '\u{1F4E2} Share this script';
-    const buy = document.createElement('a');
-    buy.href = 'https://www.paypal.me/shmshka';
-    buy.target = '_blank';
-    buy.rel = 'noopener noreferrer';
-    buy.textContent = '\u{1F4B8} Buy me a smoke.';
-    footer.appendChild(share);
-    footer.appendChild(buy);
-    return footer;
+  priceProbe = { status: 'loading', message: 'Measuring cart price…', prices: priceProbe.prices };
+  renderPriceBar();
+
+  try {
+    const variant = enrichment ? enrichment.resolve(row) : null;
+    const optionSelections = variant && variant.source === 'variant' ? [] : [];
+    const result = await probeCartPrice({
+      productId: row.productId,
+      sku: row.sku,
+      qty: state.cartQty,
+      pagePrice: row.price,
+      optionSelections,
+    });
+
+    if (!result.ok) {
+      priceProbe = { status: 'error', message: result.error || 'Probe failed', prices: priceProbe.prices };
+      renderPriceBar();
+      return null;
+    }
+
+    const key = row.sku || row.productId;
+    priceProbe.prices.set(key, result);
+    priceProbe = { status: 'ready', message: '', prices: priceProbe.prices };
+    renderPriceBar();
+    applyDecodedPrices();
+    return result;
+  } catch (err) {
+    priceProbe = {
+      status: 'error',
+      message: err && err.message ? err.message : String(err),
+      prices: priceProbe.prices,
+    };
+    renderPriceBar();
+    return null;
+  }
+}
+
+// Overlay measured cart prices onto the page. Only rows with a real measurement
+// change; everything else keeps the price the storefront printed. The original
+// text is patched in place so turning the overlay off restores the page rather
+// than rebuilding it.
+function applyDecodedPrices() {
+  const active = state.priceMode === 'cart';
+  for (const [, entry] of rowData) {
+    const key = entry.data.sku || entry.data.productId;
+    const result = priceProbe.prices.get(key);
+    if (!active || !result || !result.ok) {
+      restoreRowPrice(entry);
+      continue;
+    }
+    showCartPrice(entry, result);
+  }
+}
+
+function priceNodeOf(entry) {
+  const row = entry.data;
+  if (row.layout === 'deal-list') {
+    return entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'));
+  }
+  return entry.elPrice || (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'));
+}
+
+function findPriceNode(entry, selector) {
+  const source = entry.hideTarget || entry.row;
+  if (!source || !source.querySelector) return null;
+  return source.querySelector(selector);
+}
+
+function showCartPrice(entry, result) {
+  const node = priceNodeOf(entry);
+  if (!node) return;
+  if (!entry.originalHtml) entry.originalHtml = node.innerHTML;
+  const label = 'cart @ ' + result.qty + '×';
+  const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
+  const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
+  node.innerHTML = '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">'
+    + escapeHtml(node.textContent.trim()) + '</span> '
+    + '<strong style="color:#6A1B9A" title="' + escapeHtml(label + ' — measured in cart') + '">$'
+    + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '') + '</strong>';
+  node.classList.add('cp-price-patched');
+  if (!changed) node.title = 'Cart price matches the page price';
+}
+
+function restoreRowPrice(entry) {
+  const node = priceNodeOf(entry);
+  if (!node || !entry.originalHtml) return;
+  node.innerHTML = entry.originalHtml;
+  node.title = '';
+  node.classList.remove('cp-price-patched');
+  entry.originalHtml = null;
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// --- panel construction -----------------------------------------------------
+
+function buildPanel() {
+  const existing = document.getElementById('cp-filter-panel');
+  if (existing) existing.remove();
+
+  const container = document.createElement('div');
+  container.id = 'cp-filter-panel';
+  if (state.collapsed) container.classList.add('cp-collapsed');
+
+  container.appendChild(buildDragHandle());
+  container.appendChild(buildTabBar());
+  container.appendChild(buildActions());
+  container.appendChild(buildControls());
+
+  tabContents = {};
+  for (const cfg of TAB_CONFIG) {
+    const div = document.createElement('div');
+    div.className = 'cp-tab-content';
+    div.dataset.tabId = cfg.id;
+    if (cfg.id !== state.activeTab) div.style.display = 'none';
+    tabContents[cfg.id] = div;
+    container.appendChild(div);
   }
 
-  function buildPanel() {
-    const existing = document.getElementById('cp-filter-panel');
-    if (existing) existing.remove();
-    const strayBadge = document.getElementById('cp-filter-badge');
-    if (strayBadge) strayBadge.remove();
+  container.appendChild(buildPriceBar());
+  container.appendChild(buildModeBar());
+  container.appendChild(buildFooterLinks());
 
-    const container = document.createElement('div');
-    container.id = 'cp-filter-panel';
-    if (state.collapsed) container.classList.add('cp-collapsed');
+  if (state.pos.x !== null && state.pos.y !== null) {
+    const x = Math.max(0, Math.min(state.pos.x, window.innerWidth - 40));
+    const y = Math.max(0, Math.min(state.pos.y, window.innerHeight - 32));
+    container.style.left = x + 'px';
+    container.style.top = y + 'px';
+    container.style.right = 'auto';
+    container.style.bottom = 'auto';
+  }
 
-    const dragHandle = document.createElement('div');
-    dragHandle.className = 'cp-drag-handle';
-    // "Filters" title is replaced by font-size controls that scale the whole
-    // overlay by 5% per click. Plain text labels, not the U+1F5DA/U+1F5DB
-    // pictographs: those two code points are missing from Segoe UI Emoji and
-    // from most Linux symbol fonts, so they rendered as monochrome outlines
-    // or tofu depending on the OS.
-    const fontControls = document.createElement('span');
-    fontControls.className = 'cp-font-controls';
-    const increaseBtn = document.createElement('button');
-    increaseBtn.className = 'cp-font-btn';
-    increaseBtn.textContent = 'A+';
-    increaseBtn.title = 'Increase font size';
-    increaseBtn.addEventListener('click', () => adjustFontSize(1.05));
-    const decreaseBtn = document.createElement('button');
-    decreaseBtn.className = 'cp-font-btn';
-    decreaseBtn.textContent = 'A-';
-    decreaseBtn.title = 'Decrease font size';
-    decreaseBtn.addEventListener('click', () => adjustFontSize(1 / 1.05));
-    fontControls.appendChild(increaseBtn);
-    fontControls.appendChild(decreaseBtn);
-    const spacer = document.createElement('span');
-    spacer.style.cssText = 'flex:1;';
-    const enabledBtn = document.createElement('button');
-    enabledBtn.className = 'cp-action-btn cp-enabled-btn';
-    enabledBtn.title = 'Toggle all filters on/off';
-    enabledBtn.addEventListener('click', toggleFilters);
-    enabledBtn.appendChild(document.createTextNode('ON'));
-    dragHandle.appendChild(fontControls);
-    dragHandle.appendChild(spacer);
-    dragHandle.appendChild(enabledBtn);
-    const previewChip = document.createElement('span');
-    previewChip.className = 'cp-preview-chip';
-    previewChip.title = 'Exit preview (Esc)';
-    previewChip.style.display = 'none';
-    previewChip.addEventListener('click', () => exitPreview());
-    const collapseBtn = document.createElement('button');
-    collapseBtn.className = 'cp-collapse-btn';
-    // ❌ when expanded (click to collapse), 🔷 when collapsed (click to expand).
+  (document.body || document.documentElement).appendChild(container);
+  panel = container;
+
+  setupDrag(container.querySelector('.cp-drag-handle'), container);
+  container.addEventListener('contextmenu', onPanelContextMenu);
+
+  renderAllTabs();
+  updateBadgeText();
+  updatePanelPreviewUi();
+  updateEnabledToggleUi();
+  updateTabCounts();
+  applyFontSize();
+  renderPriceBar();
+  renderModeBar();
+  return container;
+}
+
+function buildDragHandle() {
+  const dragHandle = document.createElement('div');
+  dragHandle.className = 'cp-drag-handle';
+
+  const fontControls = document.createElement('span');
+  fontControls.className = 'cp-font-controls';
+  const increaseBtn = document.createElement('button');
+  increaseBtn.className = 'cp-font-btn';
+  increaseBtn.textContent = 'A+';
+  increaseBtn.title = 'Increase font size';
+  increaseBtn.addEventListener('click', () => adjustFontSize(1.05));
+  const decreaseBtn = document.createElement('button');
+  decreaseBtn.className = 'cp-font-btn';
+  decreaseBtn.textContent = 'A-';
+  decreaseBtn.title = 'Decrease font size';
+  decreaseBtn.addEventListener('click', () => adjustFontSize(1 / 1.05));
+  fontControls.appendChild(increaseBtn);
+  fontControls.appendChild(decreaseBtn);
+
+  const spacer = document.createElement('span');
+  spacer.style.cssText = 'flex:1;';
+
+  const enabledBtn = document.createElement('button');
+  enabledBtn.className = 'cp-action-btn cp-enabled-btn';
+  enabledBtn.title = 'Toggle all filters on/off';
+  enabledBtn.addEventListener('click', toggleFilters);
+
+  const previewChip = document.createElement('span');
+  previewChip.className = 'cp-preview-chip';
+  previewChip.title = 'Exit preview (Esc)';
+  previewChip.style.display = 'none';
+  previewChip.addEventListener('click', () => exitPreview());
+
+  const copyBtn = document.createElement('button');
+  copyBtn.className = 'cp-copy-btn';
+  copyBtn.textContent = '\u{1F4CB}';
+  copyBtn.title = 'Copy visible list';
+  copyBtn.addEventListener('click', copyVisibleList);
+
+  const collapseBtn = document.createElement('button');
+  collapseBtn.className = 'cp-collapse-btn';
+  collapseBtn.textContent = state.collapsed ? '\u{1F537}' : '\u274C';
+  collapseBtn.title = state.collapsed ? 'Expand' : 'Collapse';
+  collapseBtn.addEventListener('click', () => {
+    state.collapsed = !state.collapsed;
+    saveState();
+    panel.classList.toggle('cp-collapsed', state.collapsed);
     collapseBtn.textContent = state.collapsed ? '\u{1F537}' : '\u274C';
     collapseBtn.title = state.collapsed ? 'Expand' : 'Collapse';
-    const copyBtn = document.createElement('button');
-    copyBtn.className = 'cp-copy-btn';
-    copyBtn.textContent = '\u{1F4CB}';
-    copyBtn.title = 'Copy visible list';
-    dragHandle.appendChild(previewChip);
-    dragHandle.appendChild(copyBtn);
-    dragHandle.appendChild(collapseBtn);
+    updateBadgeText();
+  });
 
-    const tabBar = document.createElement('div');
-    tabBar.className = 'cp-tab-bar';
-    for (const cfg of TAB_CONFIG) {
-      const tab = document.createElement('div');
-      tab.className = 'cp-tab';
-      tab.dataset.tabId = cfg.id;
-      tab.textContent = cfg.label;
-      if (cfg.id === state.activeTab) tab.classList.add('active');
-      tab.addEventListener('click', () => switchTab(cfg.id));
-      tabBar.appendChild(tab);
+  dragHandle.appendChild(fontControls);
+  dragHandle.appendChild(spacer);
+  dragHandle.appendChild(enabledBtn);
+  dragHandle.appendChild(previewChip);
+  dragHandle.appendChild(copyBtn);
+  dragHandle.appendChild(collapseBtn);
+  return dragHandle;
+}
+
+function buildTabBar() {
+  const tabBar = document.createElement('div');
+  tabBar.className = 'cp-tab-bar';
+  for (const cfg of TAB_CONFIG) {
+    const tab = document.createElement('div');
+    tab.className = 'cp-tab';
+    tab.dataset.tabId = cfg.id;
+    tab.textContent = cfg.label;
+    if (cfg.id === state.activeTab) tab.classList.add('active');
+    tab.addEventListener('click', () => switchTab(cfg.id));
+    tabBar.appendChild(tab);
+  }
+  const overallCount = document.createElement('span');
+  overallCount.className = 'cp-tab-count';
+  tabBar.appendChild(overallCount);
+  return tabBar;
+}
+
+function buildActions() {
+  const actions = document.createElement('div');
+  actions.className = 'cp-actions';
+
+  const alphaBtn = document.createElement('button');
+  alphaBtn.className = 'cp-action-btn';
+  alphaBtn.id = 'cp-alphabetize-btn';
+  alphaBtn.textContent = 'Alphabetize';
+  alphaBtn.title = 'Sort products by brand, then title (click again to restore original order)';
+  alphaBtn.addEventListener('click', () => {
+    if (alphabeticalOrder === null) {
+      sortRowsByBrand();
+      alphaBtn.classList.add('cp-active');
+    } else {
+      restoreRowOrder();
+      alphaBtn.classList.remove('cp-active');
     }
-    // A single overall visible/total count, in-line with the tabs but separate
-    // from them, right-aligned on the same row.
-    const overallCount = document.createElement('span');
-    overallCount.className = 'cp-tab-count';
-    tabBar.appendChild(overallCount);
+  });
 
-    const actions = document.createElement('div');
-    actions.className = 'cp-actions';
-    const expandBtn = document.createElement('button');
-    expandBtn.className = 'cp-action-btn';
-    expandBtn.id = 'cp-details-btn';
-    expandBtn.textContent = 'Details';
-    expandBtn.title = 'Expand Blend Info and inject Details for all products (click again to collapse)';
-    expandBtn.addEventListener('click', showAllDetails);
-    const soldOutBtn = document.createElement('button');
-    soldOutBtn.className = 'cp-action-btn';
-    soldOutBtn.id = 'cp-soldout-btn';
-    soldOutBtn.textContent = 'Stock';
-    soldOutBtn.title = 'Show only in-stock items';
-    soldOutBtn.addEventListener('click', () => {
-      exitPreview();
-      state.hideSoldOut = !state.hideSoldOut;
-      saveState();
-      soldOutBtn.classList.toggle('cp-active', state.hideSoldOut);
+  const expandBtn = document.createElement('button');
+  expandBtn.className = 'cp-action-btn';
+  expandBtn.id = 'cp-details-btn';
+  expandBtn.textContent = 'Details';
+  expandBtn.title = 'Expand blend info for all products (click again to collapse)';
+  expandBtn.addEventListener('click', showAllDetails);
+
+  const soldOutBtn = document.createElement('button');
+  soldOutBtn.className = 'cp-action-btn';
+  soldOutBtn.id = 'cp-soldout-btn';
+  soldOutBtn.textContent = 'Stock';
+  soldOutBtn.title = 'Show only in-stock items';
+  soldOutBtn.addEventListener('click', () => {
+    exitPreview();
+    state.hideSoldOut = !state.hideSoldOut;
+    saveState();
+    soldOutBtn.classList.toggle('cp-active', state.hideSoldOut);
+    applyFilters();
+    updateAllCheckboxCounts();
+    updateBadgeText();
+  });
+  if (state.hideSoldOut) soldOutBtn.classList.add('cp-active');
+
+  actions.appendChild(alphaBtn);
+  actions.appendChild(expandBtn);
+  actions.appendChild(soldOutBtn);
+  return actions;
+}
+
+function buildControls() {
+  const controls = document.createElement('div');
+  controls.className = 'cp-controls';
+  controls.style.display = state.activeTab === 'general' ? 'none' : '';
+  const selectAllBtn = document.createElement('button');
+  selectAllBtn.textContent = 'Select All';
+  selectAllBtn.addEventListener('click', () => setAllChecked(state.activeTab, true));
+  const deselectAllBtn = document.createElement('button');
+  deselectAllBtn.textContent = 'Deselect All';
+  deselectAllBtn.addEventListener('click', () => setAllChecked(state.activeTab, false));
+  controls.appendChild(selectAllBtn);
+  controls.appendChild(deselectAllBtn);
+  return controls;
+}
+
+// Price bar: which price to show, at what quantity. The measurement is explicit
+// and on demand; nothing on this row claims a cart price before it is measured.
+function buildPriceBar() {
+  const bar = document.createElement('div');
+  bar.className = 'cp-price-bar';
+  bar.id = 'cp-price-bar';
+
+  const pageBtn = document.createElement('button');
+  pageBtn.dataset.priceMode = 'page';
+  pageBtn.textContent = 'Page $';
+  pageBtn.title = 'Show the price the listing displays';
+  pageBtn.addEventListener('click', () => {
+    state.priceMode = 'page';
+    saveState();
+    renderPriceBar();
+    applyDecodedPrices();
+  });
+
+  const cartBtn = document.createElement('button');
+  cartBtn.dataset.priceMode = 'cart';
+  cartBtn.textContent = 'Cart $';
+  cartBtn.title = 'Measure the real cart price, one product at a time';
+  cartBtn.addEventListener('click', () => {
+    state.priceMode = 'cart';
+    saveState();
+    renderPriceBar();
+    applyDecodedPrices();
+  });
+
+  const qtyLabel = document.createElement('span');
+  qtyLabel.className = 'cp-mode-label';
+  qtyLabel.textContent = 'qty';
+
+  const qtyInput = document.createElement('input');
+  qtyInput.type = 'number';
+  qtyInput.min = '1';
+  qtyInput.step = '1';
+  qtyInput.value = String(state.cartQty);
+  qtyInput.style.cssText = 'width:44px;font-size:10px;padding:1px 3px;';
+  qtyInput.title = 'Quantity used when measuring a cart price';
+  qtyInput.addEventListener('change', () => {
+    const next = parseInt(qtyInput.value, 10);
+    state.cartQty = Number.isFinite(next) && next >= 1 ? next : 1;
+    qtyInput.value = String(state.cartQty);
+    saveState();
+  });
+
+  const status = document.createElement('span');
+  status.className = 'cp-price-status';
+  status.id = 'cp-price-status';
+
+  bar.appendChild(pageBtn);
+  bar.appendChild(cartBtn);
+  bar.appendChild(qtyLabel);
+  bar.appendChild(qtyInput);
+  bar.appendChild(status);
+  return bar;
+}
+
+function renderPriceBar() {
+  if (!panel) return;
+  const bar = panel.querySelector('#cp-price-bar');
+  if (!bar) return;
+  for (const btn of bar.querySelectorAll('button[data-price-mode]')) {
+    btn.classList.toggle('cp-active', btn.dataset.priceMode === state.priceMode);
+  }
+  const status = bar.querySelector('#cp-price-status');
+  if (!status) return;
+  status.classList.toggle('cp-price-error', priceProbe.status === 'error');
+  if (priceProbe.status === 'loading') {
+    status.textContent = priceProbe.message || 'Measuring…';
+  } else if (priceProbe.status === 'error') {
+    status.textContent = priceProbe.message || 'Measurement failed';
+  } else if (state.priceMode === 'cart') {
+    status.textContent = priceProbe.prices.size
+      ? 'Right-click a product to measure its cart price'
+      : 'Right-click a product to measure its cart price';
+  } else {
+    status.textContent = '';
+  }
+}
+
+// Mode bar: what a right-click on a product row purges.
+function buildModeBar() {
+  const bar = document.createElement('div');
+  bar.className = 'cp-mode-bar';
+  bar.id = 'cp-mode-bar';
+
+  const label = document.createElement('span');
+  label.className = 'cp-mode-label';
+  label.textContent = 'Right-click';
+
+  const toggle = document.createElement('div');
+  toggle.className = 'cp-mode-toggle';
+
+  const brandBtn = document.createElement('button');
+  brandBtn.dataset.mode = 'brand';
+  brandBtn.textContent = 'Purge by brand';
+  brandBtn.title = 'Right-clicking a product purges its whole brand';
+  brandBtn.addEventListener('click', () => setPurgeMode('brand'));
+
+  const skuBtn = document.createElement('button');
+  skuBtn.dataset.mode = 'sku';
+  skuBtn.textContent = 'Purge by SKU';
+  skuBtn.title = 'Right-clicking a product purges only that pack';
+  skuBtn.addEventListener('click', () => setPurgeMode('sku'));
+
+  toggle.appendChild(brandBtn);
+  toggle.appendChild(skuBtn);
+  bar.appendChild(label);
+  bar.appendChild(toggle);
+  return bar;
+}
+
+function setPurgeMode(mode) {
+  if (mode !== 'brand' && mode !== 'sku') return;
+  state.purgeMode = mode;
+  saveState();
+  renderModeBar();
+}
+
+function renderModeBar() {
+  if (!panel) return;
+  const bar = panel.querySelector('#cp-mode-bar');
+  if (!bar) return;
+  for (const btn of bar.querySelectorAll('button[data-mode]')) {
+    btn.classList.toggle('cp-active', btn.dataset.mode === state.purgeMode);
+  }
+}
+
+function buildFooterLinks() {
+  const footer = document.createElement('div');
+  footer.className = 'cp-footer';
+  const share = document.createElement('a');
+  share.href = 'https://github.com/shmshka/cigarpage-multifilter-userscript';
+  share.target = '_blank';
+  share.rel = 'noopener noreferrer';
+  share.textContent = '\u{1F4E2} Share this script';
+  const buy = document.createElement('a');
+  buy.href = 'https://www.paypal.me/shmshka';
+  buy.target = '_blank';
+  buy.rel = 'noopener noreferrer';
+  buy.textContent = '\u{1F4B8} Buy me a smoke.';
+  footer.appendChild(share);
+  footer.appendChild(buy);
+  return footer;
+}
+
+// --- tabs -------------------------------------------------------------------
+
+function renderAllTabs() {
+  for (const cfg of TAB_CONFIG) renderTab(cfg.id);
+}
+
+function renderTab(tabId) {
+  const body = tabContents[tabId];
+  if (!body) return;
+  body.innerHTML = '';
+
+  if (tabId === 'general') {
+    renderGeneralTab(body);
+    return;
+  }
+
+  const purged = tabId === 'brand' ? state.purgedBrands : [];
+  const ignored = tabId === 'brand' ? state.ignoredBrands : [];
+  const values = getUniqueValues(tabId).filter(v => !purged.includes(v) && !ignored.includes(v));
+
+  if (values.length === 0 && purged.length === 0 && ignored.length === 0) {
+    const msg = document.createElement('div');
+    msg.className = 'cp-no-data';
+    msg.textContent = 'No values found';
+    body.appendChild(msg);
+    return;
+  }
+
+  const unchecked = state.unchecked[tabId] || [];
+  for (const raw of values) body.appendChild(buildCheckboxItem(tabId, raw, unchecked));
+
+  if (ignored.length > 0) {
+    const divider = document.createElement('div');
+    divider.className = 'cp-ignored-header';
+    divider.textContent = 'Hide When Not Bundled';
+    body.appendChild(divider);
+    for (const brand of [...ignored].sort((a, b) => a.localeCompare(b))) {
+      body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden when not bundled. Click Restore to show again.'));
+    }
+  }
+
+  if (purged.length > 0) {
+    const divider = document.createElement('div');
+    divider.className = 'cp-purged-header';
+    divider.textContent = 'Hide Always (brand)';
+    body.appendChild(divider);
+    for (const brand of [...purged].sort((a, b) => a.localeCompare(b))) {
+      body.appendChild(buildManagedBrandRow(brand, brand + ' — always hidden. Click Restore to show again.'));
+    }
+  }
+
+  if (tabId === 'brand' && state.purgedSkus.length > 0) {
+    const divider = document.createElement('div');
+    divider.className = 'cp-purged-header';
+    divider.textContent = 'Hide Always (SKU)';
+    body.appendChild(divider);
+    for (const sku of [...state.purgedSkus].sort((a, b) => a.localeCompare(b))) {
+      body.appendChild(buildManagedSkuRow(sku));
+    }
+  }
+}
+
+function buildManagedBrandRow(brand, tooltip) {
+  const row = document.createElement('div');
+  row.className = 'cp-checkbox-item cp-purged-item';
+  row.dataset.brand = brand;
+  const label = document.createElement('span');
+  label.className = 'cp-value-label';
+  label.textContent = brand;
+  label.title = tooltip;
+  const restoreBtn = document.createElement('button');
+  restoreBtn.className = 'cp-restore-btn';
+  restoreBtn.textContent = 'Restore';
+  restoreBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    restoreBrand(brand);
+  });
+  row.appendChild(label);
+  row.appendChild(restoreBtn);
+  return row;
+}
+
+function buildManagedSkuRow(sku) {
+  const row = document.createElement('div');
+  row.className = 'cp-checkbox-item cp-purged-item';
+  row.dataset.sku = sku;
+  const label = document.createElement('span');
+  label.className = 'cp-value-label';
+  label.textContent = sku;
+  label.title = sku + ' — always hidden. Click Restore to show again.';
+  const restoreBtn = document.createElement('button');
+  restoreBtn.className = 'cp-restore-btn';
+  restoreBtn.textContent = 'Restore';
+  restoreBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    restoreSku(sku);
+  });
+  row.appendChild(label);
+  row.appendChild(restoreBtn);
+  return row;
+}
+
+function buildCheckboxItem(tabId, raw, unchecked) {
+  const item = document.createElement('label');
+  item.className = 'cp-checkbox-item';
+
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.dataset.rawValue = String(raw);
+  cb.checked = !unchecked.includes(raw);
+  cb.addEventListener('change', () => onCheckboxChange(tabId, raw, cb.checked));
+
+  const label = document.createElement('span');
+  label.className = 'cp-value-label';
+  label.textContent = raw;
+  label.title = String(raw);
+
+  const count = document.createElement('span');
+  count.className = 'filter-count';
+  const counts = getCountsFor(tabId, raw);
+  count.textContent = counts.visible + '/' + counts.total;
+  if (counts.visible === 0) item.classList.add('cp-zero-visible');
+
+  item.appendChild(cb);
+  item.appendChild(label);
+  item.appendChild(count);
+  return item;
+}
+
+function renderGeneralTab(body) {
+  for (const config of RANGE_CONFIG) body.appendChild(renderRangeControl(config));
+}
+
+function renderRangeControl(config) {
+  const section = document.createElement('div');
+  section.className = 'cp-range-section';
+
+  const minBound = state[config.minKey];
+  const maxBound = state[config.maxKey];
+
+  const title = document.createElement('div');
+  title.className = 'cp-range-title';
+  title.textContent = config.label;
+  section.appendChild(title);
+
+  if (!Number.isFinite(minBound) || !Number.isFinite(maxBound)) {
+    const msg = document.createElement('div');
+    msg.className = 'cp-no-data';
+    msg.textContent = 'No ' + config.label.toLowerCase() + ' range available';
+    section.appendChild(msg);
+    return section;
+  }
+
+  const range = state[config.stateKey];
+  const currentMin = range.min !== null ? range.min : minBound;
+  const currentMax = range.max !== null ? range.max : maxBound;
+
+  if (minBound === maxBound) {
+    const onlyValue = document.createElement('div');
+    onlyValue.className = 'cp-range-values';
+    onlyValue.textContent = 'Only: ' + config.format(minBound);
+    section.appendChild(onlyValue);
+    return section;
+  }
+
+  const values = document.createElement('div');
+  values.className = 'cp-range-values';
+  const wrapper = document.createElement('div');
+  wrapper.className = 'cp-range-wrapper';
+
+  const rangeMin = document.createElement('input');
+  rangeMin.type = 'range';
+  rangeMin.min = String(minBound);
+  rangeMin.max = String(maxBound);
+  rangeMin.step = String(config.step);
+  rangeMin.value = String(currentMin);
+  rangeMin.setAttribute('aria-label', config.label + ' minimum');
+
+  const rangeMax = document.createElement('input');
+  rangeMax.type = 'range';
+  rangeMax.min = String(minBound);
+  rangeMax.max = String(maxBound);
+  rangeMax.step = String(config.step);
+  rangeMax.value = String(currentMax);
+  rangeMax.setAttribute('aria-label', config.label + ' maximum');
+
+  rangeMin.addEventListener('input', () => {
+    handleRangeInput(config, 'min', parseFloat(rangeMin.value), rangeMin, rangeMax, values);
+  });
+  rangeMax.addEventListener('input', () => {
+    handleRangeInput(config, 'max', parseFloat(rangeMax.value), rangeMin, rangeMax, values);
+  });
+  rangeMin.addEventListener('change', applyRangeFilter);
+  rangeMax.addEventListener('change', applyRangeFilter);
+
+  wrapper.appendChild(rangeMin);
+  wrapper.appendChild(rangeMax);
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.textContent = 'Clear Range';
+  clearBtn.addEventListener('click', () => {
+    state[config.stateKey] = { min: null, max: null };
+    saveState();
+    applyFilters();
+    updateAllCheckboxCounts();
+    updateBadgeText();
+    if (tabContents.general) renderTab('general');
+  });
+
+  section.appendChild(wrapper);
+  section.appendChild(values);
+  section.appendChild(clearBtn);
+  updateRangeValues(config, values);
+  return section;
+}
+
+function updateRangeValues(config, valuesElement) {
+  const range = state[config.stateKey];
+  const minValue = range.min !== null ? range.min : state[config.minKey];
+  const maxValue = range.max !== null ? range.max : state[config.maxKey];
+  valuesElement.innerHTML = '';
+  const minLabel = document.createElement('span');
+  minLabel.textContent = 'Min: ' + config.format(minValue);
+  const maxLabel = document.createElement('span');
+  maxLabel.textContent = 'Max: ' + config.format(maxValue);
+  valuesElement.appendChild(minLabel);
+  valuesElement.appendChild(maxLabel);
+}
+
+function handleRangeInput(config, which, value, rangeMin, rangeMax, valuesElement) {
+  const range = state[config.stateKey];
+  const defaultMin = state[config.minKey];
+  const defaultMax = state[config.maxKey];
+  const otherValue = which === 'min'
+    ? (range.max !== null ? range.max : defaultMax)
+    : (range.min !== null ? range.min : defaultMin);
+
+  value = roundRangeValue(value, config.step, which === 'min' ? 'down' : 'up');
+  if (which === 'min') {
+    range.min = Math.min(value, otherValue);
+    rangeMin.value = String(range.min);
+  } else {
+    range.max = Math.max(value, otherValue);
+    rangeMax.value = String(range.max);
+  }
+  updateRangeValues(config, valuesElement);
+}
+
+function applyRangeFilter() {
+  exitPreview();
+  saveState();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+function onCheckboxChange(tabId, raw, checked) {
+  exitPreview();
+  if (!state.unchecked[tabId]) state.unchecked[tabId] = [];
+  if (checked) {
+    state.unchecked[tabId] = state.unchecked[tabId].filter(v => v !== raw);
+  } else if (!state.unchecked[tabId].includes(raw)) {
+    state.unchecked[tabId].push(raw);
+  }
+  saveState();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+function switchTab(tabId) {
+  const tabConfig = TAB_CONFIG.find(tab => tab.id === tabId);
+  if (!tabConfig) return;
+  exitPreview();
+  state.activeTab = tabId;
+  saveState();
+  for (const t of panel.querySelectorAll('.cp-tab')) {
+    t.classList.toggle('active', t.dataset.tabId === tabId);
+  }
+  for (const cfg of TAB_CONFIG) {
+    const body = tabContents[cfg.id];
+    if (body) body.style.display = cfg.id === tabId ? '' : 'none';
+  }
+  const controls = panel.querySelector('.cp-controls');
+  if (controls) controls.style.display = tabConfig.type === 'checkbox' ? '' : 'none';
+  updateAllCheckboxCounts();
+}
+
+function setAllChecked(tabId, checked) {
+  const tabConfig = TAB_CONFIG.find(tab => tab.id === tabId);
+  if (!tabConfig || tabConfig.type !== 'checkbox') return;
+  exitPreview();
+  if (!state.unchecked[tabId]) state.unchecked[tabId] = [];
+  state.unchecked[tabId] = checked ? [] : getUniqueValues(tabId);
+  saveState();
+  renderTab(tabId);
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+// --- counts, toggles, chrome ------------------------------------------------
+
+function updateAllCheckboxCounts() {
+  if (!panel || !panel.parentNode) return;
+  const activeTabId = state.activeTab;
+  const tabBody = tabContents[activeTabId];
+  if (tabBody) {
+    for (const cb of tabBody.querySelectorAll('input[type="checkbox"]')) {
+      const rawValue = cb.dataset.rawValue;
+      const counts = getCountsFor(activeTabId, rawValue);
+      const item = cb.closest('.cp-checkbox-item');
+      const countSpan = cb.parentElement.querySelector('.filter-count');
+      if (countSpan) countSpan.textContent = counts.visible + '/' + counts.total;
+      if (item) item.classList.toggle('cp-zero-visible', counts.visible === 0);
+    }
+  }
+  updateTabCounts();
+}
+
+function getOverallCounts() {
+  let visible = 0;
+  for (const [, entry] of rowData) {
+    if (rowPassesFilters(entry, null)) visible++;
+  }
+  return { visible, total: rowData.size };
+}
+
+function updateTabCounts() {
+  if (!panel) return;
+  const countEl = panel.querySelector('.cp-tab-count');
+  if (!countEl) return;
+  const counts = getOverallCounts();
+  countEl.textContent = counts.visible + '/' + counts.total;
+}
+
+function updateBadgeText() {
+  // The collapsed badge was removed at the user's request; the collapsed state
+  // is the drag bar alone. Kept as a no-op so call sites stay valid.
+}
+
+function toggleFilters() {
+  if (previewBrand !== null) exitPreview();
+  state.filtersEnabled = !state.filtersEnabled;
+  saveState();
+  updateEnabledToggleUi();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+}
+
+function updateEnabledToggleUi() {
+  if (!panel) return;
+  const btn = panel.querySelector('.cp-enabled-btn');
+  if (!btn) return;
+  btn.textContent = state.filtersEnabled ? 'ON' : 'OFF';
+  btn.classList.toggle('cp-active', state.filtersEnabled);
+}
+
+function updatePanelPreviewUi() {
+  const chip = panel ? panel.querySelector('.cp-preview-chip') : null;
+  if (!chip) return;
+  if (previewBrand !== null) {
+    chip.textContent = '\u2715 ' + previewBrand;
+    chip.style.display = '';
+    chip.classList.add('cp-active');
+  } else {
+    chip.style.display = 'none';
+    chip.classList.remove('cp-active');
+  }
+}
+
+function copyVisibleList() {
+  const lines = [];
+  for (const [, entry] of rowData) {
+    const hideTarget = entry.hideTarget || entry.row;
+    if (hideTarget && hideTarget.style.display === 'none') continue;
+    const name = entry.data.name;
+    if (!name) continue;
+    const size = Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
+      ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
+      : '';
+    lines.push(name + '\t' + size);
+  }
+  if (lines.length) copyTextToClipboard(lines.join('\n'));
+}
+
+const IS_SAFARI_LIKE = (() => {
+  const ua = navigator.userAgent || '';
+  return /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR/i.test(ua);
+})();
+
+function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
+      return;
+    }
+  } catch (_) { /* fall through to the selection fallback */ }
+  fallbackCopyText(text);
+}
+
+function fallbackCopyText(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  } catch (_) { /* nothing else to try; the caller never depends on this */ }
+}
+
+// --- font size --------------------------------------------------------------
+
+const ZOOM_SUPPORTED = (() => {
+  try {
+    return typeof CSS !== 'undefined' && !!CSS.supports && CSS.supports('zoom', '1');
+  } catch (_) {
+    return false;
+  }
+})();
+
+function applyFontSize() {
+  if (!panel) return;
+  const scale = state.fontSize / 100;
+  if (ZOOM_SUPPORTED) {
+    panel.style.zoom = String(scale);
+    return;
+  }
+  if (scale === 1) {
+    panel.style.transform = '';
+    return;
+  }
+  if (!panel.style.left && !panel.style.top) {
+    const rect = panel.getBoundingClientRect();
+    panel.style.left = Math.max(0, rect.left) + 'px';
+    panel.style.top = Math.max(0, rect.top) + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+  }
+  panel.style.transformOrigin = '0 0';
+  panel.style.transform = 'scale(' + scale + ')';
+}
+
+function adjustFontSize(factor) {
+  let next = state.fontSize * factor;
+  next = Math.max(50, Math.min(200, next));
+  if (next === state.fontSize) return;
+  state.fontSize = next;
+  saveState();
+  applyFontSize();
+}
+
+// --- details ----------------------------------------------------------------
+
+function showAllDetails() {
+  const btn = panel ? panel.querySelector('#cp-details-btn') : null;
+  if (detailsExpanded) {
+    if (detailsTimer !== null) { clearTimeout(detailsTimer); detailsTimer = null; }
+    removeAllDetails();
+    if (btn) btn.classList.remove('cp-active');
+    detailsExpanded = false;
+    return;
+  }
+  expandAllBlendInfo();
+  detailsTimer = setTimeout(() => {
+    detailsTimer = null;
+    if (scanRows()) {
+      refreshSorting();
+      renderAllTabs();
       applyFilters();
       updateAllCheckboxCounts();
       updateBadgeText();
-    });
-    if (state.hideSoldOut) soldOutBtn.classList.add('cp-active');
-    const alphaBtn = document.createElement('button');
-    alphaBtn.className = 'cp-action-btn';
-    alphaBtn.id = 'cp-alphabetize-btn';
-    alphaBtn.textContent = 'Alphabetize';
-    alphaBtn.title = 'Sort products by brand, then title (click again to restore original order)';
-    alphaBtn.addEventListener('click', () => {
-      if (alphabeticalOrder === null) {
-        sortRowsByBrand();
-        alphaBtn.classList.add('cp-active');
-      } else {
-        restoreRowOrder();
-        alphaBtn.classList.remove('cp-active');
-      }
-    });
-    actions.appendChild(alphaBtn);
-    actions.appendChild(expandBtn);
-    actions.appendChild(soldOutBtn);
-
-    const controls = document.createElement('div');
-    controls.className = 'cp-controls';
-    controls.style.display = state.activeTab === 'general' ? 'none' : '';
-    const selectAllBtn = document.createElement('button');
-    selectAllBtn.textContent = 'Select All';
-    selectAllBtn.addEventListener('click', () => setAllChecked(state.activeTab, true));
-    const deselectAllBtn = document.createElement('button');
-    deselectAllBtn.textContent = 'Deselect All';
-    deselectAllBtn.addEventListener('click', () => setAllChecked(state.activeTab, false));
-    controls.appendChild(selectAllBtn);
-    controls.appendChild(deselectAllBtn);
-
-    tabContents = {};
-    for (const cfg of TAB_CONFIG) {
-      const div = document.createElement('div');
-      div.className = 'cp-tab-content';
-      div.dataset.tabId = cfg.id;
-      if (cfg.id !== state.activeTab) div.style.display = 'none';
-      tabContents[cfg.id] = div;
     }
+  }, 250);
+  if (btn) btn.classList.add('cp-active');
+  detailsExpanded = true;
+}
 
-    container.appendChild(dragHandle);
-    container.appendChild(tabBar);
-    buildDecodedUi(container, tabBar);
-    container.appendChild(actions);
-    container.appendChild(controls);
-    for (const cfg of TAB_CONFIG) {
-      container.appendChild(tabContents[cfg.id]);
-    }
-    container.appendChild(buildFooterLinks());
+// The storefront's own per-row details toggle, when the layout has one.
+function expandAllBlendInfo() {
+  const toggles = document.querySelectorAll('.information-blend-info, .information-show-details');
+  for (const toggle of toggles) {
+    if (toggle.getAttribute('aria-expanded') === 'true') continue;
+    toggle.click();
+  }
+}
 
-    if (state.pos.x !== null && state.pos.y !== null) {
-      // Clamp to the current viewport so a position saved on a larger window
-      // or a different display still leaves the panel reachable.
-      const x = Math.max(0, Math.min(state.pos.x, window.innerWidth - 40));
-      const y = Math.max(0, Math.min(state.pos.y, window.innerHeight - 32));
-      container.style.left = x + 'px';
-      container.style.top = y + 'px';
-      container.style.right = 'auto';
-      container.style.bottom = 'auto';
-    }
+function removeAllDetails() {
+  for (const toggle of document.querySelectorAll('.information-blend-info, .information-show-details')) {
+    if (toggle.getAttribute('aria-expanded') !== 'true') continue;
+    toggle.click();
+  }
+}
 
-    (document.body || document.documentElement).appendChild(container);
-    panel = container;
+// --- drag -------------------------------------------------------------------
 
-    setupDrag(dragHandle, container);
-    collapseBtn.addEventListener('click', () => {
-      state.collapsed = !state.collapsed;
-      saveState();
-      // Collapse/expand simply toggles the bar view; the container keeps its
-      // fixed position throughout, so there is no badge overlay and no jump.
-      container.classList.toggle('cp-collapsed', state.collapsed);
-      collapseBtn.textContent = state.collapsed ? '\u{1F537}' : '\u274C';
-      collapseBtn.title = state.collapsed ? 'Expand' : 'Collapse';
-      updateBadgeText();
-    });
+function setupDrag(handle, container) {
+  if (!handle) return;
+  let dragging = false;
+  let startX, startY, elStartX, elStartY;
 
-    copyBtn.addEventListener('click', () => {
-      const lines = [];
-      for (const [el, entry] of rowData) {
-        // Visibility lives on hideTarget: grid rows hide themselves, but
-        // grouped deal items hide through their wrapping column. Checking el
-        // alone would copy filtered-out deal items.
-        if (entry.hideTarget.style.display === 'none') continue;
-        let name = '';
-        let size = '';
-        if (el.tagName === 'TR') {
-          const nameEl = el.querySelector('.cigar-alt-name');
-          if (!nameEl) continue;
-          name = nameEl.textContent.trim();
-          const attrRows = el.querySelectorAll('.cigar-attr-row');
-          for (const ar of attrRows) {
-            const lbl = ar.querySelector('.cigar-attr-label');
-            if (lbl && lbl.textContent.trim() === 'Size') {
-              const val = ar.querySelector('.cigar-attr-value');
-              if (val) size = val.textContent.trim();
-              break;
-            }
-          }
-        } else {
-          const nameEl = el.querySelector('.item-name');
-          if (!nameEl) continue;
-          name = nameEl.textContent.trim();
-        }
-        lines.push(name + '\t' + size);
-      }
-      if (lines.length) {
-        copyTextToClipboard(lines.join('\n'));
-      }
-    });
-
-    container.addEventListener('contextmenu', onPanelContextMenu);
-
-    renderAllTabs();
-    updateBadgeText();
-    updatePanelPreviewUi();
-    updateEnabledToggleUi();
-    updateTabCounts();
-    applyFontSize();
-    renderDecodedUi();
-
-    return container;
+  function getZoom(el) {
+    const z = parseFloat(getComputedStyle(el).zoom);
+    return Number.isFinite(z) && z > 0 ? z : 1;
   }
 
-  function updatePanelPreviewUi() {
-    const chip = panel ? panel.querySelector('.cp-preview-chip') : null;
-    if (!chip) return;
-    if (previewBrand !== null) {
-      chip.textContent = '\u2715 ' + previewBrand;
-      chip.style.display = '';
-      chip.classList.add('cp-active');
-    } else {
-      chip.style.display = 'none';
-      chip.classList.remove('cp-active');
-    }
+  function onMouseDown(e) {
+    const t = e.target;
+    if (t && t.closest && t.closest('button, input')) return;
+    if (t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT')) return;
+    if (e.isPrimary === false) return;
+    dragging = true;
+    const rect = container.getBoundingClientRect();
+    startX = e.clientX;
+    startY = e.clientY;
+    elStartX = rect.left;
+    elStartY = rect.top;
+    e.preventDefault();
   }
 
-  function onPanelContextMenu(e) {
+  function onMouseMove(e) {
+    if (!dragging) return;
+    const zoom = getZoom(container);
+    const visualX = elStartX + (e.clientX - startX);
+    const visualY = elStartY + (e.clientY - startY);
+    container.style.left = Math.max(0, visualX / zoom) + 'px';
+    container.style.top = Math.max(0, visualY / zoom) + 'px';
+    container.style.right = 'auto';
+    container.style.bottom = 'auto';
+  }
+
+  function onMouseUp() {
+    if (!dragging) return;
+    dragging = false;
+    state.pos = { x: container.offsetLeft, y: container.offsetTop };
+    saveState();
+  }
+
+  const supportsPointer = typeof window.PointerEvent === 'function';
+  handle.addEventListener(supportsPointer ? 'pointerdown' : 'mousedown', onMouseDown);
+  document.addEventListener(supportsPointer ? 'pointermove' : 'mousemove', onMouseMove);
+  document.addEventListener(supportsPointer ? 'pointerup' : 'mouseup', onMouseUp);
+}
+
+// --- context menu -----------------------------------------------------------
+
+// Right-click routing. A brand checkbox always opens the brand menu, because it
+// is not a product. A product row opens whichever menu the mode bar selects.
+function onPanelContextMenu(e) {
+  if (!e.target || !e.target.closest) return;
+
+  const item = e.target.closest('.cp-checkbox-item');
+  if (item) {
     if (state.activeTab !== 'brand') return;
-    if (!e.target || !e.target.closest) return;
-    const item = e.target.closest('.cp-checkbox-item');
-    if (!item) return;
-    // Managed (purged/ignored) rows carry their brand in data-brand.
     if (!item.querySelector('input[type="checkbox"]')) {
       if (!item.dataset.brand) return;
       e.preventDefault();
-      openBrandContextMenu(item.dataset.brand, e.clientX, e.clientY);
+      openMenu({ kind: 'brand', brand: item.dataset.brand }, e.clientX, e.clientY);
       return;
     }
     const cb = item.querySelector('input[type="checkbox"]');
     e.preventDefault();
-    openBrandContextMenu(cb.dataset.rawValue, e.clientX, e.clientY);
+    openMenu({ kind: 'brand', brand: cb.dataset.rawValue }, e.clientX, e.clientY);
+    return;
   }
+}
 
-  function ensureContextMenu() {
-    if (contextMenu && contextMenu.parentNode) return contextMenu;
-    contextMenu = document.createElement('div');
-    contextMenu.id = 'cp-context-menu';
+// Product-row right-click. Attached to the page, not the panel, because the rows
+// belong to the storefront.
+function onPageContextMenu(e) {
+  if (!e.target || !e.target.closest || !adapter) return;
+  const row = e.target.closest('tr.deals-card, article.card[data-product-id], article.card[data-member-price-sku]');
+  if (!row) return;
+  const entry = rowData.get(row);
+  if (!entry) return;
 
-    const previewItem = document.createElement('div');
-    previewItem.className = 'cp-context-item';
-    previewItem.textContent = '\u{1F50D} Focus';
-    previewItem.addEventListener('click', () => {
-      const brand = contextMenuBrand;
-      closeBrandContextMenu();
-      if (brand !== null) startPreview(brand);
+  e.preventDefault();
+  if (state.purgeMode === 'sku') {
+    const sku = skuOf(entry);
+    openMenu({
+      kind: 'sku',
+      sku: sku || null,
+      brand: brandOf(entry),
+      name: entry.data.name,
+      productId: entry.data.productId,
+      entry,
+    }, e.clientX, e.clientY);
+    return;
+  }
+  openMenu({ kind: 'brand', brand: brandOf(entry), entry }, e.clientX, e.clientY);
+}
+
+function ensureContextMenu() {
+  if (contextMenu && contextMenu.parentNode) return contextMenu;
+  contextMenu = document.createElement('div');
+  contextMenu.id = 'cp-context-menu';
+  (document.body || document.documentElement).appendChild(contextMenu);
+  return contextMenu;
+}
+
+function openMenu(target, x, y) {
+  contextTarget = target;
+  const menu = ensureContextMenu();
+  menu.innerHTML = '';
+
+  if (target.kind === 'sku') {
+    const heading = document.createElement('div');
+    heading.className = 'cp-context-heading';
+    heading.textContent = 'Purge this SKU';
+    menu.appendChild(heading);
+
+    const nameLine = document.createElement('div');
+    nameLine.className = 'cp-context-sku';
+    nameLine.textContent = target.name || '(unnamed product)';
+    menu.appendChild(nameLine);
+
+    const skuLine = document.createElement('div');
+    skuLine.className = 'cp-context-sku';
+    skuLine.textContent = target.sku ? 'SKU ' + target.sku : 'SKU not known yet';
+    menu.appendChild(skuLine);
+
+    // Measuring is a separate, explicit action. It writes to the cart and then
+    // removes its own line, so it must never happen on a stray right-click.
+    if (target.entry && target.entry.data.productId) {
+      const measure = document.createElement('div');
+      measure.className = 'cp-context-item';
+      measure.textContent = '\u{1F4B0} Measure cart price @ ' + state.cartQty;
+      measure.addEventListener('click', () => {
+        const entry = target.entry;
+        closeMenu();
+        state.priceMode = 'cart';
+        saveState();
+        renderPriceBar();
+        probePriceFor(entry).then(result => {
+          if (result) {
+            showCartPrice(entry, result);
+          } else if (panel) {
+            const status = panel.querySelector('#cp-price-status');
+            if (status) status.textContent = priceProbe.message || 'Measurement failed';
+          }
+        });
+      });
+      menu.appendChild(measure);
+    }
+
+    if (target.sku) {
+      const purge = document.createElement('div');
+      purge.className = 'cp-context-item cp-context-danger';
+      purge.textContent = state.purgedSkus.includes(target.sku) ? 'Restore this SKU' : '\u{1F6AB} Hide this SKU always';
+      purge.addEventListener('click', () => {
+        const sku = target.sku;
+        closeMenu();
+        if (state.purgedSkus.includes(sku)) restoreSku(sku);
+        else purgeSku(sku);
+      });
+      menu.appendChild(purge);
+    } else {
+      // No SKU means no exact identity. Purging by name would hide siblings the
+      // user did not point at, so this state offers the brand instead.
+      const unknown = document.createElement('div');
+      unknown.className = 'cp-context-item cp-context-disabled';
+      unknown.textContent = 'SKU not known yet — will resolve after the index loads';
+      menu.appendChild(unknown);
+
+      if (target.brand && target.brand !== 'Unknown') {
+        const byBrand = document.createElement('div');
+        byBrand.className = 'cp-context-item cp-context-danger';
+        byBrand.textContent = '\u{1F6AB} Hide ' + target.brand + ' instead';
+        byBrand.addEventListener('click', () => {
+          closeMenu();
+          purgeBrand(target.brand);
+        });
+        menu.appendChild(byBrand);
+      }
+    }
+  } else {
+    const brand = target.brand;
+    const heading = document.createElement('div');
+    heading.className = 'cp-context-heading';
+    heading.textContent = brand;
+    menu.appendChild(heading);
+
+    if (target.entry && target.entry.data.productId) {
+      const measure = document.createElement('div');
+      measure.className = 'cp-context-item';
+      measure.textContent = '\u{1F4B0} Measure cart price @ ' + state.cartQty;
+      measure.addEventListener('click', () => {
+        const entry = target.entry;
+        closeMenu();
+        state.priceMode = 'cart';
+        saveState();
+        renderPriceBar();
+        probePriceFor(entry).then(result => {
+          if (result) showCartPrice(entry, result);
+          else if (panel) {
+            const status = panel.querySelector('#cp-price-status');
+            if (status) status.textContent = priceProbe.message || 'Measurement failed';
+          }
+        });
+      });
+      menu.appendChild(measure);
+    }
+
+    const focus = document.createElement('div');
+    focus.className = 'cp-context-item';
+    focus.textContent = '\u{1F50D} Focus';
+    focus.addEventListener('click', () => {
+      closeMenu();
+      startPreview(brand);
     });
 
-    const purgeItem = document.createElement('div');
-    purgeItem.className = 'cp-context-item cp-context-danger';
-    purgeItem.addEventListener('click', () => {
-      const brand = contextMenuBrand;
-      closeBrandContextMenu();
-      if (brand === null) return;
-      if (isBrandPurged(brand)) restoreBrand(brand);
-      else purgeBrand(brand);
-    });
-
-    const ignoreItem = document.createElement('div');
-    ignoreItem.className = 'cp-context-item cp-context-warn';
-    ignoreItem.addEventListener('click', () => {
-      const brand = contextMenuBrand;
-      closeBrandContextMenu();
-      if (brand === null) return;
+    const ignore = document.createElement('div');
+    ignore.className = 'cp-context-item cp-context-warn';
+    ignore.textContent = isBrandIgnored(brand) ? '\u21A9 Un-remove' : '\u26A0\uFE0F Hide When Not Bundled';
+    ignore.addEventListener('click', () => {
+      closeMenu();
       if (isBrandIgnored(brand)) restoreBrand(brand);
       else ignoreBrand(brand);
     });
 
-    contextMenu.appendChild(previewItem);
-    contextMenu.appendChild(ignoreItem);
-    contextMenu.appendChild(purgeItem);
-    (document.body || document.documentElement).appendChild(contextMenu);
-    return contextMenu;
-  }
-
-  function openBrandContextMenu(brand, x, y) {
-    contextMenuBrand = brand;
-    const menu = ensureContextMenu();
-    const [, ignoreItem, purgeItem] = menu.querySelectorAll('.cp-context-item');
-    ignoreItem.textContent = isBrandIgnored(brand)
-      ? '\u21A9 Un-remove'
-      : '\u26A0\uFE0F Hide When Not Bundled';
-    purgeItem.textContent = isBrandPurged(brand)
-      ? '\u21A9 Un-hide'
-      : '\u{1F6AB} Hide Always';
-    menu.style.visibility = 'hidden';
-    menu.style.display = 'block';
-    const rect = menu.getBoundingClientRect();
-    const left = Math.min(x, window.innerWidth - rect.width - 4);
-    const top = Math.min(y, window.innerHeight - rect.height - 4);
-    menu.style.left = Math.max(0, left) + 'px';
-    menu.style.top = Math.max(0, top) + 'px';
-    menu.style.visibility = '';
-  }
-
-  function closeBrandContextMenu() {
-    contextMenuBrand = null;
-    if (contextMenu) contextMenu.style.display = 'none';
-  }
-
-  document.addEventListener('click', e => {
-    if (contextMenu && !contextMenu.contains(e.target)) closeBrandContextMenu();
-  });
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    closeBrandContextMenu();
-    exitPreview();
-  });
-
-  function setupDrag(handle, container) {
-    let dragging = false;
-    let startX, startY, elStartX, elStartY;
-
-    function getZoom(el) {
-      const z = parseFloat(getComputedStyle(el).zoom);
-      return Number.isFinite(z) && z > 0 ? z : 1;
-    }
-
-    function onMouseDown(e) {
-      // closest() survives nested markup inside buttons/inputs (SVG, spans).
-      const t = e.target;
-      if (t && t.closest && t.closest('button, input')) return;
-      if (t && (t.tagName === 'BUTTON' || t.tagName === 'INPUT')) return;
-      // Ignore secondary touches so a second finger can't hijack the drag.
-      if (e.isPrimary === false) return;
-      dragging = true;
-      const rect = container.getBoundingClientRect();
-      startX = e.clientX;
-      startY = e.clientY;
-      // getBoundingClientRect is scaled by zoom, but mouse coords are not, so
-      // track the visual (viewport) start and undo zoom when setting left/top.
-      elStartX = rect.left;
-      elStartY = rect.top;
-      e.preventDefault();
-    }
-
-    function onMouseMove(e) {
-      if (!dragging) return;
-      const zoom = getZoom(container);
-      const visualX = elStartX + (e.clientX - startX);
-      const visualY = elStartY + (e.clientY - startY);
-      // Mouse deltas are viewport px; converting to layout px divides out zoom.
-      container.style.left = Math.max(0, visualX / zoom) + 'px';
-      container.style.top = Math.max(0, visualY / zoom) + 'px';
-      container.style.right = 'auto';
-      container.style.bottom = 'auto';
-    }
-
-    function onMouseUp() {
-      if (!dragging) return;
-      dragging = false;
-      // offsetLeft/offsetTop are unscaled layout coords, so persisting them
-      // reproduces the same on-screen position at the same zoom next session.
-      state.pos = { x: container.offsetLeft, y: container.offsetTop };
-      saveState();
-    }
-
-    // Pointer events cover mouse, pen, and touch input; engines without them
-    // keep the mouse fallback. touch-action: none on the handle (see CSS)
-    // stops touch drags from being interpreted as page scrolls.
-    const supportsPointer = typeof window.PointerEvent === 'function';
-    handle.addEventListener(supportsPointer ? 'pointerdown' : 'mousedown', onMouseDown);
-    document.addEventListener(supportsPointer ? 'pointermove' : 'mousemove', onMouseMove);
-    document.addEventListener(supportsPointer ? 'pointerup' : 'mouseup', onMouseUp);
-  }
-
-  function renderAllTabs() {
-    for (const cfg of TAB_CONFIG) {
-      renderTab(cfg.id);
-    }
-  }
-
-  function renderTab(tabId) {
-    const body = tabContents[tabId];
-    if (!body) return;
-    body.innerHTML = '';
-
-    if (tabId === 'general') {
-      renderGeneralTab(body);
-      return;
-    }
-
-    const purged = tabId === 'brand' ? state.purgedBrands : [];
-    const ignored = tabId === 'brand' ? state.ignoredBrands : [];
-    const values = getUniqueValues(tabId)
-      .filter(v => !purged.includes(v) && !ignored.includes(v));
-    if (values.length === 0 && purged.length === 0 && ignored.length === 0) {
-      const msg = document.createElement('div');
-      msg.className = 'cp-no-data';
-      msg.textContent = 'No values found';
-      body.appendChild(msg);
-      return;
-    }
-
-    const unchecked = state.unchecked[tabId] || [];
-
-    for (const raw of values) {
-      body.appendChild(buildCheckboxItem(tabId, raw, unchecked));
-    }
-
-    // "Hidden when not bundled" (ignored) comes first, then "always hidden".
-    if (ignored.length > 0) {
-      const divider = document.createElement('div');
-      divider.className = 'cp-ignored-header';
-      divider.textContent = 'Hide When Not Bundled';
-      body.appendChild(divider);
-      for (const brand of [...ignored].sort((a, b) => a.localeCompare(b))) {
-        body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden when not bundled. Click Restore to show again.'));
-      }
-    }
-
-    if (purged.length > 0) {
-      const divider = document.createElement('div');
-      divider.className = 'cp-purged-header';
-      divider.textContent = 'Hide Always';
-      body.appendChild(divider);
-      for (const brand of [...purged].sort((a, b) => a.localeCompare(b))) {
-        body.appendChild(buildManagedBrandRow(brand, brand + ' — always hidden. Click Restore to show again.'));
-      }
-    }
-  }
-
-  function buildManagedBrandRow(brand, tooltip) {
-    const row = document.createElement('div');
-    row.className = 'cp-checkbox-item cp-purged-item';
-    row.dataset.brand = brand;
-    const label = document.createElement('span');
-    label.className = 'cp-value-label';
-    label.textContent = brand;
-    label.title = tooltip;
-    const restoreBtn = document.createElement('button');
-    restoreBtn.className = 'cp-restore-btn';
-    restoreBtn.textContent = 'Restore';
-    restoreBtn.addEventListener('click', e => {
-      e.stopPropagation();
-      restoreBrand(brand);
-    });
-    row.appendChild(label);
-    row.appendChild(restoreBtn);
-    return row;
-  }
-
-  function buildCheckboxItem(tabId, raw, unchecked) {
-    const item = document.createElement('label');
-    item.className = 'cp-checkbox-item';
-
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.dataset.rawValue = String(raw);
-    cb.checked = !unchecked.includes(raw);
-    cb.addEventListener('change', () => onCheckboxChange(tabId, raw, cb.checked));
-
-    const label = document.createElement('span');
-    label.className = 'cp-value-label';
-    label.textContent = raw;
-    label.title = String(raw);
-
-    const count = document.createElement('span');
-    count.className = 'filter-count';
-    const counts = getCountsFor(tabId, raw);
-    count.textContent = counts.visible + '/' + counts.total;
-    if (counts.visible === 0) item.classList.add('cp-zero-visible');
-
-    item.appendChild(cb);
-    item.appendChild(label);
-    item.appendChild(count);
-    return item;
-  }
-
-  function renderGeneralTab(body) {
-    for (const config of RANGE_CONFIG) {
-      body.appendChild(renderRangeControl(config));
-    }
-  }
-
-  function renderRangeControl(config) {
-    const section = document.createElement('div');
-    section.className = 'cp-range-section';
-
-    const minBound = state[config.minKey];
-    const maxBound = state[config.maxKey];
-    const title = document.createElement('div');
-    title.className = 'cp-range-title';
-    title.textContent = config.label;
-    section.appendChild(title);
-
-    if (!Number.isFinite(minBound) || !Number.isFinite(maxBound)) {
-      const msg = document.createElement('div');
-      msg.className = 'cp-no-data';
-      msg.textContent = `No ${config.label.toLowerCase()} range available`;
-      section.appendChild(msg);
-      return section;
-    }
-
-    const range = state[config.stateKey];
-    const currentMin = range.min !== null ? range.min : minBound;
-    const currentMax = range.max !== null ? range.max : maxBound;
-
-    if (minBound === maxBound) {
-      const onlyValue = document.createElement('div');
-      onlyValue.className = 'cp-range-values';
-      onlyValue.textContent = 'Only: ' + config.format(minBound);
-      section.appendChild(onlyValue);
-      return section;
-    }
-
-    const values = document.createElement('div');
-    values.className = 'cp-range-values';
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'cp-range-wrapper';
-
-    const rangeMin = document.createElement('input');
-    rangeMin.type = 'range';
-    rangeMin.min = String(minBound);
-    rangeMin.max = String(maxBound);
-    rangeMin.step = String(config.step);
-    rangeMin.value = String(currentMin);
-    rangeMin.setAttribute('aria-label', `${config.label} minimum`);
-
-    const rangeMax = document.createElement('input');
-    rangeMax.type = 'range';
-    rangeMax.min = String(minBound);
-    rangeMax.max = String(maxBound);
-    rangeMax.step = String(config.step);
-    rangeMax.value = String(currentMax);
-    rangeMax.setAttribute('aria-label', `${config.label} maximum`);
-
-    rangeMin.addEventListener('input', () => {
-      handleRangeInput(config, 'min', parseFloat(rangeMin.value), rangeMin, rangeMax, values);
-    });
-    rangeMax.addEventListener('input', () => {
-      handleRangeInput(config, 'max', parseFloat(rangeMax.value), rangeMin, rangeMax, values);
-    });
-    rangeMin.addEventListener('change', applyRangeFilter);
-    rangeMax.addEventListener('change', applyRangeFilter);
-
-    wrapper.appendChild(rangeMin);
-    wrapper.appendChild(rangeMax);
-
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.textContent = 'Clear Range';
-    clearBtn.addEventListener('click', () => {
-      state[config.stateKey] = { min: null, max: null };
-      saveState();
-      applyFilters();
-      updateAllCheckboxCounts();
-      updateBadgeText();
-      if (tabContents.general) renderTab('general');
+    const purge = document.createElement('div');
+    purge.className = 'cp-context-item cp-context-danger';
+    purge.textContent = isBrandPurged(brand) ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Always';
+    purge.addEventListener('click', () => {
+      closeMenu();
+      if (isBrandPurged(brand)) restoreBrand(brand);
+      else purgeBrand(brand);
     });
 
-    section.appendChild(wrapper);
-    section.appendChild(values);
-    section.appendChild(clearBtn);
-    updateRangeValues(config, values);
-
-    return section;
+    menu.appendChild(focus);
+    menu.appendChild(ignore);
+    menu.appendChild(purge);
   }
 
-  function updateRangeValues(config, valuesElement) {
-    const range = state[config.stateKey];
-    const minValue = range.min !== null ? range.min : state[config.minKey];
-    const maxValue = range.max !== null ? range.max : state[config.maxKey];
-    valuesElement.innerHTML = '';
-    const minLabel = document.createElement('span');
-    minLabel.textContent = 'Min: ' + config.format(minValue);
-    const maxLabel = document.createElement('span');
-    maxLabel.textContent = 'Max: ' + config.format(maxValue);
-    valuesElement.appendChild(minLabel);
-    valuesElement.appendChild(maxLabel);
+  menu.style.visibility = 'hidden';
+  menu.style.display = 'block';
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.max(0, Math.min(x, window.innerWidth - rect.width - 4)) + 'px';
+  menu.style.top = Math.max(0, Math.min(y, window.innerHeight - rect.height - 4)) + 'px';
+  menu.style.visibility = '';
+}
+
+function closeMenu() {
+  contextTarget = null;
+  if (contextMenu) contextMenu.style.display = 'none';
+}
+
+document.addEventListener('click', e => {
+  if (contextMenu && !contextMenu.contains(e.target)) closeMenu();
+});
+document.addEventListener('contextmenu', e => {
+  if (contextMenu && contextMenu.contains(e.target)) return;
+  onPageContextMenu(e);
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  closeMenu();
+  exitPreview();
+});
+
+  // ---- src/main.js ----
+// Bootstrap and lifecycle.
+//
+// Order: detect the layout, build the panel from whatever rows exist, then load
+// the two supporting datasets in the background. The panel is usable before
+// either dataset lands: deal pages already publish brand and SKU, and a category
+// card resolves to an explicit "Unknown" until the index arrives.
+
+function readBrandCache() {
+  try {
+    const raw = localStorage.getItem(BRAND_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.entries)) return null;
+    if (Date.now() - Number(parsed.at || 0) > BRAND_CACHE_TTL_MS) return null;
+    return parsed.entries;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeBrandCache(entries) {
+  try {
+    localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({ at: Date.now(), entries }));
+  } catch (_) { /* cache is best effort; the directory refetches next visit */ }
+}
+
+// The storefront's brand directory. Reading the rendered links is more reliable
+// than guessing slugs, and it is the only source that publishes every brand the
+// site recognises.
+async function loadBrandDirectory() {
+  const cached = readBrandCache();
+  if (cached) {
+    brandIndex = createBrandIndex(cached);
+    refreshResolvedBrands();
+    return brandIndex;
   }
 
-  function handleRangeInput(config, which, value, rangeMin, rangeMax, valuesElement) {
-    const range = state[config.stateKey];
-    const defaultMin = state[config.minKey];
-    const defaultMax = state[config.maxKey];
-    const otherValue = which === 'min'
-      ? (range.max !== null ? range.max : defaultMax)
-      : (range.min !== null ? range.min : defaultMin);
-
-    value = roundRangeValue(value, config.step, which === 'min' ? 'down' : 'up');
-    if (which === 'min') {
-      range.min = Math.min(value, otherValue);
-      rangeMin.value = String(range.min);
-    } else {
-      range.max = Math.max(value, otherValue);
-      rangeMax.value = String(range.max);
+  try {
+    const response = await fetch('/brands.html', { credentials: 'omit', cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const html = await response.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const entries = [];
+    for (const anchor of doc.querySelectorAll('a[href]')) {
+      const match = String(anchor.getAttribute('href')).match(/\/brands\/([a-z0-9-]+)\/?$/);
+      if (!match) continue;
+      const name = String(anchor.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      if (entries.some(entry => entry.slug === match[1])) continue;
+      entries.push({ name, slug: match[1] });
     }
-    updateRangeValues(config, valuesElement);
+    if (!entries.length) throw new Error('directory returned no brands');
+    writeBrandCache(entries);
+    brandIndex = createBrandIndex(entries);
+    refreshResolvedBrands();
+    return brandIndex;
+  } catch (err) {
+    // A missing directory must not disable the panel: the site's own brand
+    // strings still resolve, only without canonical spelling.
+    if (!brandIndex) brandIndex = createBrandIndex([]);
+    console.log('[CigarPage Filter] brand directory unavailable:', err && err.message ? err.message : err);
+    return brandIndex;
+  }
+}
+
+function readIndexCache() {
+  try {
+    const raw = sessionStorage.getItem(INDEX_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.hits)) return null;
+    if (Date.now() - Number(parsed.at || 0) > INDEX_CACHE_TTL_MS) return null;
+    return parsed.hits;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeIndexCache(hits) {
+  try {
+    sessionStorage.setItem(INDEX_CACHE_KEY, JSON.stringify({ at: Date.now(), hits }));
+  } catch (_) { /* quota is small for this; a miss only costs one refetch */ }
+}
+
+// Category listings cannot filter or purge without brand and SKU, so the index
+// is what makes the panel useful there. Deal pages are already complete and do
+// not wait for it.
+async function loadEnrichmentIndex() {
+  enrichment = createEnrichmentIndex();
+
+  const cached = readIndexCache();
+  if (cached) {
+    for (const hit of cached) enrichment.addHit(hit);
+    enrichment.markComplete();
+    refreshResolvedBrands();
+    return enrichment;
   }
 
-  function applyRangeFilter() {
-    exitPreview();
-    saveState();
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function onCheckboxChange(tabId, raw, checked) {
-    exitPreview();
-    if (!state.unchecked[tabId]) state.unchecked[tabId] = [];
-    if (checked) {
-      state.unchecked[tabId] = state.unchecked[tabId].filter(v => v !== raw);
-    } else {
-      if (!state.unchecked[tabId].includes(raw)) {
-        state.unchecked[tabId].push(raw);
-      }
-    }
-    saveState();
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function switchTab(tabId) {
-    const tabConfig = TAB_CONFIG.find(tab => tab.id === tabId);
-    if (!tabConfig) return;
-    exitPreview();
-    state.activeTab = tabId;
-    saveState();
-    const tabs = panel.querySelectorAll('.cp-tab');
-    for (const t of tabs) {
-      t.classList.toggle('active', t.dataset.tabId === tabId);
-    }
-    for (const cfg of TAB_CONFIG) {
-      const body = tabContents[cfg.id];
-      if (body) body.style.display = cfg.id === tabId ? '' : 'none';
-    }
-    const controls = panel.querySelector('.cp-controls');
-    if (controls) controls.style.display = tabConfig.type === 'checkbox' ? '' : 'none';
-    updateAllCheckboxCounts();
-  }
-
-  function setAllChecked(tabId, checked) {
-    const tabConfig = TAB_CONFIG.find(tab => tab.id === tabId);
-    if (!tabConfig || tabConfig.type !== 'checkbox') return;
-    exitPreview();
-    if (!state.unchecked[tabId]) state.unchecked[tabId] = [];
-    const values = getUniqueValues(tabId);
-    if (checked) {
-      state.unchecked[tabId] = [];
-    } else {
-      state.unchecked[tabId] = [...values];
-    }
-    saveState();
-    renderTab(tabId);
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function toggleFilters() {
-    // Drop any active preview so the chip doesn't contradict the toggle —
-    // whether turning filters on or off, a leftover preview is misleading.
-    if (previewBrand !== null) exitPreview();
-    state.filtersEnabled = !state.filtersEnabled;
-    saveState();
-    updateEnabledToggleUi();
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-  }
-
-  function updateEnabledToggleUi() {
-    if (!panel) return;
-    const btn = panel.querySelector('.cp-enabled-btn');
-    if (!btn) return;
-    if (state.filtersEnabled) {
-      btn.textContent = 'ON';
-      btn.classList.add('cp-active');
-    } else {
-      btn.textContent = 'OFF';
-      btn.classList.remove('cp-active');
-    }
-  }
-
-  // Whether the CSS zoom property is usable. Firefox only gained it in 126;
-  // older Gecko engines silently ignore it, which would leave the font-size
-  // buttons doing nothing.
-  const ZOOM_SUPPORTED = (() => {
-    try {
-      return typeof CSS !== 'undefined' && !!CSS.supports && CSS.supports('zoom', '1');
-    } catch (_) {
-      return false;
-    }
-  })();
-
-  // Scale every control in the floating overlay by changing the panel's zoom,
-  // which scales text and layout proportionally. fontSize is stored as a
-  // percentage so it persists between sessions. Where zoom is unavailable, an
-  // equivalent transform scale is used instead; the panel is first pinned to
-  // explicit coordinates so it scales from its visible top-left instead of
-  // drifting away from its corner anchor.
-  function applyFontSize() {
-    if (!panel) return;
-    const scale = state.fontSize / 100;
-    if (ZOOM_SUPPORTED) {
-      panel.style.zoom = String(scale);
-      return;
-    }
-    if (scale === 1) {
-      panel.style.transform = '';
-      return;
-    }
-    if (!panel.style.left && !panel.style.top) {
-      const rect = panel.getBoundingClientRect();
-      panel.style.left = Math.max(0, rect.left) + 'px';
-      panel.style.top = Math.max(0, rect.top) + 'px';
-      panel.style.right = 'auto';
-      panel.style.bottom = 'auto';
-    }
-    panel.style.transformOrigin = '0 0';
-    panel.style.transform = 'scale(' + scale + ')';
-  }
-
-  function adjustFontSize(factor) {
-    let next = state.fontSize * factor;
-    next = Math.max(50, Math.min(200, next));
-    if (next === state.fontSize) return;
-    state.fontSize = next;
-    saveState();
-    applyFontSize();
-  }
-
-  function getOverallCounts() {
-    let hiddenCount = 0;
-    for (const [, entry] of rowData) {
-      if (isRowFilteredOut(entry)) hiddenCount++;
-    }
-    return { visible: rowData.size - hiddenCount, total: rowData.size };
-  }
-
-  // The tab bar shows one overall visible/total item count, right-aligned on
-  // the tab row and separate from the tabs themselves.
-  function updateTabCounts() {
-    if (!panel) return;
-    const countEl = panel.querySelector('.cp-tab-count');
-    if (!countEl) return;
-    const counts = getOverallCounts();
-    countEl.textContent = counts.visible + '/' + counts.total;
-  }
-
-  function updateBadgeText() {
-    // The "Filter x/y" collapsed pill was removed at the user's request; the
-    // collapsed state is now just the small drag bar. Kept as a no-op so all
-    // call sites remain valid.
-  }
-
-  function showAllDetails() {
-    const btn = panel ? panel.querySelector('#cp-details-btn') : null;
-
-    // Second click: undo everything the Details action did.
-    if (detailsExpanded) {
-      if (detailsTimer !== null) {
-        clearTimeout(detailsTimer);
-        detailsTimer = null;
-      }
-      removeAllDetails();
-      if (btn) btn.classList.remove('cp-active');
-      detailsExpanded = false;
-      return;
-    }
-
-    expandAllBlendInfo();
-    detailsTimer = setTimeout(() => {
-      detailsTimer = null;
-      injectAllDetails();
-      if (extractRowData()) {
-        refreshSorting();
-        renderAllTabs();
-        applyFilters();
-        updateAllCheckboxCounts();
-        updateBadgeText();
-      }
-    }, 800);
-    if (btn) btn.classList.add('cp-active');
-    detailsExpanded = true;
-  }
-
-  // Reverse of the Details action: remove every injected details block, restore
-  // the site's toggles, and collapse expanded blend info back to its initial state.
-  function removeAllDetails() {
-    for (const details of document.querySelectorAll('.injected_by_userscript')) {
-      const spacer = details.previousElementSibling;
-      if (spacer && spacer.classList.contains('cigar-details-spacer')) spacer.remove();
-      details.remove();
-    }
-    for (const btn of document.querySelectorAll('table.cigar-grid .popoverBtn')) btn.style.display = '';
-    for (const btn of document.querySelectorAll('table.cigar-grid .prodDetailsBtn')) btn.style.display = '';
-    for (const toggle of document.querySelectorAll('.cigar-attr-toggle')) toggle.style.display = 'none';
-    for (const tr of document.querySelectorAll('table.cigar-grid tbody tr')) tr.style.position = '';
-  }
-
-  function expandAllBlendInfo() {
-    const toggles = document.querySelectorAll('.cigar-attr-toggle');
-    let clicked = 0;
-    for (const toggle of toggles) {
-      if (getComputedStyle(toggle).display !== 'none') continue;
-      const productId = toggle.id.replace('cigarAttrToggler_', '');
-      const btn = document.querySelector('.prodDetailsBtn[data-productid="' + productId + '"]');
-      if (btn) {
-        btn.click();
-        clicked++;
-      }
-    }
-    return clicked;
-  }
-
-  function decodeHtml(html) {
-    // textarea decodes the full entity set (&nbsp;, &#x27;, etc.) on every
-    // engine; the chained replaces below are fallback only.
-    try {
-      const txt = document.createElement('textarea');
-      txt.innerHTML = html;
-      return txt.value;
-    } catch (_) {}
-    return String(html == null ? '' : html)
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'");
-  }
-
-  function injectAllDetails() {
-    const tables = document.querySelectorAll('table.cigar-grid');
-    let injected = 0;
-    for (const table of tables) {
-      const rows = table.querySelectorAll('tbody tr');
-      for (const tr of rows) {
-        const popover = tr.querySelector('.popoverBtn[data-content]');
-        if (!popover) continue;
-        const raw = popover.getAttribute('data-content');
-        if (!raw) continue;
-        // Details live inside the row so they sort/hide with it — and a row
-        // that already carries them is left untouched on re-inject.
-        if (tr.querySelector('.injected_by_userscript')) continue;
-        const targetTd = tr.children[1];
-        if (!targetTd) continue;
-
-        // The injected details replace the site's popover, so hide its toggle
-        // and the adjacent "Blend Info" button.
-        const showBtn = tr.querySelector('.popoverBtn');
-        if (showBtn) showBtn.style.display = 'none';
-        const blendBtn = tr.querySelector('.prodDetailsBtn');
-        if (blendBtn) blendBtn.style.display = 'none';
-
-        const details = document.createElement('div');
-        details.className = 'cigar-details injected_by_userscript';
-        details.innerHTML = decodeHtml(raw);
-        targetTd.appendChild(details);
-
-        positionInjectedDetails(details);
-        injected++;
-      }
-    }
-    return injected;
-  }
-
-  // Lay out an injected details div as a full-row-width overlay. It is taken out
-  // of flow (absolute) so it sits on top of the sibling <td>s instead of growing
-  // the auto table layout; an in-flow spacer reserves its height so the row still
-  // grows vertically without overlapping the next row.
-  function positionInjectedDetails(details) {
-    const targetTd = details.parentElement;
-    const tr = targetTd && targetTd.parentElement;
-    if (!targetTd || !tr) return;
-
-    // Anchor absolutely-positioned children to the row.
-    tr.style.position = 'relative';
-
-    // In-flow spacer that reserves the space the details occupy.
-    let spacer = details.previousElementSibling;
-    if (!spacer || !spacer.classList.contains('cigar-details-spacer')) {
-      spacer = document.createElement('div');
-      spacer.className = 'cigar-details-spacer';
-      targetTd.insertBefore(spacer, details);
-    }
-
-    // Overlay the details across the whole row, cleared of any prior margins.
-    details.style.position = 'absolute';
-    details.style.left = '0';
-    details.style.marginLeft = '0';
-
-    // Hidden rows report zero-size rects, so measuring would lock in bogus
-    // dimensions. Leave them for the next relayout once the row is shown (the
-    // row is re-laid-out from applyFilters whenever filter visibility changes).
-    if (tr.offsetWidth === 0 || tr.getBoundingClientRect().width === 0) return;
-
-    details.style.width = tr.getBoundingClientRect().width + 'px';
-    spacer.style.height = details.offsetHeight + 'px';
-    details.style.top = spacer.offsetTop + 'px';
-  }
-
-  // Recompute the full-row span of injected details (e.g. after a resize) so
-  // they stay aligned with their row's columns.
-  function relayoutInjectedDetails() {
-    for (const details of document.querySelectorAll('.injected_by_userscript')) {
-      positionInjectedDetails(details);
-    }
-  }
-
-  function setupObserver() {
-    if (observer) observer.disconnect();
-    observer = new MutationObserver(mutations => {
-      let needsRescan = false;
-      for (const mut of mutations) {
-        for (const node of mut.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          // Sorting/restoring re-appends rows we already track, and those
-          // moves show up here as additions. Rescanning them would re-run
-          // the sort, which moves rows again — an infinite loop that pins
-          // the CPU and can crash the tab. Only an untracked row is a
-          // genuinely new product worth a rescan.
-          if (node.matches && (node.matches('table.cigar-grid tbody tr') || node.matches('.default-item'))) {
-            if (!rowData.has(node)) {
-              needsRescan = true;
-              break;
-            }
-            continue;
-          }
-          if (node.querySelectorAll) {
-            const rows = node.querySelectorAll('table.cigar-grid tbody tr');
-            const items = node.querySelectorAll('.default-item');
-            for (const row of rows) {
-              if (!rowData.has(row)) { needsRescan = true; break; }
-            }
-            if (!needsRescan) {
-              for (const item of items) {
-                if (!rowData.has(item)) { needsRescan = true; break; }
-              }
-            }
-            if (needsRescan) break;
-          }
+  const hits = [];
+  try {
+    const summary = await loadCatalogue(enrichment, {
+      pauseMs: 120,
+      onProgress: (fetched, total) => {
+        if (!panel) return;
+        const status = panel.querySelector('#cp-price-status');
+        if (status && state.priceMode === 'page') {
+          status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
         }
-        if (needsRescan) break;
-      }
-      if (needsRescan) {
-        // Rows can also arrive after the initial polling window gave up;
-        // bootstrap first so the rescan below has a panel to refresh. A fresh
-        // bootstrap already applied everything, so skip the rescan then.
-        const hadPanel = panel !== null;
-        bootstrapPanel();
-        if (!hadPanel) return;
-        extractRowData();
-        refreshSorting();
-        renderAllTabs();
-        applyFilters();
-        updateAllCheckboxCounts();
-        updateBadgeText();
-        if (decodedState.active) applyDecodedPrices();
-      }
+      },
+      onHit: hit => hits.push(hit),
     });
-    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    if (summary.complete) writeIndexCache(hits);
+    else console.log('[CigarPage Filter] catalog index incomplete:', summary.fetched + '/' + summary.expected);
+  } catch (err) {
+    console.log('[CigarPage Filter] catalog index unavailable:', err && err.message ? err.message : err);
   }
 
-  function waitForTables(maxAttempts, interval, callback) {
-    let attempts = 0;
-    function check() {
-      const tables = document.querySelectorAll('table.cigar-grid');
-      const items = document.querySelectorAll('#grouped-items-container .default-item');
-      const hasData = (tables.length > 0 && document.querySelectorAll('.cigar-attr-label').length > 0)
-        || items.length > 0;
-      if (hasData) {
-        callback(true);
-      } else if (attempts < maxAttempts) {
-        attempts++;
-        setTimeout(check, interval);
-      } else {
-        callback(false);
-      }
+  refreshResolvedBrands();
+  return enrichment;
+}
+
+// --- lifecycle --------------------------------------------------------------
+
+function onNewRows() {
+  const hadPanel = panel !== null;
+  if (!scanRows()) return;
+  if (!hadPanel) {
+    bootstrapPanel();
+    return;
+  }
+  refreshSorting();
+  renderAllTabs();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+  if (state.priceMode === 'cart') applyDecodedPrices();
+}
+
+function waitForRows(maxAttempts, interval, callback) {
+  let attempts = 0;
+  const check = () => {
+    if (adapter && adapter.rows().length > 0) {
+      callback(true);
+    } else if (attempts < maxAttempts) {
+      attempts++;
+      setTimeout(check, interval);
+    } else {
+      callback(false);
     }
-    check();
+  };
+  check();
+}
+
+function bootstrapPanel() {
+  if (panel) return;
+  if (!scanRows()) return;
+  buildPanel();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+  window.addEventListener('resize', () => refreshSorting());
+}
+
+async function init() {
+  injectStyles();
+
+  adapter = detectPage();
+  if (!adapter) {
+    // Not terminal: a deal page whose rows hydrate late is picked up below.
+    waitForRows(40, 250, found => {
+      if (!found) console.log('[CigarPage Filter] No product rows on this page.');
+    });
+    return;
   }
 
-  // Bring the panel up once product rows exist. Safe to call repeatedly: it
-  // no-ops while the panel is live and bails while the page has no rows yet.
-  function bootstrapPanel() {
-    if (panel) return;
-    if (!extractRowData()) return;
-    buildPanel();
+  brandIndex = createBrandIndex([]);
+  scanRows();
+
+  if (adapter.rows().length > 0) bootstrapPanel();
+
+  // Deal pages publish their own group metadata; category pages do not.
+  if (adapter.layout !== 'category') {
+    try {
+      const groups = await readDealGroups();
+      dealGroup = currentDealGroup(groups);
+    } catch (err) {
+      console.log('[CigarPage Filter] deal feed unavailable:', err && err.message ? err.message : err);
+    }
+  }
+
+  observer = observeNewRows(adapter, row => rowData.has(row), onNewRows);
+
+  waitForRows(120, 250, found => {
+    if (!found) {
+      console.log('[CigarPage Filter] Waiting for rows.');
+      return;
+    }
+    bootstrapPanel();
+  });
+
+  await loadBrandDirectory();
+  refreshResolvedBrands();
+  if (panel) {
+    renderAllTabs();
     applyFilters();
     updateAllCheckboxCounts();
     updateBadgeText();
-    loadDecodedPrices();
-    window.addEventListener('resize', () => relayoutInjectedDetails());
   }
 
-  function init() {
-    injectStyles();
-
-    // Armed before any rows exist: a grid that hydrates after the polling
-    // window (slow connection, bot challenge, late AJAX container) is picked
-    // up by the observer and bootstrapped on its first real rows.
-    setupObserver();
-
-    // Grouped deal pages load their items via AJAX after page load,
-    // so allow a longer wait there before giving up.
-    const isGroupedPage = document.querySelector('#grouped-items-container') !== null;
-    waitForTables(isGroupedPage ? 120 : 40, 250, function (found) {
-      if (!found) {
-        // Not terminal: the observer above stays armed and bootstraps the
-        // panel if rows hydrate late (slow connection, bot challenge, AJAX).
-        if (!panel) console.log('[CigarPage Filter] No product tables found yet; still watching for late rows.');
-        return;
-      }
-
-      bootstrapPanel();
-      if (!panel) console.log('[CigarPage Filter] No product rows found.');
-    });
+  await loadEnrichmentIndex();
+  if (panel) {
+    renderAllTabs();
+    applyFilters();
+    updateAllCheckboxCounts();
+    updateBadgeText();
+    renderPriceBar();
+    if (state.priceMode === 'cart') applyDecodedPrices();
   }
+}
 
-  if (document.readyState === 'loading') {
+// @noframes covers compliant managers; guard the rest so the panel and the
+// observer never attach inside a subframe. Reading window.top throws in a
+// cross-origin subframe, so bail there too.
+try {
+  if (window.top !== window) {
+    // Not the top document: do nothing.
+  } else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
     init();
   }
+} catch (_) { /* cross-origin subframe: nothing to do */ }
 })();

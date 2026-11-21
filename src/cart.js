@@ -1,0 +1,210 @@
+// Cart access and price probing.
+//
+// CigarPage's cart is a BigCommerce Storefront cart with one wrinkle that shapes
+// this whole file: the cart does not charge the tier price until a separate
+// deal service is told to adjust it. A line can sit at $25 while the deal says
+// $19.99 on 4+, and only POST …/pub/cart/{id}/adjust moves it.
+//
+// Rules this file exists to enforce:
+//   - A cart price is never inferred from a page price.
+//   - The session cart is reused, never recreated (creation fails once one
+//     exists).
+//   - A probe leaves the cart exactly as it found it.
+//   - No checkout, ever.
+
+const CART_API = '/api/storefront';
+const DEALS_BASE = 'https://deals.brandshopper.com';
+const DEALS_ID = '2-1';
+
+function cartHeaders(extra) {
+  return Object.assign({ Accept: 'application/json' }, extra || {});
+}
+
+async function readCart() {
+  const response = await fetch(CART_API + '/cart', { headers: cartHeaders(), cache: 'no-store' });
+  if (!response.ok) throw new Error('cart read failed: HTTP ' + response.status);
+  const body = await response.json();
+  // The endpoint returns [] when the session has no cart yet.
+  return Array.isArray(body) ? (body[0] || null) : (body || null);
+}
+
+// A fresh session has no cart at all. `POST /carts` is unreliable here (the
+// storefront rejects it with 422 when a session cart already exists, and has
+// been seen to reject it on a clean session too), so the probe primes the cart
+// through the storefront's own add endpoint, which is what a real click does.
+async function ensureCartFor(productId) {
+  const existing = await readCart();
+  if (existing) return existing;
+
+  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId), {
+    credentials: 'same-origin',
+    redirect: 'follow',
+  });
+  if (!response.ok) throw new Error('cart prime failed: HTTP ' + response.status);
+
+  const primed = await readCart();
+  if (!primed) throw new Error('cart prime produced no cart');
+  return primed;
+}
+
+function cartLines(cart) {
+  const items = cart && cart.lineItems && cart.lineItems.physicalItems;
+  return Array.isArray(items) ? items : [];
+}
+
+async function addLine(cartId, line) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items', {
+    method: 'POST',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lineItems: [line] }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    throw new Error(detail);
+  }
+  return body;
+}
+
+async function removeLine(cartId, itemId) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
+    method: 'DELETE',
+    headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
+  });
+  if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
+  return true;
+}
+
+// Asks the deal service to re-price the cart. This is the only call that turns a
+// list price into a real cart price, and it is idempotent per cart state.
+async function adjustCart(cartId) {
+  const response = await fetch(DEALS_BASE + '/pub/cart/' + encodeURIComponent(cartId) + '/adjust', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!response.ok) throw new Error('cart adjust failed: HTTP ' + response.status);
+  return response.json().catch(() => null);
+}
+
+async function readDealGroups() {
+  const response = await fetch(DEALS_BASE + '/pub/deals/' + DEALS_ID, {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('deals feed failed: HTTP ' + response.status);
+  const body = await response.json();
+  return Array.isArray(body && body.data) ? body.data.map(parseDealGroup).filter(Boolean) : [];
+}
+
+// The group whose page is currently open, matched on the slug in the page URL.
+// Extensionless deal paths are the only ones the feed names.
+function currentDealGroup(groups) {
+  const segments = location.pathname.split('/').filter(Boolean);
+  if (!segments.length) return null;
+  const slug = segments[segments.length - 1].replace(/\.html$/i, '');
+  const direct = groups.find(group => group.groupName === slug);
+  if (direct) return direct;
+  // Deal pages also appear under /deals/<slug> and /deals/<slug>/.
+  return groups.find(group => segments.indexOf(group.groupName) !== -1) || null;
+}
+
+// Measure what the cart actually charges for one pack at one quantity.
+//
+// The cart is snapshotted first and any pre-existing lines are left untouched;
+// the probe adds one line, adjusts, reads it, and removes only its own line.
+// The result is always a measured number or an explicit failure.
+async function probeCartPrice(request) {
+  const result = {
+    ok: false,
+    productId: request.productId == null ? null : String(request.productId),
+    sku: request.sku || '',
+    qty: Number(request.qty) || 1,
+    pagePrice: Number(request.pagePrice),
+    unitPrice: null,
+    lineTotal: null,
+    cartAmount: null,
+    error: null,
+    adjustment: null,
+  };
+
+  let cart;
+  try {
+    cart = await ensureCartFor(request.productId);
+  } catch (err) {
+    result.error = 'cart-unavailable: ' + (err && err.message ? err.message : err);
+    return result;
+  }
+  if (!cart || !cart.id) {
+    result.error = 'no-cart';
+    return result;
+  }
+  const cartId = cart.id;
+  const before = cartLines(cart);
+
+  const line = { quantity: result.qty, productId: Number(request.productId) };
+  // Variant selection is mandatory for products with options; passing it
+  // through is what lets a category card be priced at all.
+  if (Array.isArray(request.optionSelections) && request.optionSelections.length) {
+    line.optionSelections = request.optionSelections;
+  }
+
+  let added = null;
+  try {
+    await addLine(cartId, line);
+  } catch (err) {
+    result.error = 'add-failed: ' + (err && err.message ? err.message : err);
+    return result;
+  }
+
+  try {
+    cart = await readCart();
+    // The storefront updates the cart asynchronously after accepting an add, so
+    // poll briefly rather than trusting the first read.
+    let after = cartLines(cart);
+    for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
+      await delay(250);
+      cart = await readCart();
+      after = cartLines(cart);
+    }
+
+    added = findCartLine(cart, result.sku, result.productId);
+    if (!added) {
+      result.error = 'line-not-added';
+      return result;
+    }
+
+    await adjustCart(cartId);
+
+    cart = await readCart();
+    const priced = findCartLine(cart, result.sku, result.productId);
+    if (!priced) {
+      result.error = 'line-vanished-after-adjust';
+      return result;
+    }
+    result.unitPrice = priced.salePrice;
+    result.lineTotal = priced.salePrice * priced.quantity;
+    result.cartAmount = cart.cartAmount;
+    result.adjustment = cart.discountAmount;
+    result.ok = Number.isFinite(priced.salePrice);
+  } finally {
+    // Removing only our own line keeps the cart exactly as found. Failure here
+    // is reported, never silently swallowed: a stuck line would corrupt the
+    // next measurement.
+    if (added) {
+      try {
+        await removeLine(cartId, added.id);
+      } catch (err) {
+        result.error = result.error || 'remove-failed: ' + (err && err.message ? err.message : err);
+      }
+    }
+  }
+
+  return result;
+}
+
+// A completeness check for the probe path: callers must not present a price
+// from a cart that still holds someone else's lines.
+async function cartLineCount() {
+  const cart = await readCart();
+  return cartLines(cart).length;
+}

@@ -1,0 +1,232 @@
+// Bootstrap and lifecycle.
+//
+// Order: detect the layout, build the panel from whatever rows exist, then load
+// the two supporting datasets in the background. The panel is usable before
+// either dataset lands: deal pages already publish brand and SKU, and a category
+// card resolves to an explicit "Unknown" until the index arrives.
+
+function readBrandCache() {
+  try {
+    const raw = localStorage.getItem(BRAND_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.entries)) return null;
+    if (Date.now() - Number(parsed.at || 0) > BRAND_CACHE_TTL_MS) return null;
+    return parsed.entries;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeBrandCache(entries) {
+  try {
+    localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({ at: Date.now(), entries }));
+  } catch (_) { /* cache is best effort; the directory refetches next visit */ }
+}
+
+// The storefront's brand directory. Reading the rendered links is more reliable
+// than guessing slugs, and it is the only source that publishes every brand the
+// site recognises.
+async function loadBrandDirectory() {
+  const cached = readBrandCache();
+  if (cached) {
+    brandIndex = createBrandIndex(cached);
+    refreshResolvedBrands();
+    return brandIndex;
+  }
+
+  try {
+    const response = await fetch('/brands.html', { credentials: 'omit', cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const html = await response.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const entries = [];
+    for (const anchor of doc.querySelectorAll('a[href]')) {
+      const match = String(anchor.getAttribute('href')).match(/\/brands\/([a-z0-9-]+)\/?$/);
+      if (!match) continue;
+      const name = String(anchor.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      if (entries.some(entry => entry.slug === match[1])) continue;
+      entries.push({ name, slug: match[1] });
+    }
+    if (!entries.length) throw new Error('directory returned no brands');
+    writeBrandCache(entries);
+    brandIndex = createBrandIndex(entries);
+    refreshResolvedBrands();
+    return brandIndex;
+  } catch (err) {
+    // A missing directory must not disable the panel: the site's own brand
+    // strings still resolve, only without canonical spelling.
+    if (!brandIndex) brandIndex = createBrandIndex([]);
+    console.log('[CigarPage Filter] brand directory unavailable:', err && err.message ? err.message : err);
+    return brandIndex;
+  }
+}
+
+function readIndexCache() {
+  try {
+    const raw = sessionStorage.getItem(INDEX_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.hits)) return null;
+    if (Date.now() - Number(parsed.at || 0) > INDEX_CACHE_TTL_MS) return null;
+    return parsed.hits;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeIndexCache(hits) {
+  try {
+    sessionStorage.setItem(INDEX_CACHE_KEY, JSON.stringify({ at: Date.now(), hits }));
+  } catch (_) { /* quota is small for this; a miss only costs one refetch */ }
+}
+
+// Category listings cannot filter or purge without brand and SKU, so the index
+// is what makes the panel useful there. Deal pages are already complete and do
+// not wait for it.
+async function loadEnrichmentIndex() {
+  enrichment = createEnrichmentIndex();
+
+  const cached = readIndexCache();
+  if (cached) {
+    for (const hit of cached) enrichment.addHit(hit);
+    enrichment.markComplete();
+    refreshResolvedBrands();
+    return enrichment;
+  }
+
+  const hits = [];
+  try {
+    const summary = await loadCatalogue(enrichment, {
+      pauseMs: 120,
+      onProgress: (fetched, total) => {
+        if (!panel) return;
+        const status = panel.querySelector('#cp-price-status');
+        if (status && state.priceMode === 'page') {
+          status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
+        }
+      },
+      onHit: hit => hits.push(hit),
+    });
+    if (summary.complete) writeIndexCache(hits);
+    else console.log('[CigarPage Filter] catalog index incomplete:', summary.fetched + '/' + summary.expected);
+  } catch (err) {
+    console.log('[CigarPage Filter] catalog index unavailable:', err && err.message ? err.message : err);
+  }
+
+  refreshResolvedBrands();
+  return enrichment;
+}
+
+// --- lifecycle --------------------------------------------------------------
+
+function onNewRows() {
+  const hadPanel = panel !== null;
+  if (!scanRows()) return;
+  if (!hadPanel) {
+    bootstrapPanel();
+    return;
+  }
+  refreshSorting();
+  renderAllTabs();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+  if (state.priceMode === 'cart') applyDecodedPrices();
+}
+
+function waitForRows(maxAttempts, interval, callback) {
+  let attempts = 0;
+  const check = () => {
+    if (adapter && adapter.rows().length > 0) {
+      callback(true);
+    } else if (attempts < maxAttempts) {
+      attempts++;
+      setTimeout(check, interval);
+    } else {
+      callback(false);
+    }
+  };
+  check();
+}
+
+function bootstrapPanel() {
+  if (panel) return;
+  if (!scanRows()) return;
+  buildPanel();
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
+  window.addEventListener('resize', () => refreshSorting());
+}
+
+async function init() {
+  injectStyles();
+
+  adapter = detectPage();
+  if (!adapter) {
+    // Not terminal: a deal page whose rows hydrate late is picked up below.
+    waitForRows(40, 250, found => {
+      if (!found) console.log('[CigarPage Filter] No product rows on this page.');
+    });
+    return;
+  }
+
+  brandIndex = createBrandIndex([]);
+  scanRows();
+
+  if (adapter.rows().length > 0) bootstrapPanel();
+
+  // Deal pages publish their own group metadata; category pages do not.
+  if (adapter.layout !== 'category') {
+    try {
+      const groups = await readDealGroups();
+      dealGroup = currentDealGroup(groups);
+    } catch (err) {
+      console.log('[CigarPage Filter] deal feed unavailable:', err && err.message ? err.message : err);
+    }
+  }
+
+  observer = observeNewRows(adapter, row => rowData.has(row), onNewRows);
+
+  waitForRows(120, 250, found => {
+    if (!found) {
+      console.log('[CigarPage Filter] Waiting for rows.');
+      return;
+    }
+    bootstrapPanel();
+  });
+
+  await loadBrandDirectory();
+  refreshResolvedBrands();
+  if (panel) {
+    renderAllTabs();
+    applyFilters();
+    updateAllCheckboxCounts();
+    updateBadgeText();
+  }
+
+  await loadEnrichmentIndex();
+  if (panel) {
+    renderAllTabs();
+    applyFilters();
+    updateAllCheckboxCounts();
+    updateBadgeText();
+    renderPriceBar();
+    if (state.priceMode === 'cart') applyDecodedPrices();
+  }
+}
+
+// @noframes covers compliant managers; guard the rest so the panel and the
+// observer never attach inside a subframe. Reading window.top throws in a
+// cross-origin subframe, so bail there too.
+try {
+  if (window.top !== window) {
+    // Not the top document: do nothing.
+  } else if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+} catch (_) { /* cross-origin subframe: nothing to do */ }

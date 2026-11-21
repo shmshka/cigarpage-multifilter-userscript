@@ -1,0 +1,47 @@
+// Loading src/*.js into Node for tests.
+//
+// The source files are written for the userscript's single IIFE scope: they
+// declare plain functions and constants with no module syntax. They are
+// concatenated and evaluated with `new Function`, which keeps every object in
+// this realm — a `vm` context would make array/object identity checks useless
+// and hide real failures behind "same structure but not reference-equal".
+//
+// Order matches scripts/build.mjs.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+
+const SOURCES = [
+  'src/model/parse.js',
+  'src/model/brand.js',
+  'src/model/price.js',
+  'src/model/index.js',
+];
+
+const EXPORTS = [
+  'parseMoney', 'normalizePack', 'derivePackFromName', 'parseSize', 'parseStrength',
+  'readCustomFields', 'cleanBrand', 'stripHtml',
+  'parseVariant', 'parseVariants', 'parseSearchSpringHit', 'parseDealGroup',
+  'brandKey', 'brandSlug', 'BRAND_ALIASES', 'NON_HOUSE_BRANDS', 'createBrandIndex',
+  'parseTierFromTitle', 'tierUnitPrice', 'roundMoney', 'perStickPrice',
+  'findCartLine', 'cartProbeIsTrustworthy',
+  'createEnrichmentIndex', 'loadCatalogue',
+];
+
+function loadModel(globals) {
+  const code = SOURCES
+    .map(file => fs.readFileSync(path.join(ROOT, file), 'utf8'))
+    .join('\n\n');
+  const body = `${code}\nreturn { ${EXPORTS.join(', ')} };`;
+  // Globals the model legitimately needs. fetch is injected by the caller when
+  // a test exercises the catalogue loader.
+  const names = ['console', 'setTimeout', 'clearTimeout', 'Promise', 'JSON', 'Math', 'fetch'];
+  const factory = new Function(...names, body);
+  const args = names.map(name => (globals && name in globals ? globals[name] : globalThis[name]));
+  return factory(...args);
+}
+
+module.exports = { loadModel, SOURCES, EXPORTS, ROOT };
