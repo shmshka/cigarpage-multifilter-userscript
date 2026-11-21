@@ -310,3 +310,93 @@ test('parseDealGroup keeps the facts the panel filters on', () => {
 test('parseDealGroup refuses a null entry', () => {
   assert.strictEqual(m.parseDealGroup(null), null);
 });
+
+// --- alphabetize order ------------------------------------------------------
+
+test('products sort by brand, then by name', () => {
+  const rows = [
+    { brand: 'Oliva', name: 'Serie V' },
+    { brand: 'Alec Bradley', name: 'Prensado' },
+    { brand: 'Oliva', name: 'Connecticut' },
+    { brand: 'CAO', name: 'Brazilia' },
+  ];
+  rows.sort(m.compareProductEntries);
+  assert.deepStrictEqual(rows.map(r => r.brand + '/' + r.name), [
+    'Alec Bradley/Prensado',
+    'CAO/Brazilia',
+    'Oliva/Connecticut',
+    'Oliva/Serie V',
+  ]);
+});
+
+test('sorting ignores case and compares numbers numerically', () => {
+  const rows = [
+    { brand: 'oliva', name: 'Flight #10' },
+    { brand: 'CAO', name: 'Flight #2' },
+    { brand: 'Oliva', name: 'Flight #1' },
+  ];
+  rows.sort(m.compareProductEntries);
+  assert.deepStrictEqual(rows.map(r => r.brand + '/' + r.name), [
+    'CAO/Flight #2',
+    'Oliva/Flight #1',
+    'oliva/Flight #10',
+  ]);
+});
+
+test('the canonical brand decides order, so folded sub-brands stay with their house', () => {
+  // ACID resolves to Drew Estate, so it must sort among the D's rather than the A's.
+  const index = m.createBrandIndex([{ name: 'Drew Estate', slug: 'drew-estate' }]);
+  const rows = [
+    { brand: index.resolve('Acid'), name: 'Liquid' },
+    { brand: index.resolve('Camacho'), name: 'Toro' },
+    { brand: index.resolve('Drew Estate'), name: 'Chateau Real' },
+  ];
+  rows.sort(m.compareProductEntries);
+  assert.deepStrictEqual(rows.map(r => r.brand), ['Camacho', 'Drew Estate', 'Drew Estate']);
+  assert.deepStrictEqual(rows.map(r => r.name), ['Toro', 'Chateau Real', 'Liquid']);
+});
+
+test('unresolved products sort last instead of under U', () => {
+  const rows = [
+    { brand: 'Unknown', name: 'Mystery Pack' },
+    { brand: 'Zino', name: 'Platinum' },
+    { brand: 'Alec Bradley', name: 'Prensado' },
+  ];
+  rows.sort(m.compareProductEntries);
+  assert.deepStrictEqual(rows.map(r => r.brand), ['Alec Bradley', 'Zino', 'Unknown']);
+});
+
+// --- the real brand directory ----------------------------------------------
+
+test('every brand the storefront publishes resolves to itself or its declared house', () => {
+  // Captured from /brands.html by tests/site/probe.cjs. A directory spelling must
+  // round-trip, unless the alias list deliberately folds it into a parent house
+  // (ACID into Drew Estate, 601 into Espinosa). Anything else means the Brand tab
+  // would invent a duplicate entry.
+  const directory = fixtureJson('brand-directory.json');
+  assert.ok(directory.length > 300, 'directory fixture is present: ' + directory.length);
+
+  const index = m.createBrandIndex(directory);
+  const broken = [];
+  for (const entry of directory) {
+    const resolved = index.resolve(entry.name);
+    if (resolved === entry.name) continue;
+    const declared = m.BRAND_ALIASES[m.brandKey(entry.name)];
+    const expected = declared ? (index.resolve(declared) || declared) : entry.name;
+    if (resolved !== expected) broken.push(entry.name + ' -> ' + resolved + ' (expected ' + expected + ')');
+  }
+  assert.deepStrictEqual(broken, []);
+});
+
+test('every directory brand keeps readable casing through the resolver', () => {
+  const directory = fixtureJson('brand-directory.json');
+  const index = m.createBrandIndex(directory);
+  const shouting = [];
+  for (const entry of directory) {
+    const resolved = index.resolve(entry.name);
+    if (resolved.length > 6 && resolved === resolved.toUpperCase() && /[A-Z]/.test(resolved)) {
+      shouting.push(resolved);
+    }
+  }
+  assert.deepStrictEqual(shouting, []);
+});

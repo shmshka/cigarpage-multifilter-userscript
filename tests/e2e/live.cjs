@@ -354,9 +354,122 @@ async function main() {
       suite.assert(e.panel, 'panel survives the full run');
     }
 
-    // --- auto-load -------------------------------------------------------
+    // --- scroll loading is disabled once the listing is ours ---------------
     await inject(client, PAGES.dealList, 3000);
-    suite.section('auto-loads the whole listing');    {
+    await waitForLoadSettle(client, '#grouped-list tr.deals-card', 45000);
+    suite.section('site scroll-loading is disabled after the fetch');
+    {
+      const state = asJson(await client.evalJS(`(function(){
+        var sentinel = document.querySelector('[data-infinite-scroll-status]');
+        return JSON.stringify({
+          styleInstalled: !!document.getElementById('cigarpage-filter-no-scroll-load'),
+          sentinelDisplay: sentinel ? getComputedStyle(sentinel).display : 'absent'
+        });
+      })()`));
+      suite.assert(state.styleInstalled, 'the disable stylesheet is installed');
+      suite.assert(state.sentinelDisplay === 'none' || state.sentinelDisplay === 'absent',
+        'the infinite-scroll sentinel is not visible', state.sentinelDisplay);
+    }
+
+    // --- filtering survives scrolling -------------------------------------
+    suite.section('a filtered page cannot refill itself');
+    {
+      await client.evalJS(`(function(){
+        var items = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item input'));
+        items.forEach(function(cb, i){ if (i > 0 && cb.checked) cb.click(); });
+        return 'ok';
+      })()`);
+      await client.sleep(1200);
+
+      const measure = `(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var keys = rows.map(function(r){ return r.getAttribute('data-member-price-sku'); });
+        return JSON.stringify({
+          rows: rows.length,
+          unique: new Set(keys).size,
+          visible: rows.filter(function(r){ return r.getBoundingClientRect().height > 0; }).length
+        });
+      })()`;
+
+      const before = asJson(await client.evalJS(measure));
+      suite.assert(before.visible < before.rows, 'the filter hides rows',
+        before.visible + '/' + before.rows);
+
+      // Scroll hard: this is what used to make the site append duplicate pages.
+      await client.evalJS(`(async function(){
+        for (var i = 0; i < 8; i++) {
+          window.scrollTo(0, document.body.scrollHeight);
+          await new Promise(function(r){ setTimeout(r, 600); });
+        }
+        return 'ok';
+      })()`);
+      await client.sleep(2000);
+
+      const after = asJson(await client.evalJS(measure));
+      suite.assert(after.rows === before.rows, 'scrolling adds no rows', before.rows + ' -> ' + after.rows);
+      suite.assert(after.unique === after.rows, 'no duplicate products exist',
+        after.unique + ' unique of ' + after.rows);
+      suite.assert(after.visible === before.visible, 'the filter still holds after scrolling',
+        before.visible + ' -> ' + after.visible);
+      suite.assert(after.visible < after.rows, 'the page did not reset to showing everything');
+    }
+
+    // --- alphabetize ------------------------------------------------------
+    suite.section('alphabetize sorts by brand then name');
+    {
+      const sig = async () => String(await client.evalJS(`(function(){
+        return Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'))
+          .map(function(r){ var n = r.querySelector('.product-name'); return n ? n.textContent.trim() : ''; })
+          .join('\\n');
+      })()`));
+
+      const pageOrder = await sig();
+
+      await client.evalJS(`(function(){
+        var b = document.getElementById('cp-alphabetize-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(1200);
+      const sortedOrder = await sig();
+
+      const summary = asJson(await client.evalJS(`(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var runs = [], current = null;
+        var descending = null;
+        rows.forEach(function(r){
+          var brand = r.getAttribute('data-product-brand') || '';
+          var n = r.querySelector('.product-name');
+          var name = n ? n.textContent.trim() : '';
+          if (!current || current.brand !== brand) { current = { brand: brand, last: null, count: 0 }; runs.push(current); }
+          if (current.last !== null && current.last > name && !descending) {
+            descending = current.brand + ': ' + current.last + ' before ' + name;
+          }
+          current.last = name;
+          current.count++;
+        });
+        return JSON.stringify({rows: rows.length, runs: runs.length, descending: descending});
+      })()`));
+
+      suite.assert(summary.rows === pageOrder.split('\n').length,
+        'sorting keeps every row', summary.rows + ' rows');
+      suite.assert(sortedOrder !== pageOrder, 'clicking Alphabetize changes the order');
+      suite.assert(!summary.descending, 'names ascend within every brand run',
+        summary.descending || summary.runs + ' runs');
+
+      await client.evalJS(`(function(){
+        var b = document.getElementById('cp-alphabetize-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(1200);
+      const restored = await sig();
+      suite.assert(restored === pageOrder, 'clicking again restores the original order');
+    }
+
+    // --- auto-load -------------------------------------------------------
+    suite.section('auto-loads the whole listing');
+    {
       const loaded = asJson(await client.evalJS(`(async function(){
         for (var i = 0; i < 30; i++) {
           var n = document.querySelectorAll('#grouped-list tr.deals-card').length;

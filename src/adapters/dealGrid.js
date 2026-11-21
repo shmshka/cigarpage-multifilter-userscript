@@ -1,7 +1,9 @@
 // Deal page, grid layout: article.card[data-member-price-sku].
 //
-// This layout publishes no stock state, so inStock stays null and the panel
-// shows "unknown" rather than assuming availability.
+// Each card sits inside its own `li.product`. The list item is the unit that
+// must be hidden and moved: hiding the article alone leaves an empty cell, and
+// sorting the article cannot reorder anything because every card is the only
+// child of its own parent.
 function createDealGridAdapter() {
   return {
     layout: 'deal-grid',
@@ -12,8 +14,11 @@ function createDealGridAdapter() {
       return parseDealCard(card);
     },
     hideTargetFor(card) {
-      // Cards sit in a grid column; hiding the card alone leaves a hole.
-      return card.closest('[class*="col-"]') || card;
+      return card.closest('li.product') || card.closest('[class*="col-"]') || card;
+    },
+    // The element that must be cloned to append another card of this layout.
+    wrapperFor(card) {
+      return card.closest('li.product') || card;
     },
     expectedCount(group) {
       return group && Array.isArray(group.products) ? group.products.length : null;

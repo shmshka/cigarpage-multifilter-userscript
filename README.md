@@ -24,6 +24,10 @@ Filtering never removes a product from the page. Hidden rows stay in the DOM wit
 a `cp-row-hidden` class and a `data-cp-hidden` attribute, so the storefront cannot
 re-render them back into view and the panel can always restore them.
 
+The panel also switches off the storefront's own scroll-to-load once it has the
+whole listing. Otherwise, filtering down to one brand makes the page short enough
+to trip that loader, and it appends pages the panel already holds.
+
 Works on all three of the site's product layouts:
 
 | Layout | Example |
@@ -99,6 +103,12 @@ The clipboard button copies the visible list as name and size.
   server-rendered, so `?page=N` returns real rows; category pages are rendered by
   SearchSpring, so the panel rebuilds the page's own query
   (`filter.<field>=<value>`) against the public API. The viewport never moves.
+  Once the fetch is done the site's own scroll loader is disabled, and any row it
+  still manages to add is discarded as a duplicate of a product already managed.
+- **Sorting** is by brand, then product name, using the canonical brand the panel
+  displays. Folding a sub-brand into its house therefore keeps it in the right
+  place rather than filing "ACID" under A while the panel lists it under Drew
+  Estate.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
   storefront calls. A price is only ever displayed after it has been measured.

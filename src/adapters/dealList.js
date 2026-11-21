@@ -13,6 +13,10 @@ function createDealListAdapter() {
     hideTargetFor(row) {
       return row;
     },
+    // A table row is already the appendable unit.
+    wrapperFor(row) {
+      return row;
+    },
     // The deals feed states this group's exact product count, so a complete
     // listing is verifiable instead of guessed from scroll timing.
     expectedCount(group) {

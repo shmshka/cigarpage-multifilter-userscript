@@ -204,7 +204,8 @@ async function probeCartPrice(request) {
     cart = await readCart();
     const priced = findCartLine(cart, result.sku, result.productId);
     if (!priced) {
-      result.error = 'line-vanished-after-adjust';
+      const held = cartLines(cart).map(line => (line.sku || '?') + '@' + line.productId).join(', ');
+      result.error = 'line-vanished-after-adjust: cart holds [' + held + ']';
       return result;
     }
     result.unitPrice = priced.salePrice;

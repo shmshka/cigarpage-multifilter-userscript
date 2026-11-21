@@ -42,6 +42,7 @@ const FILES = [
   'src/model/parse.js',
   'src/model/brand.js',
   'src/model/price.js',
+  'src/model/sort.js',
   'src/model/index.js',
   'src/adapters/dealList.js',
   'src/adapters/dealGrid.js',

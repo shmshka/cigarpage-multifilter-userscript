@@ -18,6 +18,7 @@ const SOURCES = [
   'src/model/parse.js',
   'src/model/brand.js',
   'src/model/price.js',
+  'src/model/sort.js',
   'src/model/index.js',
 ];
 
@@ -30,6 +31,7 @@ const EXPORTS = [
   'parseTierFromTitle', 'tierUnitPrice', 'roundMoney', 'perStickPrice',
   'findCartLine', 'cartProbeIsTrustworthy',
   'createEnrichmentIndex', 'loadCatalogue',
+  'compareProductEntries',
 ];
 
 function loadModel(globals) {

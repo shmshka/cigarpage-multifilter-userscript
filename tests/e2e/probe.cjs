@@ -38,6 +38,27 @@ async function cartLineCount(client) {
   return asJson(raw).lines;
 }
 
+// Wait until the listing stops growing. The probe measures the cart, and running
+// it while the page is still fetching rows races the storefront's own cart
+// handlers, which can leave the cart empty between the add and the read.
+async function waitForListingSettle(client, selector, maxMs) {
+  const deadline = Date.now() + (maxMs || 45000);
+  let last = -1;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    const n = Number(await client.evalJS(`document.querySelectorAll(${JSON.stringify(selector)}).length`));
+    if (n === last) {
+      stable++;
+      if (stable >= 3) return n;
+    } else {
+      stable = 0;
+      last = n;
+    }
+    await client.sleep(700);
+  }
+  return last;
+}
+
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('cart-price probe');
@@ -70,6 +91,7 @@ async function main() {
       `(self.s=document.createElement('script'), self.s.textContent=${JSON.stringify(src)}, self.s.type='text/javascript', document.body.appendChild(self.s), 'ok')`
     );
     await client.sleep(3000);
+    await waitForListingSettle(client, '#grouped-list tr.deals-card', 45000);
 
     suite.section('probe produces a measured price');
     {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      2.1.0
+// @version      2.2.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or purge it, or switch the panel to purge-by-SKU and right-click any product
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -623,6 +623,31 @@ function cartProbeIsTrustworthy(before, after) {
   return count(after) > count(before);
 }
 
+  // ---- src/model/sort.js ----
+// Ordering for the Alphabetize action: brand first, then product name.
+//
+// The brand compared here is the canonical one the panel displays, not the raw
+// `data-product-brand`. That matters because aliases fold a sub-brand into its
+// house: sorting on the raw value would file "Acid" under A while the panel
+// lists it under "Drew Estate", and the list would look unsorted against the
+// Brand tab.
+
+// Resolved products always come before unresolved ones, so the named brands stay
+// together at the top instead of being split by an "Unknown" run.
+const COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+function compareProductEntries(a, b) {
+  const left = a || {};
+  const right = b || {};
+  const leftUnknown = !left.brand || left.brand === 'Unknown';
+  const rightUnknown = !right.brand || right.brand === 'Unknown';
+  if (leftUnknown !== rightUnknown) return leftUnknown ? 1 : -1;
+
+  const byBrand = COLLATOR.compare(String(left.brand || ''), String(right.brand || ''));
+  if (byBrand !== 0) return byBrand;
+  return COLLATOR.compare(String(left.name || ''), String(right.name || ''));
+}
+
   // ---- src/model/index.js ----
 // The enrichment index: the bridge between the two ID spaces.
 //
@@ -803,6 +828,10 @@ function createDealListAdapter() {
     hideTargetFor(row) {
       return row;
     },
+    // A table row is already the appendable unit.
+    wrapperFor(row) {
+      return row;
+    },
     // The deals feed states this group's exact product count, so a complete
     // listing is verifiable instead of guessed from scroll timing.
     expectedCount(group) {
@@ -814,8 +843,10 @@ function createDealListAdapter() {
   // ---- src/adapters/dealGrid.js ----
 // Deal page, grid layout: article.card[data-member-price-sku].
 //
-// This layout publishes no stock state, so inStock stays null and the panel
-// shows "unknown" rather than assuming availability.
+// Each card sits inside its own `li.product`. The list item is the unit that
+// must be hidden and moved: hiding the article alone leaves an empty cell, and
+// sorting the article cannot reorder anything because every card is the only
+// child of its own parent.
 function createDealGridAdapter() {
   return {
     layout: 'deal-grid',
@@ -826,8 +857,11 @@ function createDealGridAdapter() {
       return parseDealCard(card);
     },
     hideTargetFor(card) {
-      // Cards sit in a grid column; hiding the card alone leaves a hole.
-      return card.closest('[class*="col-"]') || card;
+      return card.closest('li.product') || card.closest('[class*="col-"]') || card;
+    },
+    // The element that must be cloned to append another card of this layout.
+    wrapperFor(card) {
+      return card.closest('li.product') || card;
     },
     expectedCount(group) {
       return group && Array.isArray(group.products) ? group.products.length : null;
@@ -839,6 +873,9 @@ function createDealGridAdapter() {
 // Category listing: article.card[data-product-id], infinite scroll, no brand,
 // no SKU, no stock, no total count. Everything the filters need comes from the
 // enrichment index, which is why the panel can run here at all.
+//
+// Cards are wrapped in `li.product`, so that is the unit to hide and move; see
+// the note in dealGrid.js.
 function createCategoryAdapter() {
   return {
     layout: 'category',
@@ -849,7 +886,10 @@ function createCategoryAdapter() {
       return parseCategoryCard(card);
     },
     hideTargetFor(card) {
-      return card.closest('[class*="col-"]') || card;
+      return card.closest('li.product') || card.closest('[class*="col-"]') || card;
+    },
+    wrapperFor(card) {
+      return card.closest('li.product') || card;
     },
     // No published total: only scroll exhaustion is available, and this page has
     // no end, so the adapter never claims completeness.
@@ -989,6 +1029,19 @@ function searchSpringUrl(filters, page, perPage) {
     + '&page=' + page + query;
 }
 
+// Where new items belong: the parent of an item already on the page.
+//
+// This beats any selector because it cannot pick the wrong container on a page
+// that renders more than one grid, and it follows the site's own structure —
+// `tbody` for table rows, the `ul` that holds the `li.product` wrappers for
+// grids.
+function appendContainerFor() {
+  const first = adapter.rows()[0];
+  if (!first) return null;
+  const wrapper = adapter.wrapperFor ? adapter.wrapperFor(first) : first;
+  return wrapper && wrapper.parentNode ? wrapper.parentNode : null;
+}
+
 // Fetch one additional page of a deal listing and append the rows that are not
 // already present. Returns how many were added.
 async function appendDealPage(pageNumber) {
@@ -1004,38 +1057,56 @@ async function appendDealPage(pageNumber) {
   const selector = adapter.layout === 'deal-list'
     ? '#grouped-list tr.deals-card'
     : 'article.card[data-member-price-sku]';
-  const container = adapter.layout === 'deal-list'
-    ? document.querySelector('#grouped-list')
-    : (document.querySelector('.productGrid, .ss__results, #product-listing-container, .page-content') || document.body);
+
+  const container = appendContainerFor();
   if (!container) return 0;
 
   const incoming = doc.querySelectorAll(selector);
   return appendUniqueRows(container, incoming);
 }
 
+// The product node inside a row or an item wrapper.
+function productNodeIn(node) {
+  if (!node) return null;
+  if (node.matches && node.matches('article.card, tr.deals-card')) return node;
+  return node.querySelector ? node.querySelector('article.card, tr.deals-card') : null;
+}
+
 function rowKeyOf(node) {
+  const product = productNodeIn(node);
+  if (!product) return '';
   if (adapter.layout === 'deal-list') {
-    return node.getAttribute('data-member-price-sku') || node.getAttribute('data-entity-id') || '';
+    return product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || '';
   }
   if (adapter.layout === 'deal-grid') {
-    return node.getAttribute('data-member-price-sku') || node.getAttribute('data-entity-id') || '';
+    return product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || '';
   }
-  return node.getAttribute('data-product-id') || '';
+  return product.getAttribute('data-product-id') || '';
+}
+
+// The DOM level to clone when appending. Grid layouts wrap each card in its own
+// `li.product`; appending the bare article would put it outside that wrapper, so
+// sorting (which moves each item within its own parent) could never reorder it
+// and the grid's own styling would not apply.
+function appendableUnit(node) {
+  if (node.closest && node.closest('li.product')) return node.closest('li.product');
+  return node;
 }
 
 function appendUniqueRows(container, nodes) {
   const seen = new Set();
   for (const existing of adapter.rows()) {
-    const key = rowKeyOf(existing);
+    const key = rowKeyOf(adapter.wrapperFor ? adapter.wrapperFor(existing) : existing);
     if (key) seen.add(key);
   }
 
   let added = 0;
   for (const node of nodes) {
-    const key = rowKeyOf(node);
+    const unit = appendableUnit(node);
+    const key = rowKeyOf(unit);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    container.appendChild(document.importNode(node, true));
+    container.appendChild(document.importNode(unit, true));
     added++;
   }
   return added;
@@ -1043,12 +1114,26 @@ function appendUniqueRows(container, nodes) {
 
 // Category pages: build the same markup the site renders from the API payload.
 //
-// The card shape is taken from one already on the page, so the clone carries the
-// site's own classes and the panel's parser sees exactly what it expects. Only
-// the fields the parser reads are rewritten.
-function buildCategoryCard(hit, template) {
-  const card = template.cloneNode(true);
+// The wrapper is cloned, not the card, so an appended item is structurally
+// identical to one the site rendered itself: same `li.product`, same inner
+// `article.card`, so the adapter hides and sorts it like any other.
+function buildCategoryCard(hit, wrapperTemplate) {
+  const wrapper = wrapperTemplate.cloneNode(true);
+  const card = wrapper.matches && wrapper.matches('article.card')
+    ? wrapper
+    : (wrapper.querySelector('article.card') || wrapper);
+
   card.setAttribute('data-product-id', String(hit.uid));
+  // A clone inherits the template's identity attributes, which would make every
+  // appended card claim the same product. They are overwritten or removed here.
+  card.setAttribute('data-entity-id', String(hit.uid));
+  card.setAttribute('data-name', hit.custom_name_alternative || hit.name || '');
+  card.removeAttribute('data-product-brand');
+  card.removeAttribute('data-product-price');
+  if (wrapper !== card && wrapper.removeAttribute) {
+    wrapper.removeAttribute('data-product-id');
+    wrapper.removeAttribute('data-entity-id');
+  }
 
   const titleLink = card.querySelector('.card-title a') || card.querySelector('.card-title');
   if (titleLink) {
@@ -1081,10 +1166,10 @@ function buildCategoryCard(hit, template) {
     ctaLink.setAttribute('data-href', hit.url);
     ctaLink.setAttribute('data-product-id', String(hit.uid));
   }
-  return card;
+  return wrapper;
 }
 
-async function appendCategoryPage(filters, page, template) {
+async function appendCategoryPage(filters, page, wrapperTemplate) {
   const response = await fetch(searchSpringUrl(filters, page, 100), {
     credentials: 'omit',
     headers: { Accept: 'application/json' },
@@ -1095,8 +1180,11 @@ async function appendCategoryPage(filters, page, template) {
   const results = Array.isArray(payload.results) ? payload.results : [];
   if (!results.length) return { added: 0, exhausted: true };
 
-  const container = (document.querySelector('.productGrid, .ss__results, #product-listing-container, .page-content') || document.body);
-  const cards = results.map(hit => buildCategoryCard(hit, template));
+  // Append into the list that already holds the site's own items, so the new
+  // ones join the same grid rather than landing beside it.
+  const container = appendContainerFor() || document.body;
+
+  const cards = results.map(hit => buildCategoryCard(hit, wrapperTemplate));
   const added = appendUniqueRows(container, cards);
 
   const pagination = payload.pagination || {};
@@ -1104,48 +1192,95 @@ async function appendCategoryPage(filters, page, template) {
   return { added, exhausted: atEnd };
 }
 
-// Fill a listing to its end, without touching the scroll position.
+// Stop the storefront's own scroll-to-load.
+//
+// The script has already fetched the whole listing, so the site's loader has
+// nothing left to add — and it actively harms: filtering down to one brand makes
+// the page short, which fires its scroll listener, which then appends pages the
+// panel already holds. The result reads as duplicates and rows that ignore the
+// active filter.
+//
+// The trigger is the `[data-infinite-scroll-status]` sentinel. Hiding it with a
+// stylesheet, rather than removing the node, keeps it disabled across the site's
+// own re-renders.
+let siteScrollLoadingDisabled = false;
+
+function disableSiteInfiniteScroll() {
+  if (siteScrollLoadingDisabled) return true;
+  siteScrollLoadingDisabled = true;
+
+  if (!document.getElementById('cigarpage-filter-no-scroll-load')) {
+    const style = document.createElement('style');
+    style.id = 'cigarpage-filter-no-scroll-load';
+    style.textContent = '[data-infinite-scroll-status]{display:none !important;}';
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  // Belt and braces: tell the search controller the listing is exhausted, so a
+  // paginate call that does not depend on the sentinel is a no-op too.
+  try {
+    const controller = window.searchspring && window.searchspring.controller
+      && window.searchspring.controller.search;
+    const pagination = controller && controller.store && controller.store.pagination;
+    if (pagination && pagination.totalPages != null) {
+      pagination.currentPage = pagination.totalPages;
+      pagination.nextPage = null;
+    }
+  } catch (_) { /* the stylesheet above is the primary mechanism */ }
+
+  return true;
+}
+// Fill a listing to its end, without touching the scroll position, then leave
+// the storefront's own scroll loader switched off.
 async function loadWholeListing(options) {
   if (!adapter) return { added: 0, skipped: 'no-adapter' };
   const opts = options || {};
   const maxPages = Number(opts.maxPages) > 0 ? Number(opts.maxPages) : 40;
   let added = 0;
 
-  if (adapter.layout === 'category') {
-    const filters = currentSearchParams();
-    if (!filters) return { added: 0, skipped: 'no-search-params' };
-    const template = document.querySelector('article.card[data-product-id]');
-    if (!template) return { added: 0, skipped: 'no-template' };
+  try {
+    if (adapter.layout === 'category') {
+      const filters = currentSearchParams();
+      if (!filters) return { added: 0, skipped: 'no-search-params' };
+      const firstCard = document.querySelector('article.card[data-product-id]');
+      if (!firstCard) return { added: 0, skipped: 'no-template' };
+      const wrapperTemplate = adapter.wrapperFor ? adapter.wrapperFor(firstCard) : firstCard;
 
-    // Start at page 1, not page 2: the API is asked for 100 per page while the
-    // site renders 12, so the first API page already contains most of the
-    // listing and the rows already on screen are simply skipped as duplicates.
-    for (let page = 1; page <= maxPages; page++) {
-      const result = await appendCategoryPage(filters, page, template);
-      added += result.added;
-      if (result.exhausted) break;
-      if (result.added === 0 && page > 1) break;
+      // Start at page 1, not page 2: the API is asked for 100 per page while the
+      // site renders 12, so the first API page already contains most of the
+      // listing and rows already on screen are skipped as duplicates.
+      for (let page = 1; page <= maxPages; page++) {
+        const result = await appendCategoryPage(filters, page, wrapperTemplate);
+        added += result.added;
+        if (result.exhausted) break;
+        if (result.added === 0 && page > 1) break;
+      }
+      return { added };
+    }
+
+    // Deal pages: the server renders every page, so walk the pager.
+    const expected = adapter.expectedCount(dealGroup);
+    const perPage = adapter.rows().length || 12;
+    const totalPages = expected ? Math.ceil(expected / perPage) : maxPages;
+
+    for (let page = 2; page <= Math.min(totalPages, maxPages); page++) {
+      let count = 0;
+      try {
+        count = await appendDealPage(page);
+      } catch (err) {
+        console.log('[CigarPage Filter] page ' + page + ' failed:', err && err.message ? err.message : err);
+        break;
+      }
+      added += count;
+      if (count === 0) break;
     }
     return { added };
+  } finally {
+    // Whatever the outcome, the listing is now ours to manage: the site must not
+    // keep appending on scroll, because a filter that shortens the page would
+    // trigger it and add products the panel already holds.
+    if (added > 0 || opts.forceDisable) disableSiteInfiniteScroll();
   }
-
-  // Deal pages: the server renders every page, so walk the pager.
-  const expected = adapter.expectedCount(dealGroup);
-  const perPage = adapter.rows().length || 12;
-  const totalPages = expected ? Math.ceil(expected / perPage) : maxPages;
-
-  for (let page = 2; page <= Math.min(totalPages, maxPages); page++) {
-    let count = 0;
-    try {
-      count = await appendDealPage(page);
-    } catch (err) {
-      console.log('[CigarPage Filter] page ' + page + ' failed:', err && err.message ? err.message : err);
-      break;
-    }
-    added += count;
-    if (count === 0) break;
-  }
-  return { added };
 }
 
   // ---- src/cart.js ----
@@ -1355,7 +1490,8 @@ async function probeCartPrice(request) {
     cart = await readCart();
     const priced = findCartLine(cart, result.sku, result.productId);
     if (!priced) {
-      result.error = 'line-vanished-after-adjust';
+      const held = cartLines(cart).map(line => (line.sku || '?') + '@' + line.productId).join(', ');
+      result.error = 'line-vanished-after-adjust: cart holds [' + held + ']';
       return result;
     }
     result.unitPrice = priced.salePrice;
@@ -1869,6 +2005,10 @@ let alphabeticalOrder = null;
 let detailsExpanded = false;
 let detailsTimer = null;
 let priceProbe = { status: 'idle', message: '', prices: new Map() };
+// Set while the background listing fetch is running. A cart measurement waits for
+// it, because the storefront's own cart handlers run during that window and can
+// leave the cart empty between the probe's add and its read.
+let listingLoad = null;
 
 // Rows in the storefront's own listing are not always a complete record. The
 // panel never mutates page data, but it does need one place to remember what a
@@ -1912,14 +2052,41 @@ function saveState() {
 function scanRows() {
   if (!adapter) return false;
   const found = adapter.rows();
+
+  // One row per product, always.
+  //
+  // The storefront can append its own rows on scroll — for example after a
+  // filter makes the page short enough to re-trigger its loader. Those arrive
+  // as second copies of products the panel already manages, which read as
+  // duplicates and as rows that ignore the active filter. Any tracked key that
+  // reappears is dropped from the DOM instead of being tracked twice.
+  const trackedKeys = new Set();
+  for (const [, entry] of rowData) {
+    const key = entry.key || (entry.key = rowKeyOf(entry.hideTarget || entry.row));
+    if (key) trackedKeys.add(key);
+  }
+
   const known = new Set(rowData.keys());
   for (const row of found) {
     if (known.has(row)) continue;
+    const key = rowKeyOf(row);
+    if (key && trackedKeys.has(key)) {
+      const unit = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
+      if (unit && unit.parentNode) unit.remove();
+      continue;
+    }
     const parsed = adapter.parse(row);
     if (!parsed) continue;
-    rowData.set(row, { data: parsed, hideTarget: adapter.hideTargetFor(row) });
+    const wrapper = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
+    rowData.set(row, {
+      data: parsed,
+      hideTarget: adapter.hideTargetFor(row),
+      key: key || rowKeyOf(wrapper),
+    });
+    if (key) trackedKeys.add(key);
   }
-  // Rows the storefront removed (a filter change) must not linger in counts.
+
+  // Rows the storefront removed (a re-render) must not linger in counts.
   for (const row of Array.from(rowData.keys())) {
     if (found.indexOf(row) !== -1) continue;
     rowData.delete(row);
@@ -2083,17 +2250,23 @@ function getCountsFor(tabId, value) {
 
 // --- sorting ----------------------------------------------------------------
 
+// Sort order: brand, then item name. The comparator itself lives in
+// src/model/sort.js so it can be tested without a browser.
 function getSortGroups() {
   const groups = new Map();
   for (const [, entry] of rowData) {
-    if (!entry.hideTarget) continue;
-    const parent = entry.hideTarget.parentNode;
+    // The sortable unit is the row's hide target: a table row, or the `li`
+    // that wraps a grid card. Moving the card alone would not reorder a grid
+    // where every card is the only child of its own parent.
+    const node = entry.hideTarget || entry.row;
+    if (!node) continue;
+    const parent = node.parentNode;
     if (!parent) continue;
     if (!groups.has(parent)) groups.set(parent, []);
     groups.get(parent).push({
-      node: entry.hideTarget,
-      brand: String(brandOf(entry) || '').toLowerCase(),
-      name: String(entry.data.name || '').toLowerCase(),
+      node,
+      brand: String(brandOf(entry) || ''),
+      name: String(entry.data.name || ''),
     });
   }
   return groups;
@@ -2108,7 +2281,7 @@ function sortRowsByBrand() {
     }
   }
   for (const [parent, list] of groups) {
-    list.sort((a, b) => a.brand.localeCompare(b.brand) || a.name.localeCompare(b.name));
+    list.sort(compareProductEntries);
     for (const item of list) parent.appendChild(item.node);
   }
 }
@@ -2201,6 +2374,14 @@ async function probePriceFor(entry) {
     priceProbe = { status: 'error', message: 'No product ID for this row', prices: priceProbe.prices };
     renderPriceBar();
     return null;
+  }
+
+  // Do not measure while the page is still pulling in rows: the storefront's own
+  // handlers are active then and can clear the cart mid-probe.
+  if (listingLoad) {
+    priceProbe = { status: 'loading', message: 'Waiting for the listing to finish loading…', prices: priceProbe.prices };
+    renderPriceBar();
+    try { await listingLoad; } catch (_) { /* a failed load must not block a measurement */ }
   }
 
   priceProbe = { status: 'loading', message: 'Measuring cart price…', prices: priceProbe.prices };
@@ -3697,7 +3878,12 @@ async function init() {
 
   // Load the whole listing before enriching, so the index is only consulted for
   // rows that actually exist and a full deal page is filterable end to end.
-  await autoLoadAll();
+  listingLoad = autoLoadAll();
+  try {
+    await listingLoad;
+  } finally {
+    listingLoad = null;
+  }
 
   await loadEnrichmentIndex();
   if (panel) {

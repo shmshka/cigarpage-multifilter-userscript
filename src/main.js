@@ -247,7 +247,12 @@ async function init() {
 
   // Load the whole listing before enriching, so the index is only consulted for
   // rows that actually exist and a full deal page is filterable end to end.
-  await autoLoadAll();
+  listingLoad = autoLoadAll();
+  try {
+    await listingLoad;
+  } finally {
+    listingLoad = null;
+  }
 
   await loadEnrichmentIndex();
   if (panel) {

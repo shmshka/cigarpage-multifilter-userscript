@@ -56,6 +56,10 @@ let alphabeticalOrder = null;
 let detailsExpanded = false;
 let detailsTimer = null;
 let priceProbe = { status: 'idle', message: '', prices: new Map() };
+// Set while the background listing fetch is running. A cart measurement waits for
+// it, because the storefront's own cart handlers run during that window and can
+// leave the cart empty between the probe's add and its read.
+let listingLoad = null;
 
 // Rows in the storefront's own listing are not always a complete record. The
 // panel never mutates page data, but it does need one place to remember what a
@@ -99,14 +103,41 @@ function saveState() {
 function scanRows() {
   if (!adapter) return false;
   const found = adapter.rows();
+
+  // One row per product, always.
+  //
+  // The storefront can append its own rows on scroll — for example after a
+  // filter makes the page short enough to re-trigger its loader. Those arrive
+  // as second copies of products the panel already manages, which read as
+  // duplicates and as rows that ignore the active filter. Any tracked key that
+  // reappears is dropped from the DOM instead of being tracked twice.
+  const trackedKeys = new Set();
+  for (const [, entry] of rowData) {
+    const key = entry.key || (entry.key = rowKeyOf(entry.hideTarget || entry.row));
+    if (key) trackedKeys.add(key);
+  }
+
   const known = new Set(rowData.keys());
   for (const row of found) {
     if (known.has(row)) continue;
+    const key = rowKeyOf(row);
+    if (key && trackedKeys.has(key)) {
+      const unit = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
+      if (unit && unit.parentNode) unit.remove();
+      continue;
+    }
     const parsed = adapter.parse(row);
     if (!parsed) continue;
-    rowData.set(row, { data: parsed, hideTarget: adapter.hideTargetFor(row) });
+    const wrapper = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
+    rowData.set(row, {
+      data: parsed,
+      hideTarget: adapter.hideTargetFor(row),
+      key: key || rowKeyOf(wrapper),
+    });
+    if (key) trackedKeys.add(key);
   }
-  // Rows the storefront removed (a filter change) must not linger in counts.
+
+  // Rows the storefront removed (a re-render) must not linger in counts.
   for (const row of Array.from(rowData.keys())) {
     if (found.indexOf(row) !== -1) continue;
     rowData.delete(row);
@@ -270,17 +301,23 @@ function getCountsFor(tabId, value) {
 
 // --- sorting ----------------------------------------------------------------
 
+// Sort order: brand, then item name. The comparator itself lives in
+// src/model/sort.js so it can be tested without a browser.
 function getSortGroups() {
   const groups = new Map();
   for (const [, entry] of rowData) {
-    if (!entry.hideTarget) continue;
-    const parent = entry.hideTarget.parentNode;
+    // The sortable unit is the row's hide target: a table row, or the `li`
+    // that wraps a grid card. Moving the card alone would not reorder a grid
+    // where every card is the only child of its own parent.
+    const node = entry.hideTarget || entry.row;
+    if (!node) continue;
+    const parent = node.parentNode;
     if (!parent) continue;
     if (!groups.has(parent)) groups.set(parent, []);
     groups.get(parent).push({
-      node: entry.hideTarget,
-      brand: String(brandOf(entry) || '').toLowerCase(),
-      name: String(entry.data.name || '').toLowerCase(),
+      node,
+      brand: String(brandOf(entry) || ''),
+      name: String(entry.data.name || ''),
     });
   }
   return groups;
@@ -295,7 +332,7 @@ function sortRowsByBrand() {
     }
   }
   for (const [parent, list] of groups) {
-    list.sort((a, b) => a.brand.localeCompare(b.brand) || a.name.localeCompare(b.name));
+    list.sort(compareProductEntries);
     for (const item of list) parent.appendChild(item.node);
   }
 }
@@ -388,6 +425,14 @@ async function probePriceFor(entry) {
     priceProbe = { status: 'error', message: 'No product ID for this row', prices: priceProbe.prices };
     renderPriceBar();
     return null;
+  }
+
+  // Do not measure while the page is still pulling in rows: the storefront's own
+  // handlers are active then and can clear the cart mid-probe.
+  if (listingLoad) {
+    priceProbe = { status: 'loading', message: 'Waiting for the listing to finish loading…', prices: priceProbe.prices };
+    renderPriceBar();
+    try { await listingLoad; } catch (_) { /* a failed load must not block a measurement */ }
   }
 
   priceProbe = { status: 'loading', message: 'Measuring cart price…', prices: priceProbe.prices };
