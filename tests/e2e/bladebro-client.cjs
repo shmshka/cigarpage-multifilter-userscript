@@ -88,8 +88,22 @@ class BladebroClient {
 
   // Evaluate JS in the page and return the parsed semantic result.
   // Bladebro's act eval returns "result: <json>" (or "result: <string>").
-  async evalJS(js) {
-    const raw = await this.tool('act', { action: 'eval', js });
+  //
+  // A CDP deadline is transient: the page may be re-rendering, or the browser may
+  // be busy. Retrying turns a flaky harness into a real signal, and the retry is
+  // only for that specific failure — an assertion error is never retried.
+  async evalJS(js, attempt = 0) {
+    let raw;
+    try {
+      raw = await this.tool('act', { action: 'eval', js });
+    } catch (err) {
+      const message = String(err && err.message ? err.message : err);
+      if (attempt < 2 && /CDP command timed out/i.test(message)) {
+        await this.sleep(2500);
+        return this.evalJS(js, attempt + 1);
+      }
+      throw err;
+    }
     return BladebroClient.parseEval(raw);
   }
 

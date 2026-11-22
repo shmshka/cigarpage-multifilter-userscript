@@ -118,20 +118,25 @@ async function rightClickBrand(client) {
 
 // Wait until the listing has stopped growing, so assertions measure a settled
 // page instead of racing the background loader.
-async function waitForLoadSettle(client, selector, maxMs) {
-  const deadline = Date.now() + (maxMs || 30000);
+//
+// The fill runs after the catalog index on deal pages, so a quiet period is not
+// proof of completion: the rows appear only once indexing finishes. This waits for
+// the count to be both large enough to be plausible and stable.
+async function waitForLoadSettle(client, selector, maxMs, minRows) {
+  const deadline = Date.now() + (maxMs || 90000);
+  const floor = Number(minRows) > 0 ? Number(minRows) : 0;
   let last = -1;
   let stable = 0;
   while (Date.now() < deadline) {
     const n = Number(await client.evalJS(`document.querySelectorAll(${JSON.stringify(selector)}).length`));
-    if (n === last) {
+    if (n === last && n >= floor) {
       stable++;
-      if (stable >= 3) return n;
+      if (stable >= 4) return n;
     } else {
       stable = 0;
       last = n;
     }
-    await client.sleep(700);
+    await client.sleep(900);
   }
   return last;
 }
@@ -184,7 +189,7 @@ async function main() {
   try {
     // --- deal-list -------------------------------------------------------
     await inject(client, PAGES.dealList);
-    await waitForLoadSettle(client, '#grouped-list tr.deals-card', 45000);
+    await waitForLoadSettle(client, '#grouped-list tr.deals-card', 120000, 100);
     suite.section('deal-list page');
     {
       const rows = await rowCounts(client, '#grouped-list tr.deals-card');
@@ -299,6 +304,21 @@ async function main() {
       suite.assert(listed.titles[0].indexOf(sku) !== -1, 'the SKU is still available on hover',
         listed.titles[0]);
 
+      // The purge must actually hide the row. It once stored a normalised key and
+      // compared it against a raw SKU, so the stored value never matched and the
+      // row stayed visible.
+      const applied = asJson(await client.evalJS(`(function(){
+        var target = ${JSON.stringify(sku)};
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var match = rows.filter(function(r){ return r.getAttribute('data-member-price-sku') === target; })[0];
+        return JSON.stringify({
+          present: !!match,
+          hidden: match ? match.getBoundingClientRect().height === 0 : null
+        });
+      })()`));
+      suite.assert(applied.present && applied.hidden, 'the purged SKU is actually hidden',
+        JSON.stringify(applied));
+
       // Restore through the panel so no state leaks into the next page.
       await client.evalJS(`(function(){
         var b = document.querySelector('#cp-filter-panel .cp-purged-item[data-sku] .cp-restore-btn');
@@ -379,7 +399,7 @@ async function main() {
 
     // --- category -------------------------------------------------------
     await inject(client, PAGES.category, 4500);
-    await waitForLoadSettle(client, 'article.card[data-product-id]', 45000);
+    await waitForLoadSettle(client, 'article.card[data-product-id]', 120000, 30);
     suite.section('category page');
     {
       const rows = await rowCounts(client, 'article.card[data-product-id]');
@@ -421,19 +441,26 @@ async function main() {
 
     // --- scroll loading is disabled once the listing is ours ---------------
     await inject(client, PAGES.dealList, 3000);
-    await waitForLoadSettle(client, '#grouped-list tr.deals-card', 45000);
+    await waitForLoadSettle(client, '#grouped-list tr.deals-card', 120000, 100);
     suite.section('site scroll-loading is disabled after the fetch');
     {
-      const state = asJson(await client.evalJS(`(function(){
-        var sentinel = document.querySelector('[data-infinite-scroll-status]');
-        return JSON.stringify({
-          styleInstalled: !!document.getElementById('cigarpage-filter-no-scroll-load'),
-          sentinelDisplay: sentinel ? getComputedStyle(sentinel).display : 'absent'
-        });
-      })()`));
-      suite.assert(state.styleInstalled, 'the disable stylesheet is installed');
-      suite.assert(state.sentinelDisplay === 'none' || state.sentinelDisplay === 'absent',
-        'the infinite-scroll sentinel is not visible', state.sentinelDisplay);
+      // The stylesheet is installed when the fill completes, so poll for it rather
+      // than reading immediately after injection.
+      let state = null;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        state = asJson(await client.evalJS(`(function(){
+          var sentinel = document.querySelector('[data-infinite-scroll-status]');
+          return JSON.stringify({
+            styleInstalled: !!document.getElementById('cigarpage-filter-no-scroll-load'),
+            sentinelDisplay: sentinel ? getComputedStyle(sentinel).display : 'absent'
+          });
+        })()`));
+        if (state.styleInstalled) break;
+        await client.sleep(1500);
+      }
+      suite.assert(state && state.styleInstalled, 'the disable stylesheet is installed');
+      suite.assert(state && (state.sentinelDisplay === 'none' || state.sentinelDisplay === 'absent'),
+        'the infinite-scroll sentinel is not visible', state && state.sentinelDisplay);
     }
 
     // --- filtering survives scrolling -------------------------------------
@@ -443,9 +470,13 @@ async function main() {
       // measures a page that is still growing, which is not what this asserts.
       await waitForRowCount(client, '#grouped-list tr.deals-card', null, 12);
 
+      // One click, one call: toggling every brand in a single eval re-renders the
+      // whole page synchronously and can exceed the CDP deadline on 134 rows.
       await client.evalJS(`(function(){
-        var items = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item input'));
-        items.forEach(function(cb, i){ if (i > 0 && cb.checked) cb.click(); });
+        var items = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item'));
+        if (items.length < 2) return 'too-few';
+        var cb = items[1].querySelector('input');
+        if (cb && cb.checked) cb.click();
         return 'ok';
       })()`);
       await client.sleep(1200);
@@ -488,20 +519,19 @@ async function main() {
       // vanishing while scrolling.
       //
       // Kept short deliberately: a long async eval exceeds bladebro's 30 s CDP
-      // deadline on a 500-row page and the timeout looks like a product failure.
-      const frames = asJson(await client.evalJS(`(async function(){
-        var sel = '#grouped-list tr.deals-card';
-        var samples = [];
-        for (var i = 0; i < 4; i++) {
+      // deadline on a large page and the timeout looks like a product failure.
+      const frames = [];
+      for (let i = 0; i < 4; i++) {
+        frames.push(asJson(await client.evalJS(`(function(){
+          var sel = '#grouped-list tr.deals-card';
           window.scrollTo(0, document.body.scrollHeight);
-          await new Promise(function(r){ setTimeout(r, 200); });
-          samples.push({
+          return JSON.stringify({
             rows: document.querySelectorAll(sel).length,
             visible: Array.prototype.filter.call(document.querySelectorAll(sel), function(r){ return r.getBoundingClientRect().height > 0; }).length
           });
-        }
-        return JSON.stringify(samples);
-      })()`));
+        })()`)));
+        await client.sleep(250);
+      }
       const unstable = frames.filter(frame => frame.visible !== after.visible || frame.rows < after.rows);
       suite.assert(unstable.length === 0, 'no frame shows unfiltered rows while scrolling',
         unstable.length ? JSON.stringify(unstable.slice(0, 3)) : frames.length + ' frames stable');
@@ -743,6 +773,57 @@ async function main() {
       suite.assert(westTampa.length === 1, 'West Tampa appears once', westTampa.join(','));
       const oz = brands.filter(name => /^(oz|ozgener)/i.test(name));
       suite.assert(oz.length === 1, 'Ozgener appears once', oz.join(','));
+    }
+
+    // --- one SKU purge spares its sibling variants -------------------------
+    suite.section('purging one pack does not hide its siblings');
+    {
+      await inject(client, QARR_SALE_URL, 4500);
+      await waitForRowCount(client, '#grouped-list tr.deals-card', null, 14);
+
+      // Brick House Mighty Mighty ships in three wrappers whose SKUs differ only
+      // by suffix: -DC (Double Connecticut), -M (Maduro) and the bare natural.
+      const purged = asJson(await client.evalJS(`(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var family = rows.filter(function(r){ return /K5-BHM6260/i.test(r.getAttribute('data-member-price-sku') || ''); });
+        if (!family.length) return JSON.stringify({found: false});
+        var natural = family.filter(function(r){ return r.getAttribute('data-member-price-sku') === 'K5-BHM6260-QARR'; })[0];
+        if (!natural) return JSON.stringify({found: false, skus: family.map(function(r){ return r.getAttribute('data-member-price-sku'); })});
+        var box = natural.getBoundingClientRect();
+        natural.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX: box.left + 20, clientY: box.top + 20}));
+        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
+        for (var i = 0; i < items.length; i++) {
+          if (/Hide this SKU/.test(items[i].textContent)) { items[i].click(); break; }
+        }
+        return JSON.stringify({found: true});
+      })()`));
+      suite.assert(purged.found, 'the Brick House natural row was found', JSON.stringify(purged));
+      await client.sleep(900);
+
+      const result = asJson(await client.evalJS(`(function(){
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var family = rows.filter(function(r){ return /K5-BHM6260/i.test(r.getAttribute('data-member-price-sku') || ''); });
+        return JSON.stringify(family.map(function(r){
+          return {
+            sku: r.getAttribute('data-member-price-sku'),
+            visible: r.getBoundingClientRect().height > 0
+          };
+        }));
+      })()`));
+
+      const natural = result.find(entry => entry.sku === 'K5-BHM6260-QARR');
+      const siblings = result.filter(entry => entry.sku !== 'K5-BHM6260-QARR');
+      suite.assert(natural && !natural.visible, 'the purged pack is hidden',
+        JSON.stringify(natural));
+      suite.assert(siblings.length > 0 && siblings.every(entry => entry.visible),
+        'its sibling wrappers stay visible', JSON.stringify(siblings));
+
+      await client.evalJS(`(function(){
+        var b = document.querySelector('#cp-filter-panel .cp-purged-item[data-sku] .cp-restore-btn');
+        if (b) b.click();
+        return 'ok';
+      })()`);
+      await client.sleep(400);
     }
 
     // --- cart hygiene ----------------------------------------------------

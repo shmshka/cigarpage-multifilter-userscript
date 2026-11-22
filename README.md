@@ -93,8 +93,12 @@ The clipboard button copies the visible list as name and size.
   catalog spell differently — West Tampa Cigar Co. / West Tampa Tobacco Co.,
   OZ Family Cigars / Ozgener Family — are folded so the tab lists one entry.
 - **SKUs** are compared with leading underscores and the `-QARR` sale-bundle
-  suffix removed. Sale pages carry `-QARR` on rows the catalog stores without it;
-  comparing raw strings left every such row unplaceable.
+  suffix removed, both when hiding and when resolving a brand. Sale pages carry
+  `-QARR` on rows the catalog stores without it; comparing raw strings left every
+  such row unplaceable and every SKU purge inert.
+- **A product the catalog does not list at all** (one such row exists on
+  `/cp-swanky-soiree-redux`) still gets its brand from its own title, using the
+  brand directory, before falling back to "Unknown".
 - **SKUs** come from the product attributes on deal pages. Category cards carry
   only a product ID, so their brand and SKU are resolved through CigarPage's
   SearchSpring catalog index — 2,537 products and 7,763 pack variants, cached for

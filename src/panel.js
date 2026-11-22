@@ -78,6 +78,17 @@ for (const brand of state.ignoredBrands) {
   if (state.purgedBrands.indexOf(brand) === -1) state.purgedBrands.push(brand);
 }
 state.ignoredBrands = [];
+
+// Stored SKU keys are normalised, because filtering compares them against
+// normalised row values. A key saved by an earlier version may still carry the
+// -QARR suffix or an underscore prefix.
+state.purgedSkus = [...new Set(state.purgedSkus.map(normalizeSku).filter(Boolean))];
+for (const key of Object.keys(state.purgedSkuNames)) {
+  const normalized = normalizeSku(key);
+  if (normalized === key) continue;
+  if (!state.purgedSkuNames[normalized]) state.purgedSkuNames[normalized] = state.purgedSkuNames[key];
+  delete state.purgedSkuNames[key];
+}
 if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
 state.priceRange = { min: null, max: null };
 state.gaugeRange = { min: null, max: null };
@@ -184,19 +195,43 @@ function roundRangeValue(value, step, direction) {
   return Number((rounded * step).toFixed(10));
 }
 
-// The brand a row belongs to, resolved once and cached on the entry. Resolution
-// order is deliberate: the site's own data first, the enrichment index second,
-// an explicit unknown last. Never a name guess.
+// The brand a row belongs to, resolved once and cached on the entry.
+//
+// Order is deliberate: the site's own attribute first, the catalog index second,
+// then the row's own title as a last resort — a sale can stock a product the
+// catalog does not list (K5-RP47048 on /cp-swanky-soiree-redux is one), and its
+// title still names the house. "Unknown" now means no source named any brand.
 function brandOf(entry) {
   if (entry.brand !== undefined) return entry.brand;
   const resolved = enrichment
     ? enrichment.resolve(entry.data)
     : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
-  const canonical = resolved.brand ? brandIndex.resolve(resolved.brand) : 'Unknown';
+
+  let canonical = resolved.brand ? brandIndex.resolve(resolved.brand) : 'Unknown';
+  if (canonical === 'Unknown') {
+    const fromTitle = brandFromTitle(entry.data.name);
+    if (fromTitle) canonical = fromTitle;
+  }
+
   entry.resolved = resolved;
   entry.brand = canonical;
   entry.sku = resolved.sku || entry.data.sku || null;
   return canonical;
+}
+
+// The brand a product title names, if the directory recognises one. Longest first
+// so "Rocky Patel" wins over a shorter brand contained in it.
+function brandFromTitle(name) {
+  const key = brandKey(name);
+  if (!key) return '';
+  const names = brandIndex.names().slice().sort((a, b) => b.length - a.length);
+  for (const candidate of names) {
+    const candidateKey = brandKey(candidate);
+    if (candidateKey.length < 4) continue;
+    if (key.indexOf(candidateKey) === -1) continue;
+    return brandIndex.resolve(candidate);
+  }
+  return '';
 }
 
 // Every brand a row carries, primary first. A mixed pack lists more than one, and
@@ -269,8 +304,11 @@ function rowPassesFilters(entry, skipTabId) {
   const entryBrands = brandsOf(entry);
   const allBrandsHidden = entryBrands.every(brand => state.purgedBrands.indexOf(brand) !== -1);
   if (allBrandsHidden) return false;
-  const sku = skuOf(entry);
-  if (sku && state.purgedSkus.includes(sku)) return false;
+  // SKU purges compare on the normalised form. The stored key has the -QARR
+  // suffix and underscore prefix stripped, so comparing it against the raw row
+  // value never matched and the purge silently did nothing.
+  const sku = normalizeSku(skuOf(entry));
+  if (sku && state.purgedSkus.indexOf(sku) !== -1) return false;
 
   for (const config of RANGE_CONFIG) {
     const range = state[config.stateKey];
@@ -454,7 +492,7 @@ function backfillPurgedSkuNames() {
   for (const sku of state.purgedSkus) {
     if (state.purgedSkuNames[sku]) continue;
     for (const [, entry] of rowData) {
-      if (skuOf(entry) !== sku) continue;
+      if (normalizeSku(skuOf(entry)) !== sku) continue;
       const name = String(entry.data.name || '').trim();
       if (!name) continue;
       state.purgedSkuNames[sku] = name;
@@ -1661,14 +1699,16 @@ function openMenu(target, x, y) {
     }
 
     if (target.sku) {
+      const purgeKey = normalizeSku(target.sku);
+      const already = state.purgedSkus.indexOf(purgeKey) !== -1;
       const purge = document.createElement('div');
       purge.className = 'cp-context-item cp-context-danger';
-      purge.textContent = state.purgedSkus.includes(target.sku) ? 'Restore this SKU' : '\u{1F6AB} Hide this SKU always';
+      purge.textContent = already ? 'Restore this SKU' : '\u{1F6AB} Hide this SKU always';
       purge.addEventListener('click', () => {
         const sku = target.sku;
         const displayName = target.name;
         closeMenu();
-        if (state.purgedSkus.includes(sku)) restoreSku(sku);
+        if (already) restoreSku(purgeKey);
         else purgeSku(sku, displayName);
       });
       menu.appendChild(purge);
