@@ -25,9 +25,10 @@ Filtering never removes a product from the page. Hidden rows stay in the DOM wit
 a `cp-row-hidden` class and a `data-cp-hidden` attribute, so the storefront cannot
 re-render them back into view and the panel can always restore them.
 
-The panel also switches off the storefront's own scroll-to-load once it has the
-whole listing. Otherwise, filtering down to one brand makes the page short enough
-to trip that loader, and it appends pages the panel already holds.
+  The panel also switches off the storefront's own scroll-to-load once it has the
+  whole listing, at the network layer: pagination requests to the search API are
+  refused, so no scroll handler or theme re-render can append a page the panel did
+  not ask for. Hiding the loader's sentinel alone was not enough.
 
 Works on all three of the site's product layouts:
 

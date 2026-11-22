@@ -159,7 +159,9 @@ function bootstrapPanel() {
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
-  window.addEventListener('resize', () => refreshSorting());
+  // `resize` is a blocked type once the site's scroll loader is disabled, so the
+  // panel marks its own registration as exempt.
+  window.addEventListener('resize', () => refreshSorting(), { __cpListener: true });
 }
 
 // Fill the listing in the background without moving the page.

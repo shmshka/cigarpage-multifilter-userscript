@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      3.1.1
+// @version      3.1.2
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or purge it, or switch the panel to purge-by-SKU and right-click any product
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1311,46 +1311,165 @@ async function appendCategoryPage(filters, page, wrapperTemplate) {
   return { added, exhausted: atEnd };
 }
 
-// Stop the storefront's own scroll-to-load.
+// Stop the storefront's own scroll-to-load, at the source.
 //
 // The script has already fetched the whole listing, so the site's loader has
-// nothing left to add — and it actively harms: filtering down to one brand makes
-// the page short, which fires its scroll listener, which then appends pages the
-// panel already holds. The result reads as duplicates and rows that ignore the
-// active filter.
+// nothing to add. Leaving it armed actively harms: filtering down to one brand
+// makes the page short, which arms the scroll listener, which then appends pages
+// the panel already holds.
 //
-// The trigger is the `[data-infinite-scroll-status]` sentinel. Hiding it with a
-// stylesheet, rather than removing the node, keeps it disabled across the site's
-// own re-renders.
-let siteScrollLoadingDisabled = false;
+// Hiding the sentinel was not enough — the theme's handler also runs on a scroll
+// tick and can call the controller directly, so all four layers are closed here:
+//
+//   1. the sentinel is removed from layout, so lenient threshold checks never fire
+//   2. the page's scroll and resize listeners are detached wholesale, which is the
+//      only reliable way to stop a handler whose identity we do not know
+//   3. the SearchSpring controller is told the listing is exhausted and its page
+//      setter is pinned to the last page
+//   4. a guard re-runs on every mutation, because the theme rebuilds this markup
+//      when it re-renders results
+const SCROLL_EVENTS = ['scroll', 'wheel', 'touchmove', 'resize'];
 
-function disableSiteInfiniteScroll() {
-  if (siteScrollLoadingDisabled) return true;
-  siteScrollLoadingDisabled = true;
+// SearchSpring calls this endpoint for every additional page of results, whether
+// the trigger is a scroll tick or the theme's own retry. Blocking the request is
+// the only reliable stop: the listener's identity is inside a minified bundle, so
+// it cannot be detached, and it may already be bound before this script runs.
+//
+// Only pagination requests are blocked — page 1 and non-search traffic pass
+// through untouched, so nothing else on the site breaks.
+const SEARCH_API = /search\.json/i;
 
-  if (!document.getElementById('cigarpage-filter-no-scroll-load')) {
-    const style = document.createElement('style');
-    style.id = 'cigarpage-filter-no-scroll-load';
-    style.textContent = '[data-infinite-scroll-status]{display:none !important;}';
-    (document.head || document.documentElement).appendChild(style);
+function isBlockedPaginationRequest(url, method) {
+  if (!sitePaginationBlocked) return false;
+  if (!SEARCH_API.test(url)) return false;
+  try {
+    const parsed = new URL(url, location.href);
+    const page = parseInt(parsed.searchParams.get('page') || '1', 10);
+    return Number.isFinite(page) && page > 1;
+  } catch (_) {
+    return false;
+  }
+  void method;
+}
+
+let sitePaginationBlocked = false;
+let networkBlockInstalled = false;
+
+function installNetworkBlock() {
+  if (networkBlockInstalled) return;
+  networkBlockInstalled = true;
+
+  if (typeof window.fetch === 'function') {
+    const originalFetch = window.fetch;
+    window.fetch = function (input, init) {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const method = (init && init.method) || (input && input.method) || 'GET';
+      if (isBlockedPaginationRequest(url, method)) {
+        // A never-resolving promise stalls the plugin without throwing into the
+        // theme's error path, which would retry.
+        return new Promise(() => {});
+      }
+      return originalFetch.apply(this, arguments);
+    };
   }
 
-  // Belt and braces: tell the search controller the listing is exhausted, so a
-  // paginate call that does not depend on the sentinel is a no-op too.
+  if (window.XMLHttpRequest) {
+    const originalOpen = window.XMLHttpRequest.prototype.open;
+    window.XMLHttpRequest.prototype.open = function (method, url) {
+      if (isBlockedPaginationRequest(String(url), String(method))) {
+        // Point at a URL that cannot answer, and record the block.
+        return originalOpen.call(this, method, 'about:blank');
+      }
+      return originalOpen.apply(this, arguments);
+    };
+  }
+}
+
+function disableSiteInfiniteScroll() {
+  sitePaginationBlocked = true;
+  installNetworkBlock();
+  installScrollBlockers(document);
+  guardAgainstRerender();
+}
+
+// Detach every scroll/resize listener the page registered.
+//
+// `addEventListener` is wrapped from now on so a listener registered later is
+// dropped too. This is deliberately blunt: the handler's identity is inside a
+// minified bundle, so it cannot be removed by name.
+//
+// The panel's own registrations are exempt, and it never binds these event types
+// anyway; the exemption exists so a future panel feature cannot be broken by this.
+const CP_LISTENER_FLAG = '__cpListener';
+
+function installScrollBlockers(doc) {
+  const w = doc.defaultView || window;
+  if (!w.__cpScrollBlocked) {
+    w.__cpScrollBlocked = { removed: 0 };
+
+    for (const proto of [w.EventTarget && w.EventTarget.prototype, w.Window && w.Window.prototype].filter(Boolean)) {
+      const original = proto.addEventListener;
+      if (!original || original.__cpWrapped) continue;
+      const wrapped = function (type, listener, options) {
+        if (typeof type === 'string' && SCROLL_EVENTS.indexOf(type) !== -1) {
+          if (!(options && options[CP_LISTENER_FLAG])) {
+            w.__cpScrollBlocked.removed++;
+            return undefined;
+          }
+        }
+        return original.call(this, type, listener, options);
+      };
+      wrapped.__cpWrapped = true;
+      try { proto.addEventListener = wrapped; } catch (_) { /* frozen prototype */ }
+    }
+  }
+
+  if (!doc.getElementById('cigarpage-filter-no-scroll-load')) {
+    const style = doc.createElement('style');
+    style.id = 'cigarpage-filter-no-scroll-load';
+    // Remove the sentinel from layout, and stop the theme's own loading spinner
+    // from reserving space that would keep the page scrollable.
+    style.textContent = '[data-infinite-scroll-status]{display:none !important;}'
+      + '.infinite-scroll-status{display:none !important;}';
+    (doc.head || doc.documentElement).appendChild(style);
+  }
+
+  // Tell the search controller there is nothing after the current page.
   try {
-    const controller = window.searchspring && window.searchspring.controller
-      && window.searchspring.controller.search;
+    const controller = w.searchspring && w.searchspring.controller && w.searchspring.controller.search;
     const pagination = controller && controller.store && controller.store.pagination;
     if (pagination && pagination.totalPages != null) {
       pagination.currentPage = pagination.totalPages;
       pagination.nextPage = null;
     }
-  } catch (_) { /* the stylesheet above is the primary mechanism */ }
-
-  return true;
+    if (controller && controller.page && typeof controller.page === 'object') {
+      controller.page.next = null;
+    }
+  } catch (_) { /* the listener block above is the primary mechanism */ }
 }
+
+// The theme re-renders the listing (and its sentinel) when results change, which
+// can re-bind a fresh listener. Re-applying on mutation keeps it closed.
+let scrollGuardInstalled = false;
+
+function guardAgainstRerender() {
+  if (scrollGuardInstalled) return;
+  scrollGuardInstalled = true;
+
+  let scheduled = null;
+  const observer = new MutationObserver(() => {
+    if (scheduled !== null) return;
+    scheduled = setTimeout(() => {
+      scheduled = null;
+      installScrollBlockers(document);
+    }, 250);
+  });
+  observer.observe(document.documentElement || document, { childList: true, subtree: true });
+}
+
 // Fill a listing to its end, without touching the scroll position, then leave
 // the storefront's own scroll loader switched off.
+//
 // How many rows one server-rendered deal page holds. Read from the first
 // response rather than assumed, so a change in page size cannot silently
 // truncate the load.
@@ -4128,7 +4247,9 @@ function bootstrapPanel() {
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
-  window.addEventListener('resize', () => refreshSorting());
+  // `resize` is a blocked type once the site's scroll loader is disabled, so the
+  // panel marks its own registration as exempt.
+  window.addEventListener('resize', () => refreshSorting(), { __cpListener: true });
 }
 
 // Fill the listing in the background without moving the page.

@@ -463,6 +463,38 @@ async function main() {
         'the infinite-scroll sentinel is not visible', state && state.sentinelDisplay);
     }
 
+    // --- the site cannot paginate at all ----------------------------------
+    suite.section('site pagination is blocked at the network layer');
+    {
+      // The block is what actually stops the loader; hiding the sentinel is
+      // cosmetic. Asking the controller for page 2 is the theme's own entry point,
+      // so it must produce nothing.
+      const before = Number(await client.evalJS(`document.querySelectorAll('#grouped-list tr.deals-card').length`));
+      const attempt = asJson(await client.evalJS(`(async function(){
+        var s = window.searchspring && window.searchspring.controller && window.searchspring.controller.search;
+        var settled = 'no-controller';
+        if (s) {
+          var p = s.search({ page: 2 });
+          await Promise.race([
+            Promise.resolve(p).then(function(){ settled = 'resolved'; }, function(e){ settled = 'rejected'; }),
+            new Promise(function(r){ setTimeout(r, 3000); })
+          ]);
+        }
+        await new Promise(function(r){ setTimeout(r, 1200); });
+        return JSON.stringify({settled: settled, rows: document.querySelectorAll('#grouped-list tr.deals-card').length});
+      })()`));
+      suite.assert(attempt.rows === before, 'a pagination attempt appends no rows',
+        before + ' -> ' + attempt.rows);
+
+      // A direct page-2 request for deal pages must still work for the panel, so
+      // only search.json is blocked; confirm the block is scoped.
+      const scoped = asJson(await client.evalJS(`(async function(){
+        var r = await fetch(location.pathname + '?page=2', {credentials: 'same-origin'});
+        return JSON.stringify({status: r.status, ok: r.ok});
+      })()`));
+      suite.assert(scoped.ok, 'non-search page fetches are unaffected', String(scoped.status));
+    }
+
     // --- filtering survives scrolling -------------------------------------
     suite.section('a filtered page cannot refill itself');
     {
