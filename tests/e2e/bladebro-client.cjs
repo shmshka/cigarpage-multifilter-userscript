@@ -4,6 +4,7 @@
 'use strict';
 
 const { spawn } = require('child_process');
+const fs = require('fs');
 
 class BladebroClient {
   constructor(bin = 'bladebro') {
@@ -86,6 +87,25 @@ class BladebroClient {
     return this.tool('act', { action: 'navigate', url });
   }
 
+  // Inject a userscript by chunking its source. Bladebro caps a single eval
+  // payload, and the built userscript is larger than that cap; concatenating in
+  // page context keeps the harness out of the product's way.
+  async injectScript(source) {
+    const CHUNK = 90000;
+    await this.evalJS(`window.__cpUserscriptSource = ''; 'ok'`);
+    for (let offset = 0; offset < source.length; offset += CHUNK) {
+      const part = source.slice(offset, offset + CHUNK);
+      await this.evalJS(`window.__cpUserscriptSource += ${JSON.stringify(part)}; 'ok'`);
+    }
+    return this.evalJS(`(function(){
+      var script = document.createElement('script');
+      script.textContent = window.__cpUserscriptSource;
+      document.body.appendChild(script);
+      delete window.__cpUserscriptSource;
+      return 'ok';
+    })()`);
+  }
+
   // Evaluate JS in the page and return the parsed semantic result.
   // Bladebro's act eval returns "result: <json>" (or "result: <string>").
   //
@@ -115,8 +135,26 @@ class BladebroClient {
     let s = String(raw == null ? '' : raw).trim();
     s = s.split(/\r?\n--- current page state ---/)[0].trim();
     s = s.split(/\r?\nnote: /)[0].trim();
+
     const prefix = 'result: ';
     if (s.startsWith(prefix)) s = s.slice(prefix.length).trim();
+
+    // Payloads over ~8 KB spill to an artifact file instead of returning inline.
+    const artifact = s.match(/^artifact \([^\n]*\)[\s\S]*?full payload: ([^\r\n—]+)/);
+    if (artifact) {
+      try {
+        const text = fs.readFileSync(artifact[1].trim(), 'utf8');
+        try {
+          const parsed = JSON.parse(text);
+          return typeof parsed === 'string' ? BladebroClient.parseEval(parsed) : parsed;
+        } catch (_) {
+          return text;
+        }
+      } catch (_) {
+        return s;
+      }
+    }
+
     // Peel the outer JSON string repeatedly until it's no longer a string
     // wrapping more JSON, so we end with a real value/array/object.
     for (let i = 0; i < 3; i++) {
@@ -152,6 +190,7 @@ class BladebroClient {
   async sleep(ms) {
     await new Promise(r => setTimeout(r, ms));
   }
+
 
   // Reset any persisted userscript state so each scenario starts clean.
   async resetStorageAndReload(url) {

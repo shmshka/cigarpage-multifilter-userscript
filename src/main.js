@@ -135,6 +135,7 @@ function onNewRows() {
   updateAllCheckboxCounts();
   updateBadgeText();
   if (state.priceMode === 'cart') applyDecodedPrices();
+  if (detailsExpanded) injectAllDetails();
 }
 
 function waitForRows(maxAttempts, interval, callback) {
@@ -196,7 +197,7 @@ async function autoLoadAll() {
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
-
+  if (detailsExpanded) injectAllDetails();
   const expected = adapter.layout === 'category' ? null : adapter.expectedCount(dealGroup);
   if (expected != null && rowData.size < expected) {
     console.log('[CigarPage Filter] partial listing:', rowData.size + '/' + expected + ' rows');
@@ -274,6 +275,9 @@ async function init() {
 
   if (adapter.layout === 'category') {
     await loadEnrichmentIndex();
+    // The index uses the same paginated search endpoint as the site's loader, so
+    // the scroll-load block is armed only after it has finished.
+    disableSiteInfiniteScroll();
   }
   if (panel) {
     // A SKU purged in an earlier version has no stored display name. Now that the

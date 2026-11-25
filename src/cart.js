@@ -157,6 +157,14 @@ async function probeCartPrice(request) {
   }
   const cartId = cart.id;
   const before = cartLines(cart);
+  // A line for the same product may already be in the customer's cart. It must
+  // survive the probe: measuring by merging a second copy and then deleting the
+  // merged line would silently remove the customer's own item. A primed cart is
+  // ours alone, so its line is removed rather than restored.
+  const existingLine = primed ? null : findCartLine(cart, result.sku, result.productId);
+  const restoreQuantity = existingLine
+    ? (Number.isFinite(Number(existingLine.quantity)) ? Number(existingLine.quantity) : 1)
+    : null;
 
   const line = { quantity: result.qty, productId: Number(request.productId) };
   // Variant selection is mandatory for products with options; passing it
@@ -177,6 +185,11 @@ async function probeCartPrice(request) {
         if (Number(primingLine.quantity) !== result.qty) {
           await updateLine(cartId, primingLine.id, result.qty);
         }
+      }
+    } else if (existingLine) {
+      added = existingLine;
+      if (Number(existingLine.quantity) !== result.qty) {
+        await updateLine(cartId, existingLine.id, result.qty);
       }
     }
 
@@ -219,9 +232,20 @@ async function probeCartPrice(request) {
     // next measurement.
     if (added) {
       try {
-        await removeLine(cartId, added.id);
+        if (restoreQuantity !== null) {
+          // The line was already the customer's. Put its quantity back; never
+          // delete it.
+          const current = await readCart();
+          const currentLine = findCartLine(current, result.sku, result.productId);
+          if (currentLine && Number(currentLine.quantity) !== restoreQuantity) {
+            await updateLine(cartId, currentLine.id, restoreQuantity);
+          }
+        } else {
+          await removeLine(cartId, added.id);
+        }
       } catch (err) {
-        result.error = result.error || 'remove-failed: ' + (err && err.message ? err.message : err);
+        result.error = result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
+        result.ok = false;
       }
     }
   }

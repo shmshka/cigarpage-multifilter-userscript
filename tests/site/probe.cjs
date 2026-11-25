@@ -61,7 +61,7 @@ const FIXTURES = path.join(ROOT, 'tests', 'unit', 'fixtures');
 
 const URLS = {
   dealList: 'https://www.cigarpage.com/welcome-to-value-town',
-  dealGrid: 'https://www.cigarpage.com/premium-brand-mystery-flights',
+  dealGrid: 'https://www.cigarpage.com/lay-the-hammersmith',
   category: 'https://www.cigarpage.com/brands/cigar-samplers.html',
   brands: 'https://www.cigarpage.com/brands.html',
 };

@@ -17,7 +17,7 @@ markup.
 
 ```bash
 node tests/e2e/fixtures.cjs   # parsers + layout detection against fixtures
-node tests/e2e/live.cjs       # the three real layouts, filters, both purge modes
+node tests/e2e/live.cjs       # the three real layouts, filters, SKU and brand hiding
 node tests/e2e/probe.cjs      # real cart-price measurement, then cleanup
 ```
 
@@ -28,11 +28,13 @@ Each prints a PASS/FAIL list and exits non-zero on any failure.
   that fails when CigarPage changes its markup, so run `node tests/site/probe.cjs`
   to re-capture after a site change.
 - **live** — deal-list, deal-grid and category pages. Asserts the panel builds,
-  brands resolve, filters hide and restore rows, both purge modes persist, and
-  the cart is empty afterwards.
+  brands resolve, filters hide and restore rows, SKU and brand hiding persist, a
+  recommendation carousel is not mistaken for a listing, and the cart is empty
+  afterwards.
 - **probe** — reads the deal headline from the deals feed, measures a real cart
-  price through the panel's own menu action, checks the number against the
-  stated tier, and confirms the cart is empty again.
+  price through the panel's own menu action, checks the visible copy was patched,
+  compares against the stated tier when the cart actually applies one, and
+  confirms a customer's existing cart line survives the measurement.
 
 ## Why the parsers are tested in a browser
 
@@ -55,7 +57,8 @@ variant parsing, the catalog loader) runs under `node --test` in `tests/unit/`.
 ## Files
 
 - `bladebro-client.cjs` — minimal MCP stdio client; also normalises the advisory
-  text bladebro appends to eval results.
+  text bladebro appends to eval results and reads back payloads it spills to an
+  artifact file.
 - `harness.cjs` — tiny assertion/reporting harness.
 - `fixtures.cjs` — the fixture-driven parser suite.
 - `live.cjs` — the three-layout suite.

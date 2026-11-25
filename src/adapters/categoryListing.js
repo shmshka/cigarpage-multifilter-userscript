@@ -4,11 +4,28 @@
 //
 // Cards are wrapped in `li.product`, so that is the unit to hide and move; see
 // the note in dealGrid.js.
+//
+// Scope matters. The same `article.card[data-product-id]` shape is used by the
+// recommendation carousels on the cart, 404 and home pages, and those are not
+// listings: treating one as a category page made the panel append the whole
+// 2,587-product catalogue to a 404. Only the site's real results containers count.
+const CATEGORY_LISTING_SCOPE = '#searchspring-content, #product-listing-container, ul.productGrid.ss__results';
+
+function categoryListingRoot(doc) {
+  const d = doc || document;
+  for (const root of d.querySelectorAll(CATEGORY_LISTING_SCOPE)) {
+    if (root.querySelector('article.card[data-product-id]')) return root;
+  }
+  return null;
+}
+
 function createCategoryAdapter() {
   return {
     layout: 'category',
     rows() {
-      return Array.from(document.querySelectorAll('article.card[data-product-id]'));
+      const root = categoryListingRoot(document);
+      if (!root) return [];
+      return Array.from(root.querySelectorAll('article.card[data-product-id]'));
     },
     parse(card) {
       return parseCategoryCard(card);

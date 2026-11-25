@@ -96,6 +96,11 @@ state.lengthRange = { min: null, max: null };
 state.hideSoldOut = false;
 state.filtersEnabled = state.filtersEnabled !== false;
 if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200) state.fontSize = 100;
+// A saved position from an older or damaged state must not break panel build.
+if (!state.pos || typeof state.pos !== 'object'
+  || !Number.isFinite(state.pos.x) || !Number.isFinite(state.pos.y)) {
+  state.pos = { x: null, y: null };
+}
 if (TAB_CONFIG.find(t => t.id === state.activeTab) === undefined) state.activeTab = 'general';
 if (state.priceMode !== 'page' && state.priceMode !== 'cart') state.priceMode = 'page';
 if (!Number.isFinite(state.cartQty) || state.cartQty < 1) state.cartQty = 1;
@@ -550,14 +555,12 @@ async function probePriceFor(entry) {
   renderPriceBar();
 
   try {
-    const variant = enrichment ? enrichment.resolve(row) : null;
-    const optionSelections = variant && variant.source === 'variant' ? [] : [];
     const result = await probeCartPrice({
       productId: row.productId,
       sku: row.sku,
       qty: state.cartQty,
       pagePrice: row.price,
-      optionSelections,
+      optionSelections: [],
     });
 
     if (!result.ok) {
@@ -610,23 +613,41 @@ function priceNodeOf(entry) {
 
 function findPriceNode(entry, selector) {
   const source = entry.hideTarget || entry.row;
-  if (!source || !source.querySelector) return null;
-  return source.querySelector(selector);
+  if (!source || !source.querySelectorAll) return null;
+  const nodes = source.querySelectorAll(selector);
+  // Deal rows carry the same price twice: once in the mobile block and once in
+  // the desktop cell. Patching the first (hidden) copy makes the measurement
+  // invisible at desktop width.
+  for (const node of nodes) {
+    if (node.getClientRects().length > 0) return node;
+  }
+  return nodes[0] || null;
 }
 
 function showCartPrice(entry, result) {
   const node = priceNodeOf(entry);
   if (!node) return;
-  if (!entry.originalHtml) entry.originalHtml = node.innerHTML;
+  // Re-measuring a row must start from the page's own price, not from the
+  // previous patch, or the struck-through text accumulates.
+  if (entry.originalHtml) node.innerHTML = entry.originalHtml;
+  else entry.originalHtml = node.innerHTML;
+  const originalText = node.textContent.trim();
   const label = 'cart @ ' + result.qty + '×';
   const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
   const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
-  node.innerHTML = '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">'
-    + escapeHtml(node.textContent.trim()) + '</span> '
-    + '<strong style="color:#6A1B9A" title="' + escapeHtml(label + ' — measured in cart') + '">$'
-    + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '') + '</strong>';
+  const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
+  if (changed) {
+    node.innerHTML = '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">'
+      + escapeHtml(originalText) + '</span> '
+      + '<strong style="color:#6A1B9A" title="' + escapeHtml(label + ' — measured in cart') + '">'
+      + measured + '</strong>';
+  } else {
+    // Striking through an identical number reads as a discount that is not there.
+    const title = escapeHtml(label + ' — cart price matches the page');
+    node.innerHTML = '<strong style="color:#6A1B9A" title="' + title + '">' + measured + '</strong>';
+    node.title = 'Cart price matches the page price';
+  }
   node.classList.add('cp-price-patched');
-  if (!changed) node.title = 'Cart price matches the page price';
 }
 
 function restoreRowPrice(entry) {
@@ -1653,6 +1674,20 @@ function ensureContextMenu() {
   return contextMenu;
 }
 
+// A feed-only row has no storefront product ID, so a cart probe cannot add it.
+// Measuring would spend a cart write to learn that, so the action is not offered.
+function canMeasureEntry(entry) {
+  if (!entry || !entry.data || !entry.data.productId) return false;
+  // A category card is a parent product with no chosen pack, so a single cart
+  // price would describe a variant the user did not point at. Deal rows carry a
+  // pack SKU, which is the identity a cart line actually has.
+  if (!entry.data.sku) return false;
+  const row = entry.hideTarget || entry.row;
+  if (!row) return true;
+  if (row.classList && row.classList.contains('cp-row-feed-only')) return false;
+  return !(row.querySelector && row.querySelector('.cp-row-feed-only'));
+}
+
 function openMenu(target, x, y) {
   contextTarget = target;
   const menu = ensureContextMenu();
@@ -1676,7 +1711,7 @@ function openMenu(target, x, y) {
 
     // Measuring is a separate, explicit action. It writes to the cart and then
     // removes its own line, so it must never happen on a stray right-click.
-    if (target.entry && target.entry.data.productId) {
+    if (canMeasureEntry(target.entry)) {
       const measure = document.createElement('div');
       measure.className = 'cp-context-item';
       measure.textContent = '\u{1F4B0} Measure cart price @ ' + state.cartQty;
@@ -1738,7 +1773,7 @@ function openMenu(target, x, y) {
     heading.textContent = brand;
     menu.appendChild(heading);
 
-    if (target.entry && target.entry.data.productId) {
+    if (canMeasureEntry(target.entry)) {
       const measure = document.createElement('div');
       measure.className = 'cp-context-item';
       measure.textContent = '\u{1F4B0} Measure cart price @ ' + state.cartQty;

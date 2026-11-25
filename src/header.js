@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      3.1.2
-// @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or purge it, or switch the panel to purge-by-SKU and right-click any product
+// @version      3.1.3
+// @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a brand to preview or hide it, or right-click any product to hide that exact pack
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
 // @match        https://cigarpage.com/*

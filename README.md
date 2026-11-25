@@ -19,23 +19,26 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
   in proper case
 - Right-click a **product** to hide that exact pack; right-click a **brand** in
   the panel's Brand tab to hide the brand
-- Settings persist between visits
+- Panel position, collapsed state, hidden brands/SKUs, font size, price mode and
+  measurement quantity persist between visits. Checkbox and range filters reset
+  on each visit, so a page never opens with products silently missing.
 
 Filtering never removes a product from the page. Hidden rows stay in the DOM with
 a `cp-row-hidden` class and a `data-cp-hidden` attribute, so the storefront cannot
 re-render them back into view and the panel can always restore them.
 
-  The panel also switches off the storefront's own scroll-to-load once it has the
-  whole listing, at the network layer: pagination requests to the search API are
-  refused, so no scroll handler or theme re-render can append a page the panel did
-  not ask for. Hiding the loader's sentinel alone was not enough.
+The panel also switches off the storefront's own scroll-to-load once it has the
+whole listing, at the network layer: both kinds of paginated fetch — SearchSpring
+`search.json` and the deal page's `?page=N` HTML — are refused, so no scroll
+handler or theme re-render can append a page the panel did not ask for. Hiding
+the loader's sentinel alone was not enough.
 
 Works on all three of the site's product layouts:
 
 | Layout | Example |
 |---|---|
 | Deal page, list rows | `/welcome-to-value-town` |
-| Deal page, grid cards | `/premium-brand-mystery-flights` |
+| Deal page, grid cards | `/lay-the-hammersmith` |
 | Category listing | `/cigars.html`, `/brands/<name>/` |
 
 ## Install
@@ -67,7 +70,8 @@ The **Cart $** button switches the panel into measurement mode, and the quantity
 box sets how many units to measure at. Right-click a product and choose
 **Measure cart price @ N** to measure that one row. The row is re-priced in place
 with the old price struck through; rows you have not measured keep the page
-price.
+price. Measurement is offered on a specific pack, not on a category card that
+represents a parent product with several packs.
 
 Every measurement adds one line to your cart, reads the real price, and removes
 that line again. The cart is left exactly as it was found, and the script never
@@ -86,7 +90,7 @@ The clipboard button copies the visible list as name and size.
 ## How it works
 
 - **Brands** are read from the storefront itself: `data-product-brand` on deal
-  pages, and CigarPage's own 391-brand directory for canonical spelling. A short,
+  pages, and CigarPage's own brand directory for canonical spelling. A short,
   explicit alias list folds sub-brands into their parent house (ACID and
   UnderCrown into Drew Estate, 601 into Espinosa, and so on). Cain and Nub stay
   separate on purpose. Brands the directory does not know are title-cased unless
@@ -97,13 +101,12 @@ The clipboard button copies the visible list as name and size.
   suffix removed, both when hiding and when resolving a brand. Sale pages carry
   `-QARR` on rows the catalog stores without it; comparing raw strings left every
   such row unplaceable and every SKU purge inert.
-- **A product the catalog does not list at all** (one such row exists on
-  `/cp-swanky-soiree-redux`) still gets its brand from its own title, using the
-  brand directory, before falling back to "Unknown".
+- **A product the catalog does not list at all** still gets its brand from its own
+  title, using the brand directory, before falling back to "Unknown".
 - **SKUs** come from the product attributes on deal pages. Category cards carry
   only a product ID, so their brand and SKU are resolved through CigarPage's
-  SearchSpring catalog index — 2,537 products and 7,763 pack variants, cached for
-  six hours per session.
+  SearchSpring catalog index (about 2,600 products and 7,700 pack variants),
+  cached for six hours per session.
 - **Listing pages** are filled by fetching, never by scrolling. Deal pages are
   server-rendered, so `?page=N` returns real rows; category pages are rendered by
   SearchSpring, so the panel rebuilds the page's own query
@@ -111,7 +114,9 @@ The clipboard button copies the visible list as name and size.
   The walk is bounded by the deals feed's product count, not by a page cap, so a
   500-product sale loads all 43 pages. Some groups advertise products that none
   of their pages render; those are added from the feed and named from the
-  catalog. Once the fetch is done the site's own scroll loader is disabled, and
+  catalog. A product the catalog does not list is labelled by its SKU, with no
+  invented blend data and a disabled buy control, because the page never
+  rendered a purchasable product for it. Once the fetch is done the site's own scroll loader is disabled, and
   any row it still manages to add is discarded as a duplicate.
 - **Sorting** is by brand, then product name, using the canonical brand the panel
   displays. Folding a sub-brand into its house therefore keeps it in the right

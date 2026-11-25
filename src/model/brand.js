@@ -1,7 +1,7 @@
 // Brand identity, resolved from the site's own directory instead of a
-// hand-maintained name list. CigarPage publishes 391 brands at /brands.html and
-// stamps data-product-brand on every product; the only remaining job is making
-// those two spellings agree.
+// hand-maintained name list. CigarPage publishes its brand directory at
+// /brands.html and stamps data-product-brand on every product; the only
+// remaining job is making those two spellings agree.
 
 // One comparator for every brand string in the app. The source data mixes
 // "Acid", "acid", "ACID" and "Black &amp; Mild", so comparison happens on this
@@ -76,6 +76,10 @@ const BRAND_ALIASES = {
   'don pepin': 'Don Pepin Garcia',
   'la gloria': 'La Gloria Cubana',
   'romeo y julieta 1875': 'Romeo y Julieta',
+  // The storefront publishes both spellings for its own house brand, which
+  // otherwise appears twice in the Brand tab.
+  'cigar page': 'Cigar Page',
+  cigarpage: 'Cigar Page',
   // The storefront's directory and its catalog disagree on this house: the
   // directory publishes "West Tampa Cigar Co." while products are tagged
   // "West Tampa Tobacco Co.". Without a fold the Brand tab lists it twice.

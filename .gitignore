@@ -4,3 +4,6 @@ AGENTS.md
 .opencode
 .secrets/
 cigarpage-emails
+
+opencode-launcher.cmd
+opencode-desktop.cmd

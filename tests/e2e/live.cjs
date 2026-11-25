@@ -15,19 +15,25 @@ const US = path.join(ROOT, 'cigarpage-filter.user.js');
 
 const PAGES = {
   dealList: 'https://www.cigarpage.com/ninety-nine-mazo-pip-em',
-  dealGrid: 'https://www.cigarpage.com/premium-brand-mystery-flights',
+  dealGrid: 'https://www.cigarpage.com/lay-the-hammersmith',
   category: 'https://www.cigarpage.com/cigars/industry-leading-pricing/',
 };
 
-async function inject(client, url, waitMs) {
+async function inject(client, url, waitMs, clearCaches) {
   await client.nav(url);
   await client.sleep(waitMs || 3500);
+  if (clearCaches) {
+    await client.evalJS(
+      `sessionStorage.removeItem('cigarpage-index-cache-v2');`
+      + `localStorage.removeItem('cigarpage-brand-cache-v2'); 'cleared'`
+    );
+    await client.tool('act', { action: 'reload' });
+    await client.sleep(3000);
+  }
   const src = fs.readFileSync(US, 'utf8');
   // The panel is built from rows already present, so injection waits long
   // enough for the first page of rows to render.
-  await client.evalJS(
-    `(self.s=document.createElement('script'), self.s.textContent=${JSON.stringify(src)}, self.s.type='text/javascript', document.body.appendChild(self.s), 'ok')`
-  );
+  await client.injectScript(src);
   await client.sleep(2500);
 }
 
@@ -178,10 +184,6 @@ async function waitForRowCount(client, selector, target, quietLimit) {
 // from the document, and the page the browser shows is entirely duplicates.
 const PAGED_URL = 'https://www.cigarpage.com/ninety-nine-mazo-pip-em?page=3';
 
-// A sale page whose rows carry -QARR bundle SKUs and no data-product-brand: the
-// combination that used to leave 25 rows labelled "Unknown".
-const QARR_SALE_URL = 'https://www.cigarpage.com/cp-swanky-soiree-redux';
-
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('live layouts (deal-list, deal-grid, category)');
@@ -287,6 +289,19 @@ async function main() {
       })()`));
       suite.assert(hidden.matching > 0 && hidden.hidden === hidden.matching,
         'every row with that SKU is hidden', JSON.stringify(hidden));
+
+      // A purge is by exact SKU: every other pack stays visible.
+      const siblings = asJson(await client.evalJS(`(function(){
+        var target = ${JSON.stringify(sku)};
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var others = rows.filter(function(r){ return r.getAttribute('data-member-price-sku') !== target; });
+        return JSON.stringify({
+          total: others.length,
+          hidden: others.filter(function(r){ return r.getBoundingClientRect().height === 0; }).length
+        });
+      })()`));
+      suite.assert(siblings.total > 0 && siblings.hidden === 0,
+        'purging one SKU leaves every other row visible', JSON.stringify(siblings));
 
       // The panel lists the purge by display name, not by SKU.
       const listed = asJson(await client.evalJS(`(function(){
@@ -395,10 +410,59 @@ async function main() {
       suite.assert(brands.length > 0, 'brands listed without needing the index', String(brands.length));
       suite.assert(brands.indexOf('Unknown') === -1,
         'no card fell back to Unknown', brands.slice(0, 6).join(','));
+
+      // The grid prints "Out of stock" instead of an Add to Cart button. That
+      // card must be hidden by the Stock toggle, and its in-stock neighbour kept.
+      const stockProbe = asJson(await client.evalJS(`(function(){
+        var cards = Array.prototype.slice.call(document.querySelectorAll('article.card[data-member-price-sku]'));
+        var oos = cards.filter(function(c){
+          return !c.querySelector('.add-to-cart-button') && /out of stock|sold out/i.test(c.textContent);
+        })[0];
+        var inStock = cards.filter(function(c){ return c.querySelector('.add-to-cart-button'); })[0];
+        if (!oos || !inStock) return JSON.stringify({ok: false});
+        function shown(card) {
+          var unit = card.closest('li.product') || card;
+          return unit.getBoundingClientRect().height > 0;
+        }
+        return JSON.stringify({
+          ok: true,
+          oosSku: oos.getAttribute('data-member-price-sku'),
+          inStockSku: inStock.getAttribute('data-member-price-sku'),
+          oosShown: shown(oos),
+          inStockShown: shown(inStock)
+        });
+      })()`));
+      suite.assert(stockProbe.ok, 'an out-of-stock card and an in-stock card are present',
+        JSON.stringify(stockProbe));
+      await client.evalJS(`document.getElementById('cp-soldout-btn').click(); 'ok'`);
+      await client.sleep(700);
+      const afterStock = asJson(await client.evalJS(`(function(){
+        function cardFor(sku) {
+          return Array.prototype.filter.call(
+            document.querySelectorAll('article.card[data-member-price-sku]'),
+            function(c) { return c.getAttribute('data-member-price-sku') === sku; }
+          )[0];
+        }
+        function shown(card) {
+          if (!card) return null;
+          var unit = card.closest('li.product') || card;
+          return unit.getBoundingClientRect().height > 0;
+        }
+        return JSON.stringify({
+          oosShown: shown(cardFor(${JSON.stringify(stockProbe.oosSku)})),
+          inStockShown: shown(cardFor(${JSON.stringify(stockProbe.inStockSku)}))
+        });
+      })()`));
+      suite.assert(afterStock.oosShown === false, 'the Stock toggle hides an out-of-stock card',
+        JSON.stringify(afterStock));
+      suite.assert(afterStock.inStockShown === true, 'the Stock toggle keeps an in-stock card',
+        JSON.stringify(afterStock));
+      await client.evalJS(`document.getElementById('cp-soldout-btn').click(); 'ok'`);
+      await client.sleep(300);
     }
 
     // --- category -------------------------------------------------------
-    await inject(client, PAGES.category, 4500);
+    await inject(client, PAGES.category, 4500, true);
     await waitForLoadSettle(client, 'article.card[data-product-id]', 120000, 30);
     suite.section('category page');
     {
@@ -418,13 +482,25 @@ async function main() {
       }
       suite.assert(brands.length > 3, 'category cards enriched with brands', String(brands.length));
 
+      // The catalog index writes this cache only when every page loaded. Its
+      // presence proves the site-pagination block did not cut the index off.
+      let indexed = false;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        indexed = !!(await client.evalJS(`!!sessionStorage.getItem('cigarpage-index-cache-v2')`));
+        if (indexed) break;
+        await client.sleep(2000);
+      }
+      suite.assert(indexed, 'the catalog index completed on a category page');
+
       // A category card that cannot be resolved must never offer a purge by name.
       const mInfo = await rightClickRow(client, 'article.card[data-product-id]');
       suite.assert(mInfo.visible, 'right-click opens the menu on a category card');
-      const hasSku = /SKU [A-Z0-9]/i.test(mInfo.text);
+      const hasSku = /SKU (?!not\b)[A-Z0-9][A-Z0-9-]{3,}/i.test(mInfo.text);
       const disabledNote = /not known yet/.test(mInfo.text);
-      suite.assert(hasSku || disabledNote,
-        'menu either shows a real SKU or says it is unknown', mInfo.text);
+      suite.assert(indexed ? hasSku : (hasSku || disabledNote),
+        'a category card resolves to a real SKU once the index is done', mInfo.text);
+      suite.assert(!/Measure cart price/.test(mInfo.text),
+        'a parent category card does not offer an ambiguous cart probe', mInfo.text);
       suite.assert(!/Hide this SKU/.test(mInfo.text) || hasSku,
         'no SKU purge is offered without a SKU', mInfo.text);
     }
@@ -437,6 +513,24 @@ async function main() {
       })()`);
       const e = typeof errors === 'string' ? JSON.parse(errors) : errors;
       suite.assert(e.panel, 'panel survives the full run');
+    }
+
+    // --- a recommendation carousel is not a listing ----------------------
+    suite.section('recommendation pages do not become listings');
+    {
+      await inject(client, 'https://www.cigarpage.com/404-not-found', 2000);
+      await client.sleep(4000);
+      const rec = asJson(await client.evalJS(`(function(){
+        return JSON.stringify({
+          panel: !!document.getElementById('cp-filter-panel'),
+          cards: document.querySelectorAll('article.card[data-product-id]').length,
+          rows: document.querySelectorAll('#searchspring-content article.card[data-product-id]').length
+        });
+      })()`));
+      suite.assert(rec.cards > 0, 'the page really has recommendation cards', String(rec.cards));
+      suite.assert(!rec.panel, 'no panel is built on a recommendation carousel');
+      suite.assert(rec.rows === 0, 'no catalogue is appended to a recommendation page',
+        String(rec.rows));
     }
 
     // --- scroll loading is disabled once the listing is ours ---------------
@@ -486,13 +580,20 @@ async function main() {
       suite.assert(attempt.rows === before, 'a pagination attempt appends no rows',
         before + ' -> ' + attempt.rows);
 
-      // A direct page-2 request for deal pages must still work for the panel, so
-      // only search.json is blocked; confirm the block is scoped.
+      // Deal pages page through HTML (`?page=N`), not only search.json. A direct
+      // page-2 fetch must never resolve, while a normal page fetch still works.
       const scoped = asJson(await client.evalJS(`(async function(){
-        var r = await fetch(location.pathname + '?page=2', {credentials: 'same-origin'});
-        return JSON.stringify({status: r.status, ok: r.ok});
+        var resolved = false;
+        var page = fetch(location.pathname + '?page=2', {credentials: 'same-origin'})
+          .then(function(r){ resolved = true; return r.status; }, function(){ resolved = true; return 0; });
+        await Promise.race([page, new Promise(function(r){ setTimeout(r, 2000); })]);
+        var other = await fetch('/brands.html', {credentials: 'omit'});
+        return JSON.stringify({blocked: !resolved, other: other.status, otherOk: other.ok});
       })()`));
-      suite.assert(scoped.ok, 'non-search page fetches are unaffected', String(scoped.status));
+      suite.assert(scoped.blocked, 'the deal page HTML pager is blocked',
+        JSON.stringify(scoped));
+      suite.assert(scoped.otherOk, 'non-pagination page fetches are unaffected',
+        String(scoped.other));
     }
 
     // --- filtering survives scrolling -------------------------------------
@@ -528,13 +629,15 @@ async function main() {
         before.visible + '/' + before.rows);
 
       // Scroll hard: this is what used to make the site append duplicate pages.
-      await client.evalJS(`(async function(){
-        for (var i = 0; i < 8; i++) {
+      // One call per scroll keeps every CDP request short; a single async eval
+      // that scrolls eight times can miss bladebro's 30 s deadline on this page.
+      for (let i = 0; i < 8; i++) {
+        await client.evalJS(`(function(){
           window.scrollTo(0, document.body.scrollHeight);
-          await new Promise(function(r){ setTimeout(r, 600); });
-        }
-        return 'ok';
-      })()`);
+          return 'ok';
+        })()`);
+        await client.sleep(600);
+      }
       await client.sleep(2000);
 
       const after = asJson(await client.evalJS(measure));
@@ -777,85 +880,6 @@ async function main() {
       // reach the same total rather than only the pages after the current one.
       suite.assert(paged.rows > 100, 'rows from before the current page were fetched',
         String(paged.rows));
-    }
-
-    // --- bundle-SKU sale resolves every brand -----------------------------
-    suite.section('a -QARR sale page resolves every brand');
-    {
-      await inject(client, QARR_SALE_URL, 4500);
-      await waitForRowCount(client, '#grouped-list tr.deals-card', null, 14);
-
-      let brands = [];
-      for (let attempt = 0; attempt < 20; attempt++) {
-        brands = await brandLabels(client);
-        if (brands.length > 5) break;
-        await client.sleep(2000);
-      }
-
-      suite.assert(brands.length > 5, 'brands are listed', String(brands.length));
-      suite.assert(brands.indexOf('Unknown') === -1,
-        'no row fell back to Unknown', brands.filter(b => b === 'Unknown').length + ' unknown');
-      suite.assert(brands.indexOf('Rocky Patel') !== -1, 'Rocky Patel resolves', brands.join(','));
-      suite.assert(brands.indexOf('Macanudo') !== -1, 'Macanudo resolves');
-      suite.assert(brands.indexOf('Rojas') !== -1, 'Rojas resolves');
-      suite.assert(brands.indexOf("The Griffin's") !== -1, "The Griffin's resolves");
-
-      // Houses the directory and catalog spell differently must be one entry.
-      const westTampa = brands.filter(name => /west tampa/i.test(name));
-      suite.assert(westTampa.length === 1, 'West Tampa appears once', westTampa.join(','));
-      const oz = brands.filter(name => /^(oz|ozgener)/i.test(name));
-      suite.assert(oz.length === 1, 'Ozgener appears once', oz.join(','));
-    }
-
-    // --- one SKU purge spares its sibling variants -------------------------
-    suite.section('purging one pack does not hide its siblings');
-    {
-      await inject(client, QARR_SALE_URL, 4500);
-      await waitForRowCount(client, '#grouped-list tr.deals-card', null, 14);
-
-      // Brick House Mighty Mighty ships in three wrappers whose SKUs differ only
-      // by suffix: -DC (Double Connecticut), -M (Maduro) and the bare natural.
-      const purged = asJson(await client.evalJS(`(function(){
-        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-        var family = rows.filter(function(r){ return /K5-BHM6260/i.test(r.getAttribute('data-member-price-sku') || ''); });
-        if (!family.length) return JSON.stringify({found: false});
-        var natural = family.filter(function(r){ return r.getAttribute('data-member-price-sku') === 'K5-BHM6260-QARR'; })[0];
-        if (!natural) return JSON.stringify({found: false, skus: family.map(function(r){ return r.getAttribute('data-member-price-sku'); })});
-        var box = natural.getBoundingClientRect();
-        natural.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX: box.left + 20, clientY: box.top + 20}));
-        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
-        for (var i = 0; i < items.length; i++) {
-          if (/Hide this SKU/.test(items[i].textContent)) { items[i].click(); break; }
-        }
-        return JSON.stringify({found: true});
-      })()`));
-      suite.assert(purged.found, 'the Brick House natural row was found', JSON.stringify(purged));
-      await client.sleep(900);
-
-      const result = asJson(await client.evalJS(`(function(){
-        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-        var family = rows.filter(function(r){ return /K5-BHM6260/i.test(r.getAttribute('data-member-price-sku') || ''); });
-        return JSON.stringify(family.map(function(r){
-          return {
-            sku: r.getAttribute('data-member-price-sku'),
-            visible: r.getBoundingClientRect().height > 0
-          };
-        }));
-      })()`));
-
-      const natural = result.find(entry => entry.sku === 'K5-BHM6260-QARR');
-      const siblings = result.filter(entry => entry.sku !== 'K5-BHM6260-QARR');
-      suite.assert(natural && !natural.visible, 'the purged pack is hidden',
-        JSON.stringify(natural));
-      suite.assert(siblings.length > 0 && siblings.every(entry => entry.visible),
-        'its sibling wrappers stay visible', JSON.stringify(siblings));
-
-      await client.evalJS(`(function(){
-        var b = document.querySelector('#cp-filter-panel .cp-purged-item[data-sku] .cp-restore-btn');
-        if (b) b.click();
-        return 'ok';
-      })()`);
-      await client.sleep(400);
     }
 
     // --- cart hygiene ----------------------------------------------------

@@ -45,6 +45,9 @@ class Suite {
   // Assert the page contains no JS console errors when re-checked by caller.
   section(title) {
     this.results.push({ ok: null, testName: title, detail: '' });
+    // Print as the section starts, so a harness timeout names the section that
+    // was running instead of leaving only a pass count.
+    console.log(`— ${title}`);
   }
 
   summary() {

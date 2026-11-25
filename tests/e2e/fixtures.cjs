@@ -21,6 +21,7 @@ const SOURCES = [
   'src/adapters/dealGrid.js',
   'src/adapters/categoryListing.js',
   'src/adapters/detect.js',
+  'src/load.js',
 ];
 
 function sourceBundle() {
@@ -41,7 +42,9 @@ async function runFixtureSuite(client, suite) {
         parseDealRow: parseDealRow, parseDealCard: parseDealCard,
         parseCategoryCard: parseCategoryCard, parseVariants: parseVariants,
         detectPage: detectPage, createBrandIndex: createBrandIndex,
-        brandKey: brandKey, brandSlug: brandSlug
+        brandKey: brandKey, brandSlug: brandSlug,
+        stripTemplateContent: stripTemplateContent,
+        rewriteRowIdentity: rewriteRowIdentity
       };
     }
     var host = document.getElementById('cp-fixture-host');
@@ -63,7 +66,11 @@ async function runFixtureSuite(client, suite) {
     host.appendChild(grid);
 
     var cat = document.createElement('div');
-    cat.innerHTML = ${JSON.stringify(fixture('category-card.html'))};
+    // The site renders category cards inside a real results container; the bare
+    // article is also used by recommendation carousels, which must not match.
+    cat.innerHTML = '<div id="searchspring-content">'
+      + ${JSON.stringify(fixture('category-card.html'))}
+      + '</div>';
     host.appendChild(cat);
 
     document.body.appendChild(host);
@@ -112,8 +119,8 @@ async function runFixtureSuite(client, suite) {
     suite.assert(!!c.sku, 'sku present', c.sku);
     suite.assert(!!c.brand, 'brand present', c.brand);
     suite.assert(Number.isFinite(c.price), 'price present', String(c.price));
-    suite.assert(c.inStock === null, 'stock is explicitly unknown on this layout', String(c.inStock));
-    suite.assert(c.soldOut === false, 'unknown stock is not treated as sold out', String(c.soldOut));
+    suite.assert(c.inStock === true, 'a card with a buy button is in stock', String(c.inStock));
+    suite.assert(c.soldOut === false, 'in-stock card is not treated as sold out', String(c.soldOut));
   }
 
   suite.section('category card');
@@ -129,6 +136,73 @@ async function runFixtureSuite(client, suite) {
     suite.assert(c.brand === null, 'brand stays null so enrichment must supply it', String(c.brand));
     suite.assert(c.sku === null, 'sku stays null so enrichment must supply it', String(c.sku));
     suite.assert(Number.isFinite(c.price), 'price present', String(c.price));
+  }
+
+  suite.section('out-of-stock grid card');
+  {
+    // The grid publishes stock as text and omits the Add to Cart button. It used
+    // to parse as soldOut:false, so the Stock toggle could not hide it.
+    const card = await client.evalJS(`(function(){
+      var el = document.querySelector('#cp-fixture-host article.card[data-member-price-sku]').cloneNode(true);
+      var button = el.querySelector('.add-to-cart-button');
+      if (button) button.remove();
+      var caption = el.querySelector('.card-figcaption-body') || el;
+      var note = document.createElement('a');
+      note.href = '/out-of-stock';
+      note.textContent = 'Out of stock';
+      caption.appendChild(note);
+      return JSON.stringify(window.__cpModel.parseDealCard(el));
+    })()`);
+    const c = typeof card === 'string' ? JSON.parse(card) : card;
+    suite.assert(c.soldOut === true, 'out-of-stock text is recognised', String(c.soldOut));
+    suite.assert(c.inStock === false, 'out-of-stock card is not in stock', String(c.inStock));
+  }
+
+  suite.section('feed-only row identity');
+  {
+    const built = await client.evalJS(`(function(){
+      var card = document.querySelector('#cp-fixture-host article.card[data-member-price-sku]').cloneNode(true);
+      var identity = { productId: '232048', sku: 'KP-MFG201', label: 'KP-MFG201', price: 27.5 };
+      window.__cpModel.stripTemplateContent(card);
+      window.__cpModel.rewriteRowIdentity(card, identity);
+      var qty = card.querySelector('.quantity-input');
+      var button = card.querySelector('.add-to-cart-button');
+      var cartLink = card.querySelector('a[href*="cart.php"]');
+      var detailBox = card.querySelector('.information-show-details-box');
+      var blend = card.querySelector('.blend-info');
+      var ids = Array.prototype.map.call(
+        card.querySelectorAll('[data-product-id], [data-entity-id]'),
+        function(el){ return el.getAttribute('data-product-id') || el.getAttribute('data-entity-id'); }
+      ).filter(Boolean);
+      return JSON.stringify({
+        sku: card.getAttribute('data-member-price-sku'),
+        entity: card.getAttribute('data-entity-id'),
+        priceAttr: card.getAttribute('data-product-price'),
+        priceText: (card.querySelector('[data-product-price-without-tax]') || {}).textContent,
+        buttonText: button ? button.textContent.trim() : null,
+        buttonDisabled: button ? button.disabled : null,
+        cartHref: cartLink ? cartLink.getAttribute('href') : null,
+        qtyId: qty ? qty.id : null,
+        qtyDataId: qty ? qty.getAttribute('data-id') : null,
+        detailBox: !!detailBox,
+        blend: !!blend,
+        ids: ids
+      });
+    })()`);
+    const r = typeof built === 'string' ? JSON.parse(built) : built;
+    suite.assert(r.sku === 'KP-MFG201', 'the row carries the feed SKU', r.sku);
+    suite.assert(r.entity === '232048', 'the row carries the feed product ID', r.entity);
+    suite.assert(r.ids.every(id => id === '232048'), 'nested references follow the row',
+      [...new Set(r.ids)].join(','));
+    suite.assert(r.qtyId === 'deal-quantity-232048-grid' && r.qtyDataId === '232048',
+      'the quantity input belongs to the row', r.qtyId + '/' + r.qtyDataId);
+    suite.assert(r.priceAttr === '27.5' && /27\.50/.test(r.priceText),
+      'the feed price replaces the template price', r.priceAttr + '/' + r.priceText);
+    suite.assert(r.buttonText === 'Unavailable' && r.buttonDisabled === true,
+      'the clone cannot buy the template product', r.buttonText + '/' + r.buttonDisabled);
+    suite.assert(r.cartHref === null, 'no cart URL survives', String(r.cartHref));
+    suite.assert(r.detailBox === false && r.blend === false,
+      'the template blend and description are removed');
   }
 
   suite.section('layout detection');
@@ -157,8 +231,16 @@ async function runFixtureSuite(client, suite) {
       probe.innerHTML = grid.outerHTML;
       out.dealGrid = window.__cpModel.detectPage(probe).layout;
       probe.innerHTML = '';
-      probe.innerHTML = cat.outerHTML;
+      probe.innerHTML = '<div id="searchspring-content">' + cat.outerHTML + '</div>';
       out.category = window.__cpModel.detectPage(probe).layout;
+      probe.innerHTML = '';
+      // A recommendation carousel uses the same card shape but is not a
+      // listing. It must not select the category adapter and start filling.
+      probe.innerHTML = '<div class="ss__recommendation ss__results">'
+        + '<div class="ss__carousel ss__carousel__recommendation">'
+        + cat.outerHTML
+        + '</div></div>';
+      out.recommendation = window.__cpModel.detectPage(probe);
       probe.innerHTML = '';
       probe.innerHTML = '<p>nothing here</p>';
       out.none = window.__cpModel.detectPage(probe);
@@ -169,6 +251,8 @@ async function runFixtureSuite(client, suite) {
     suite.assert(d.dealList === 'deal-list', 'a deal row selects the deal-list adapter', d.dealList);
     suite.assert(d.dealGrid === 'deal-grid', 'a deal card selects the deal-grid adapter', d.dealGrid);
     suite.assert(d.category === 'category', 'a category card selects the category adapter', d.category);
+    suite.assert(d.recommendation === null, 'a recommendation carousel selects no adapter',
+      String(d.recommendation));
     suite.assert(d.none === null, 'a product-free page selects no adapter', String(d.none));
   }
 

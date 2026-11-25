@@ -9,7 +9,7 @@ function detectPage(doc) {
   const d = doc || document;
   if (d.querySelector('#grouped-list tr.deals-card')) return createDealListAdapter();
   if (d.querySelector('article.card[data-member-price-sku]')) return createDealGridAdapter();
-  if (d.querySelector('article.card[data-product-id]')) return createCategoryAdapter();
+  if (categoryListingRoot(d)) return createCategoryAdapter();
   return null;
 }
 

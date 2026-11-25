@@ -202,6 +202,11 @@ function parseDealCard(card) {
   const priceEl = card.querySelector('.price-section--primary');
   const msrpEl = card.querySelector('.live-price__msrp, .price--rrp');
   const link = card.querySelector('.card-title a') || card.querySelector('a[href]');
+  // Grid cards publish stock as text and omit the buy button when out of stock.
+  // The old parser hard-coded soldOut:false, so the Stock toggle never hid one.
+  const hasBuyButton = !!card.querySelector('.add-to-cart-button');
+  const soldOut = !hasBuyButton && /out of stock|sold out/i.test(textOf(card));
+  const inStock = soldOut ? false : (hasBuyButton ? true : null);
   return {
     layout: 'deal-grid',
     productId: cleanBrand(card.getAttribute('data-entity-id') || card.getAttribute('data-product-id')),
@@ -221,9 +226,8 @@ function parseDealCard(card) {
     wrapper: '',
     filler: '',
     description: '',
-    // This layout publishes no stock state at all; enrichment supplies it.
-    soldOut: false,
-    inStock: null,
+    soldOut,
+    inStock,
     url: link ? link.getAttribute('href') : '',
     position: parseInt(card.getAttribute('data-position') || '0', 10) || null,
   };
@@ -238,6 +242,7 @@ function parseCategoryCard(card) {
   const priceEl = card.querySelector('.price-section--primary, [data-live-amount]');
   const liveAmount = card.querySelector('[data-live-amount]');
   const msrpEl = card.querySelector('.live-price__msrp');
+  const soldOut = /out of stock|sold out/i.test(textOf(card));
   return {
     layout: 'category',
     productId: cleanBrand(card.getAttribute('data-product-id')),
@@ -258,8 +263,8 @@ function parseCategoryCard(card) {
     wrapper: '',
     filler: '',
     description: '',
-    soldOut: false,
-    inStock: null,
+    soldOut,
+    inStock: soldOut ? false : null,
     url: (link => (link ? link.getAttribute('href') : ''))(card.querySelector('.card-title a')),
     position: null,
   };
