@@ -103,7 +103,9 @@ async function loadEnrichmentIndex() {
       onProgress: (fetched, total) => {
         if (!panel) return;
         const status = panel.querySelector('#cp-price-status');
-        if (status && state.priceMode === 'page') {
+        // Only while nothing else is reporting: a measurement in flight owns it.
+        if (status && priceProbe.status === 'idle' && brandPriceProbe.status === 'idle') {
+          status.style.display = '';
           status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
         }
       },
@@ -113,6 +115,15 @@ async function loadEnrichmentIndex() {
     else console.log('[CigarPage Filter] catalog index incomplete:', summary.fetched + '/' + summary.expected);
   } catch (err) {
     console.log('[CigarPage Filter] catalog index unavailable:', err && err.message ? err.message : err);
+  }
+
+  // Indexing is progress, not a result: it must not outlive the work it describes.
+  if (panel && priceProbe.status === 'idle' && brandPriceProbe.status === 'idle') {
+    const status = panel.querySelector('#cp-price-status');
+    if (status) {
+      status.textContent = '';
+      status.style.display = 'none';
+    }
   }
 
   refreshResolvedBrands();
@@ -134,7 +145,7 @@ function onNewRows() {
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
-  if (state.priceMode === 'cart') applyDecodedPrices();
+  applyDecodedPrices();
   if (detailsExpanded) injectAllDetails();
 }
 
@@ -260,7 +271,7 @@ async function init() {
       applyFilters();
       updateAllCheckboxCounts();
       updateBadgeText();
-      renderPriceBar();
+      applyDecodedPrices();
     }
   }
 
@@ -287,8 +298,7 @@ async function init() {
     applyFilters();
     updateAllCheckboxCounts();
     updateBadgeText();
-    renderPriceBar();
-    if (state.priceMode === 'cart') applyDecodedPrices();
+    applyDecodedPrices();
   }
 }
 

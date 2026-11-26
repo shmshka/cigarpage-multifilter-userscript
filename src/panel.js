@@ -36,9 +36,8 @@ const defaults = {
   filtersEnabled: true,
   // Panel font-size scale as a percentage (100 = default).
   fontSize: 100,
-  // Price display: 'page' or 'cart'. Cart is measured, never inferred.
-  priceMode: 'page',
-  cartQty: 1,
+  // Product lines hidden by name ("Montecristo"), not by brand or pack.
+  purgedLines: [],
 };
 
 let state = loadState();
@@ -57,6 +56,10 @@ let alphabeticalOrder = null;
 let detailsExpanded = false;
 let detailsTimer = null;
 let priceProbe = { status: 'idle', message: '', prices: new Map() };
+// Brand-level measurements: one pack measured, its percentage reduction applied
+// to every product of that brand. Kept apart from pack measurements so a direct
+// measurement always wins on its own row.
+let brandPriceProbe = { status: 'idle', message: '', prices: new Map() };
 // Set while the background listing fetch is running. A cart measurement waits for
 // it, because the storefront's own cart handlers run during that window and can
 // leave the cart empty between the probe's add and its read.
@@ -69,6 +72,8 @@ state.unchecked = freshUnchecked();
 if (!Array.isArray(state.purgedBrands)) state.purgedBrands = [];
 if (!Array.isArray(state.ignoredBrands)) state.ignoredBrands = [];
 if (!Array.isArray(state.purgedSkus)) state.purgedSkus = [];
+if (!Array.isArray(state.purgedLines)) state.purgedLines = [];
+if (!state.purgedLineNames || typeof state.purgedLineNames !== 'object') state.purgedLineNames = {};
 if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
 
 // Older versions kept "hide always" and "hide when not bundled" as separate
@@ -102,8 +107,10 @@ if (!state.pos || typeof state.pos !== 'object'
   state.pos = { x: null, y: null };
 }
 if (TAB_CONFIG.find(t => t.id === state.activeTab) === undefined) state.activeTab = 'general';
-if (state.priceMode !== 'page' && state.priceMode !== 'cart') state.priceMode = 'page';
-if (!Number.isFinite(state.cartQty) || state.cartQty < 1) state.cartQty = 1;
+// Older states stored a price-mode toggle and a quantity box that no longer
+// exist. A measured price is always shown, and the quantity comes from the sale.
+delete state.priceMode;
+delete state.cartQty;
 
 function loadState() {
   try {
@@ -265,12 +272,32 @@ function skuOf(entry) {
   return entry.sku;
 }
 
+// The line a product belongs to, resolved once and cached like its brand.
+function lineOf(entry) {
+  if (entry.line !== undefined) return entry.line;
+  const name = entry.data && entry.data.name ? entry.data.name : '';
+  entry.lineName = lineNameFor(name);
+  entry.line = entry.lineName ? lineKey(entry.lineName) : '';
+  return entry.line;
+}
+
+// A readable label for a purged line, taken from a row on the page when possible.
+function lineLabelFor(key) {
+  if (state.purgedLineNames && state.purgedLineNames[key]) return state.purgedLineNames[key];
+  for (const [, entry] of rowData) {
+    if (lineOf(entry) === key && entry.lineName) return entry.lineName;
+  }
+  return key;
+}
+
 function refreshResolvedBrands() {
   for (const [, entry] of rowData) {
     delete entry.brand;
     delete entry.brands;
     delete entry.sku;
     delete entry.resolved;
+    delete entry.line;
+    delete entry.lineName;
   }
 }
 
@@ -315,6 +342,12 @@ function rowPassesFilters(entry, skipTabId) {
   const sku = normalizeSku(skuOf(entry));
   if (sku && state.purgedSkus.indexOf(sku) !== -1) return false;
 
+  // A hidden line hides every product in that line, and only that line: the
+  // key is the full text before the vitola, so a collaboration whose line has
+  // its own name stays visible.
+  const line = lineOf(entry);
+  if (line && state.purgedLines.indexOf(line) !== -1) return false;
+
   for (const config of RANGE_CONFIG) {
     const range = state[config.stateKey];
     const value = entry.data[config.dataKey];
@@ -354,6 +387,17 @@ function applyFilters() {
     const hide = !rowPassesFilters(entry, null);
     const target = entry.hideTarget;
     if (!target) continue;
+    // Record the canonical brand the panel decided on. The raw
+    // data-product-brand is not the same thing (aliases fold Acid and Liga
+    // Privada into Drew Estate), so anything inspecting a row needs this.
+    const brand = brandOf(entry);
+    if (brand && target.getAttribute('data-cp-brand') !== brand) {
+      target.setAttribute('data-cp-brand', brand);
+    }
+    const line = lineOf(entry);
+    if (line && target.getAttribute('data-cp-line') !== line) {
+      target.setAttribute('data-cp-line', line);
+    }
     // Rows arriving from the site are marked pending by the observer so they
     // never render unfiltered; this pass decides their real state.
     target.classList.remove('cp-row-pending');
@@ -439,7 +483,10 @@ function refreshSorting() {
 function refreshAfterPurge() {
   saveState();
   exitPreview();
+  // A purge changes both the list it came from and the Purged tab, so both are
+  // redrawn rather than guessing which one is on screen.
   renderTab('brand');
+  renderTab('purged');
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
@@ -481,6 +528,24 @@ function purgeSku(sku, displayName) {
 function restoreSku(sku) {
   state.purgedSkus = state.purgedSkus.filter(s => s !== sku);
   if (state.purgedSkuNames[sku]) delete state.purgedSkuNames[sku];
+  refreshAfterPurge();
+}
+
+// Hiding a line records the key it compares on and the readable name it lists
+// under, so the Purged tab can show "Montecristo" rather than a normalised key.
+function purgeLine(lineKey, displayName) {
+  if (!lineKey) return false;
+  if (!state.purgedLines.includes(lineKey)) state.purgedLines.push(lineKey);
+  state.purgedLineNames = state.purgedLineNames || {};
+  const name = String(displayName || '').trim();
+  if (name) state.purgedLineNames[lineKey] = name;
+  refreshAfterPurge();
+  return true;
+}
+
+function restoreLine(lineKey) {
+  state.purgedLines = state.purgedLines.filter(l => l !== lineKey);
+  if (state.purgedLineNames) delete state.purgedLineNames[lineKey];
   refreshAfterPurge();
 }
 
@@ -532,75 +597,194 @@ function startPreview(brand) {
 
 // --- price probing ----------------------------------------------------------
 
+// How many units a measurement should add to the cart.
+//
+// The quantity box is gone, so the quantity has to come from something the sale
+// states. A deal headline is the authority: "price drops to $19.99 on 4+" means
+// the discount only exists at 4, and measuring at 1 would report the page price
+// forever. Sales without a stated tier fall back to FALLBACK_MEASURE_QTY, the
+// site's own most common 4+ threshold; if the cart applies no reduction there,
+// the measured price simply equals the page price, which is reported honestly.
+const FALLBACK_MEASURE_QTY = 4;
+
+function measurementQuantity() {
+  const tier = dealGroup && dealGroup.title ? parseTierFromTitle(dealGroup.title) : null;
+  if (tier && Number.isFinite(tier.minQty) && tier.minQty > 1) return tier.minQty;
+  return FALLBACK_MEASURE_QTY;
+}
+
 // Cart prices are measured one product at a time, on request. A page with 500
 // rows cannot afford 500 cart writes, and an invented number is worse than an
 // honest "page price".
 async function probePriceFor(entry) {
   const row = entry.data;
   if (!row || !row.productId) {
-    priceProbe = { status: 'error', message: 'No product ID for this row', prices: priceProbe.prices };
-    renderPriceBar();
+    setProbeStatus(priceProbe, 'error', 'No product ID for this row');
     return null;
   }
 
-  // Do not measure while the page is still pulling in rows: the storefront's own
-  // handlers are active then and can clear the cart mid-probe.
   if (listingLoad) {
-    priceProbe = { status: 'loading', message: 'Waiting for the listing to finish loading…', prices: priceProbe.prices };
-    renderPriceBar();
+    setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
     try { await listingLoad; } catch (_) { /* a failed load must not block a measurement */ }
   }
 
-  priceProbe = { status: 'loading', message: 'Measuring cart price…', prices: priceProbe.prices };
-  renderPriceBar();
+  setProbeStatus(priceProbe, 'loading', 'Measuring cart price…');
 
   try {
+    const qty = measurementQuantity();
     const result = await probeCartPrice({
       productId: row.productId,
       sku: row.sku,
-      qty: state.cartQty,
+      qty,
       pagePrice: row.price,
       optionSelections: [],
     });
 
     if (!result.ok) {
-      priceProbe = { status: 'error', message: result.error || 'Probe failed', prices: priceProbe.prices };
-      renderPriceBar();
+      setProbeStatus(priceProbe, 'error', result.error || 'Probe failed');
       return null;
     }
 
     const key = row.sku || row.productId;
     priceProbe.prices.set(key, result);
-    priceProbe = { status: 'ready', message: '', prices: priceProbe.prices };
-    renderPriceBar();
+    setProbeStatus(priceProbe, 'ready', '');
     applyDecodedPrices();
     return result;
   } catch (err) {
-    priceProbe = {
-      status: 'error',
-      message: err && err.message ? err.message : String(err),
-      prices: priceProbe.prices,
-    };
-    renderPriceBar();
+    setProbeStatus(priceProbe, 'error', err && err.message ? err.message : String(err));
     return null;
   }
 }
 
-// Overlay measured cart prices onto the page. Only rows with a real measurement
-// change; everything else keeps the price the storefront printed. The original
-// text is patched in place so turning the overlay off restores the page rather
-// than rebuilding it.
-function applyDecodedPrices() {
-  const active = state.priceMode === 'cart';
+// Measure one pack of a brand, then apply that pack's reduction to the brand.
+//
+// One cart write answers the whole brand: the reduction is a ratio, so it can be
+// applied to every other price of the same brand without measuring each one.
+// Only rows whose brand and page price are known qualify; those are the rows the
+// overlay can actually update.
+async function probePriceForBrand(brand) {
+  const candidates = [];
   for (const [, entry] of rowData) {
-    const key = entry.data.sku || entry.data.productId;
-    const result = priceProbe.prices.get(key);
-    if (!active || !result || !result.ok) {
+    if (brandOf(entry) !== brand) continue;
+    if (!Number.isFinite(Number(entry.data.price))) continue;
+    if (!canMeasureEntry(entry)) continue;
+    candidates.push(entry);
+  }
+
+  if (!candidates.length) {
+    setProbeStatus(brandPriceProbe, 'error',
+      'No ' + brand + ' product on this page can be measured');
+    return null;
+  }
+
+  // Measure the most expensive pack: it is the one a percentage is most visible
+  // on, and a bigger price gives a finer measurement.
+  candidates.sort((a, b) => Number(b.data.price) - Number(a.data.price));
+  const sample = candidates[0];
+
+  setProbeStatus(brandPriceProbe, 'loading', 'Measuring ' + brand + ' cart price…');
+
+  try {
+    const result = await probeCartPrice({
+      productId: sample.data.productId,
+      sku: sample.data.sku,
+      qty: measurementQuantity(),
+      pagePrice: sample.data.price,
+      optionSelections: [],
+    });
+
+    if (!result.ok) {
+      setProbeStatus(brandPriceProbe, 'error', result.error || 'Probe failed');
+      return null;
+    }
+
+    const percentOff = percentOffFor(sample.data.price, result.unitPrice);
+    if (!Number.isFinite(percentOff)) {
+      setProbeStatus(brandPriceProbe, 'error', 'Measured price could not be compared to the page');
+      return null;
+    }
+
+    brandPriceProbe.prices.set(brand, {
+      percentOff,
+      qty: result.qty,
+      unitPrice: result.unitPrice,
+      pagePrice: Number(sample.data.price),
+      sku: sample.data.sku || sample.data.productId,
+      measuredAt: Date.now(),
+    });
+    setProbeStatus(brandPriceProbe, 'ready',
+      brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price'));
+    applyDecodedPrices();
+    return brandPriceProbe.prices.get(brand);
+  } catch (err) {
+    setProbeStatus(brandPriceProbe, 'error', err && err.message ? err.message : String(err));
+    return null;
+  }
+}
+
+// Probe status is shown in one small line under the panel, so the user can see
+// what is happening without a mode switch.
+function setProbeStatus(probe, status, message) {
+  probe.status = status;
+  probe.message = message;
+  renderPriceStatus();
+}
+
+// Overlay measured cart prices onto the page.
+//
+// A measured price is always shown: there is no page/cart switch any more, so any
+// row with a real measurement keeps it and everything else keeps the storefront's
+// own price. The original HTML is remembered so the patch can be re-applied
+// without stacking struck-through copies.
+function applyDecodedPrices() {
+  for (const [, entry] of rowData) {
+    const result = measuredPriceFor(entry);
+    if (!result) {
       restoreRowPrice(entry);
       continue;
     }
-    showCartPrice(entry, result);
+    showMeasuredPrice(entry, result);
   }
+}
+
+// The best price known for a row, or null.
+//
+// A directly measured pack wins. Failing that, a brand measurement applies its
+// measured percentage reduction, which is what lets one probe describe a whole
+// brand on the page without one cart write per row.
+function measuredPriceFor(entry) {
+  const key = entry.data.sku || entry.data.productId;
+  const direct = priceProbe.prices.get(key);
+  if (direct && direct.ok) {
+    return {
+      unitPrice: direct.unitPrice,
+      qty: direct.qty,
+      pagePrice: Number.isFinite(direct.pagePrice) ? direct.pagePrice : entry.data.price,
+      percentOff: percentOffFor(entry.data.price, direct.unitPrice),
+      source: 'pack',
+    };
+  }
+
+  const brand = brandOf(entry);
+  const brandResult = brandPriceProbe.prices.get(brand);
+  if (!brandResult) return null;
+  const pagePrice = Number(entry.data.price);
+  if (!Number.isFinite(pagePrice) || !Number.isFinite(brandResult.percentOff)) return null;
+  return {
+    unitPrice: roundMoney(pagePrice * (1 - brandResult.percentOff / 100)),
+    qty: brandResult.qty,
+    pagePrice,
+    percentOff: brandResult.percentOff,
+    source: 'brand',
+    sampleSku: brandResult.sku,
+  };
+}
+
+function percentOffFor(pagePrice, unitPrice) {
+  const page = Number(pagePrice);
+  const unit = Number(unitPrice);
+  if (!Number.isFinite(page) || !Number.isFinite(unit) || page <= 0) return null;
+  return ((page - unit) / page) * 100;
 }
 
 function priceNodeOf(entry) {
@@ -624,15 +808,22 @@ function findPriceNode(entry, selector) {
   return nodes[0] || null;
 }
 
-function showCartPrice(entry, result) {
+function showMeasuredPrice(entry, result) {
   const node = priceNodeOf(entry);
   if (!node) return;
   // Re-measuring a row must start from the page's own price, not from the
   // previous patch, or the struck-through text accumulates.
   if (entry.originalHtml) node.innerHTML = entry.originalHtml;
   else entry.originalHtml = node.innerHTML;
+  // The row's own label ("Special Price:", "Member Price:") sits beside the price.
+  // A measured price is a cart price, so that label becomes "Cart".
+  if (!entry.labelNode) {
+    entry.originalLabel = rewritePriceLabel(entry, 'Cart');
+  }
   const originalText = node.textContent.trim();
-  const label = 'cart @ ' + result.qty + '×';
+  const label = result.source === 'brand'
+    ? 'Brand cart price: ' + result.percentOff.toFixed(1) + '% off, measured on ' + result.sampleSku
+    : 'cart @ ' + result.qty + '×';
   const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
   const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
   const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
@@ -650,8 +841,41 @@ function showCartPrice(entry, result) {
   node.classList.add('cp-price-patched');
 }
 
+// Replace the storefront's price label text with "Cart".
+//
+// A row carries several label nodes (a hidden `.price-label` in the mobile block
+// and the visible `.price-now-label`). `querySelector` returns the first in
+// document order, which is the hidden one, so the rewrite has to pick the node
+// actually on screen. The chosen node is remembered and restored by reference,
+// because re-querying on restore would find the same wrong node.
+function rewritePriceLabel(entry, text) {
+  const source = entry.hideTarget || entry.row;
+  if (!source || !source.querySelectorAll) return '';
+  const nodes = source.querySelectorAll(
+    '.price-now-label, .price-label, .member-price-label, [data-special-price-label], [data-member-price-label]'
+  );
+  if (!nodes.length) return '';
+  let target = null;
+  for (const node of nodes) {
+    if (node.getClientRects().length > 0) { target = node; break; }
+  }
+  if (!target) target = nodes[0];
+  entry.labelNode = target;
+  const original = target.textContent;
+  target.textContent = text;
+  return original;
+}
+
+function restorePriceLabel(entry) {
+  if (!entry.labelNode || entry.originalLabel === undefined) return;
+  entry.labelNode.textContent = entry.originalLabel;
+  entry.labelNode = null;
+  entry.originalLabel = '';
+}
+
 function restoreRowPrice(entry) {
   const node = priceNodeOf(entry);
+  restorePriceLabel(entry);
   if (!node || !entry.originalHtml) return;
   node.innerHTML = entry.originalHtml;
   node.title = '';
@@ -692,7 +916,7 @@ function buildPanel() {
     container.appendChild(div);
   }
 
-  container.appendChild(buildPriceBar());
+  container.appendChild(buildPriceStatus());
   container.appendChild(buildFooterLinks());
 
   if (state.pos.x !== null && state.pos.y !== null) {
@@ -716,7 +940,7 @@ function buildPanel() {
   updateEnabledToggleUi();
   updateTabCounts();
   applyFontSize();
-  renderPriceBar();
+  renderPriceStatus();
   return container;
 }
 
@@ -850,7 +1074,9 @@ function buildActions() {
 function buildControls() {
   const controls = document.createElement('div');
   controls.className = 'cp-controls';
-  controls.style.display = state.activeTab === 'general' ? 'none' : '';
+  // Select All / Deselect All only apply to a checkbox tab.
+  const active = TAB_CONFIG.find(t => t.id === state.activeTab);
+  controls.style.display = active && active.type === 'checkbox' ? '' : 'none';
   const selectAllBtn = document.createElement('button');
   selectAllBtn.textContent = 'Select All';
   selectAllBtn.addEventListener('click', () => setAllChecked(state.activeTab, true));
@@ -862,90 +1088,34 @@ function buildControls() {
   return controls;
 }
 
-// Price bar: which price to show, at what quantity. The measurement is explicit
-// and on demand; nothing on this row claims a cart price before it is measured.
-function buildPriceBar() {
-  const bar = document.createElement('div');
-  bar.className = 'cp-price-bar';
-  bar.id = 'cp-price-bar';
-
-  const pageBtn = document.createElement('button');
-  pageBtn.dataset.priceMode = 'page';
-  pageBtn.textContent = 'Page $';
-  pageBtn.title = 'Show the price the listing displays';
-  pageBtn.addEventListener('click', () => {
-    state.priceMode = 'page';
-    saveState();
-    renderPriceBar();
-    applyDecodedPrices();
-  });
-
-  const cartBtn = document.createElement('button');
-  cartBtn.dataset.priceMode = 'cart';
-  cartBtn.textContent = 'Cart $';
-  cartBtn.title = 'Measure the real cart price, one product at a time';
-  cartBtn.addEventListener('click', () => {
-    state.priceMode = 'cart';
-    saveState();
-    renderPriceBar();
-    applyDecodedPrices();
-  });
-
-  const qtyLabel = document.createElement('span');
-  qtyLabel.className = 'cp-mode-label';
-  qtyLabel.textContent = 'qty';
-
-  const qtyInput = document.createElement('input');
-  qtyInput.type = 'number';
-  qtyInput.min = '1';
-  qtyInput.step = '1';
-  qtyInput.value = String(state.cartQty);
-  qtyInput.style.cssText = 'width:44px;font-size:10px;padding:1px 3px;';
-  qtyInput.title = 'Quantity used when measuring a cart price';
-  qtyInput.addEventListener('change', () => {
-    const next = parseInt(qtyInput.value, 10);
-    state.cartQty = Number.isFinite(next) && next >= 1 ? next : 1;
-    qtyInput.value = String(state.cartQty);
-    saveState();
-  });
-
-  const status = document.createElement('span');
+// One status line, not a control bar.
+//
+// There is no Page/Cart switch and no quantity box: a measured price always
+// replaces the page price, and the quantity used is the saved one. What remains
+// is feedback, so a measurement that failed or is still running is visible.
+function buildPriceStatus() {
+  const status = document.createElement('div');
   status.className = 'cp-price-status';
   status.id = 'cp-price-status';
-
-  bar.appendChild(pageBtn);
-  bar.appendChild(cartBtn);
-  bar.appendChild(qtyLabel);
-  bar.appendChild(qtyInput);
-  bar.appendChild(status);
-  return bar;
+  // Nothing to say until something is measured or fails.
+  status.style.display = 'none';
+  return status;
 }
 
-function renderPriceBar() {
+function renderPriceStatus() {
   if (!panel) return;
-  const bar = panel.querySelector('#cp-price-bar');
-  if (!bar) return;
-  for (const btn of bar.querySelectorAll('button[data-price-mode]')) {
-    btn.classList.toggle('cp-active', btn.dataset.priceMode === state.priceMode);
-  }
-  const status = bar.querySelector('#cp-price-status');
+  const status = panel.querySelector('#cp-price-status');
   if (!status) return;
-  status.classList.toggle('cp-price-error', priceProbe.status === 'error');
-  if (priceProbe.status === 'loading') {
-    status.textContent = priceProbe.message || 'Measuring…';
-  } else if (priceProbe.status === 'error') {
-    status.textContent = priceProbe.message || 'Measurement failed';
-  } else if (state.priceMode === 'cart') {
-    status.textContent = priceProbe.prices.size
-      ? 'Right-click a product to measure its cart price'
-      : 'Right-click a product to measure its cart price';
-  } else {
-    status.textContent = '';
-  }
+  const loading = priceProbe.status === 'loading' || brandPriceProbe.status === 'loading';
+  const failed = priceProbe.status === 'error' || brandPriceProbe.status === 'error';
+  status.classList.toggle('cp-price-error', failed);
+  const message = (priceProbe.status === 'error' ? priceProbe.message : '')
+    || (brandPriceProbe.status === 'error' ? brandPriceProbe.message : '')
+    || (loading ? (priceProbe.message || brandPriceProbe.message || 'Measuring…') : '')
+    || (brandPriceProbe.status === 'ready' ? brandPriceProbe.message : '');
+  status.textContent = message;
+  status.style.display = message ? '' : 'none';
 }
-
-// Mode bar removed: right-clicking a product always purges that SKU, and brands
-// are purged by right-clicking a brand checkbox in the Brand tab.
 
 function buildFooterLinks() {
   const footer = document.createElement('div');
@@ -980,16 +1150,19 @@ function renderTab(tabId) {
     renderGeneralTab(body);
     return;
   }
+  // Purges live in their own tab, so a hidden brand never sits at the bottom of
+  // the list it was hidden from.
+  if (tabId === 'purged') {
+    renderPurgedTab(body);
+    return;
+  }
 
-  const purged = tabId === 'brand' ? state.purgedBrands : [];
-  // A brand hidden under the old two-mode scheme was stored separately. Both
-  // lists mean the same thing now, so they are merged on read; the next save
-  // drops the legacy list.
-  const legacyIgnored = tabId === 'brand' ? state.ignoredBrands : [];
-  const hidden = [...new Set([...purged, ...legacyIgnored])];
-  const values = getUniqueValues(tabId).filter(v => hidden.indexOf(v) === -1);
+  // A hidden brand is managed on the Purged tab, so it must not also appear as a
+  // checkbox here where unchecking it would do nothing visible.
+  const values = getUniqueValues(tabId)
+    .filter(v => tabId !== 'brand' || state.purgedBrands.indexOf(v) === -1);
 
-  if (values.length === 0 && hidden.length === 0) {
+  if (values.length === 0) {
     const msg = document.createElement('div');
     msg.className = 'cp-no-data';
     msg.textContent = 'No values found';
@@ -999,32 +1172,53 @@ function renderTab(tabId) {
 
   const unchecked = state.unchecked[tabId] || [];
   for (const raw of values) body.appendChild(buildCheckboxItem(tabId, raw, unchecked));
+}
 
-  if (hidden.length > 0) {
-    const divider = document.createElement('div');
-    divider.className = 'cp-purged-header';
-    divider.textContent = 'Hidden brands';
-    body.appendChild(divider);
-    for (const brand of [...hidden].sort((a, b) => a.localeCompare(b))) {
-      body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.'));
-    }
+// Everything the user has hidden, grouped by the kind of purge.
+function renderPurgedTab(body) {
+  const brands = [...new Set([...state.purgedBrands, ...state.ignoredBrands])]
+    .sort((a, b) => a.localeCompare(b));
+  const lines = [...state.purgedLines].sort((a, b) => lineLabelFor(a).localeCompare(lineLabelFor(b)));
+  const skus = [...state.purgedSkus].sort((a, b) => {
+    const left = skuLabelFor(a);
+    const right = skuLabelFor(b);
+    return left.localeCompare(right) || a.localeCompare(b);
+  });
+
+  if (!brands.length && !lines.length && !skus.length) {
+    const msg = document.createElement('div');
+    msg.className = 'cp-no-data';
+    msg.textContent = 'Nothing is hidden yet';
+    body.appendChild(msg);
+    return;
   }
 
-  if (tabId === 'brand' && state.purgedSkus.length > 0) {
+  const section = (title, build) => {
     const divider = document.createElement('div');
     divider.className = 'cp-purged-header';
-    divider.textContent = 'Hidden SKUs';
+    divider.textContent = title;
     body.appendChild(divider);
-    // Listed by display name, because a SKU like "K5-CAB5056" does not tell you
-    // which cigar it is. Falls back to the SKU when no name was recorded.
-    const skus = [...state.purgedSkus].sort((a, b) => {
-      const left = skuLabelFor(a);
-      const right = skuLabelFor(b);
-      return left.localeCompare(right) || a.localeCompare(b);
+    build();
+  };
+
+  if (brands.length) {
+    section('Hidden brands (' + brands.length + ')', () => {
+      for (const brand of brands) {
+        body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.'));
+      }
     });
-    for (const sku of skus) {
-      body.appendChild(buildManagedSkuRow(sku));
-    }
+  }
+
+  if (lines.length) {
+    section('Hidden lines (' + lines.length + ')', () => {
+      for (const line of lines) body.appendChild(buildManagedLineRow(line));
+    });
+  }
+
+  if (skus.length) {
+    section('Hidden SKUs (' + skus.length + ')', () => {
+      for (const sku of skus) body.appendChild(buildManagedSkuRow(sku));
+    });
   }
 }
 
@@ -1042,6 +1236,26 @@ function buildManagedBrandRow(brand, tooltip) {
   restoreBtn.addEventListener('click', e => {
     e.stopPropagation();
     restoreBrand(brand);
+  });
+  row.appendChild(label);
+  row.appendChild(restoreBtn);
+  return row;
+}
+
+function buildManagedLineRow(lineKeyValue) {
+  const row = document.createElement('div');
+  row.className = 'cp-checkbox-item cp-purged-item';
+  row.dataset.line = lineKeyValue;
+  const label = document.createElement('span');
+  label.className = 'cp-value-label';
+  label.textContent = lineLabelFor(lineKeyValue);
+  label.title = lineLabelFor(lineKeyValue) + ' — every product in this line is hidden. Click Restore to show again.';
+  const restoreBtn = document.createElement('button');
+  restoreBtn.className = 'cp-restore-btn';
+  restoreBtn.textContent = 'Restore';
+  restoreBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    restoreLine(lineKeyValue);
   });
   row.appendChild(label);
   row.appendChild(restoreBtn);
@@ -1253,6 +1467,9 @@ function switchTab(tabId) {
   }
   const controls = panel.querySelector('.cp-controls');
   if (controls) controls.style.display = tabConfig.type === 'checkbox' ? '' : 'none';
+  // The Purged tab lists live state, so it is rebuilt on entry rather than
+  // showing whatever it held when the panel was last redrawn.
+  if (tabConfig.type === 'managed') renderTab(tabId);
   updateAllCheckboxCounts();
 }
 
@@ -1628,6 +1845,8 @@ function onPanelContextMenu(e) {
 
   const item = e.target.closest('.cp-checkbox-item');
   if (item) {
+    // A brand row only exists in the Brand tab; the Purged tab's managed rows
+    // carry their own Restore buttons and no menu.
     if (state.activeTab !== 'brand') return;
     if (!item.querySelector('input[type="checkbox"]')) {
       if (!item.dataset.brand) return;
@@ -1688,139 +1907,106 @@ function canMeasureEntry(entry) {
   return !(row.querySelector && row.querySelector('.cp-row-feed-only'));
 }
 
-function openMenu(target, x, y) {
-  contextTarget = target;
-  const menu = ensureContextMenu();
-  menu.innerHTML = '';
+function menuItem(text, handler, extraClass) {
+  const item = document.createElement('div');
+  item.className = 'cp-context-item' + (extraClass ? ' ' + extraClass : '');
+  item.textContent = text;
+  item.addEventListener('click', handler);
+  return item;
+}
 
-  if (target.kind === 'sku') {
-    const heading = document.createElement('div');
-    heading.className = 'cp-context-heading';
-    heading.textContent = 'Purge this SKU';
-    menu.appendChild(heading);
-
-    const nameLine = document.createElement('div');
-    nameLine.className = 'cp-context-sku';
-    nameLine.textContent = target.name || '(unnamed product)';
-    menu.appendChild(nameLine);
-
-    const skuLine = document.createElement('div');
-    skuLine.className = 'cp-context-sku';
-    skuLine.textContent = target.sku ? 'SKU ' + target.sku : 'SKU not known yet';
-    menu.appendChild(skuLine);
-
-    // Measuring is a separate, explicit action. It writes to the cart and then
-    // removes its own line, so it must never happen on a stray right-click.
-    if (canMeasureEntry(target.entry)) {
-      const measure = document.createElement('div');
-      measure.className = 'cp-context-item';
-      measure.textContent = '\u{1F4B0} Measure cart price @ ' + state.cartQty;
-      measure.addEventListener('click', () => {
-        const entry = target.entry;
-        closeMenu();
-        state.priceMode = 'cart';
-        saveState();
-        renderPriceBar();
-        probePriceFor(entry).then(result => {
-          if (result) {
-            showCartPrice(entry, result);
-          } else if (panel) {
-            const status = panel.querySelector('#cp-price-status');
-            if (status) status.textContent = priceProbe.message || 'Measurement failed';
-          }
-        });
-      });
-      menu.appendChild(measure);
-    }
-
-    if (target.sku) {
-      const purgeKey = normalizeSku(target.sku);
-      const already = state.purgedSkus.indexOf(purgeKey) !== -1;
-      const purge = document.createElement('div');
-      purge.className = 'cp-context-item cp-context-danger';
-      purge.textContent = already ? 'Restore this SKU' : '\u{1F6AB} Hide this SKU always';
-      purge.addEventListener('click', () => {
-        const sku = target.sku;
-        const displayName = target.name;
-        closeMenu();
-        if (already) restoreSku(purgeKey);
-        else purgeSku(sku, displayName);
-      });
-      menu.appendChild(purge);
-    } else {
-      // No SKU means no exact identity. Purging by name would hide siblings the
-      // user did not point at, so this state offers the brand instead.
-      const unknown = document.createElement('div');
-      unknown.className = 'cp-context-item cp-context-disabled';
-      unknown.textContent = 'SKU not known yet — will resolve after the index loads';
-      menu.appendChild(unknown);
-
-      if (target.brand && target.brand !== 'Unknown') {
-        const byBrand = document.createElement('div');
-        byBrand.className = 'cp-context-item cp-context-danger';
-        byBrand.textContent = '\u{1F6AB} Hide ' + target.brand + ' instead';
-        byBrand.addEventListener('click', () => {
-          closeMenu();
-          purgeBrand(target.brand);
-        });
-        menu.appendChild(byBrand);
-      }
-    }
-  } else {
-    const brand = target.brand;
-    const heading = document.createElement('div');
-    heading.className = 'cp-context-heading';
-    heading.textContent = brand;
-    menu.appendChild(heading);
-
-    if (canMeasureEntry(target.entry)) {
-      const measure = document.createElement('div');
-      measure.className = 'cp-context-item';
-      measure.textContent = '\u{1F4B0} Measure cart price @ ' + state.cartQty;
-      measure.addEventListener('click', () => {
-        const entry = target.entry;
-        closeMenu();
-        state.priceMode = 'cart';
-        saveState();
-        renderPriceBar();
-        probePriceFor(entry).then(result => {
-          if (result) showCartPrice(entry, result);
-          else if (panel) {
-            const status = panel.querySelector('#cp-price-status');
-            if (status) status.textContent = priceProbe.message || 'Measurement failed';
-          }
-        });
-      });
-      menu.appendChild(measure);
-    }
-
-    const focus = document.createElement('div');
-    focus.className = 'cp-context-item';
-    focus.textContent = '\u{1F50D} Focus';
-    focus.addEventListener('click', () => {
-      closeMenu();
-      startPreview(brand);
-    });
-
-    const purge = document.createElement('div');
-    purge.className = 'cp-context-item cp-context-danger';
-    purge.textContent = isBrandPurged(brand) ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand';
-    purge.addEventListener('click', () => {
-      closeMenu();
-      if (isBrandPurged(brand)) restoreBrand(brand);
-      else purgeBrand(brand);
-    });
-
-    menu.appendChild(focus);
-    menu.appendChild(purge);
-  }
-
+function clampMenu(menu, x, y) {
   menu.style.visibility = 'hidden';
   menu.style.display = 'block';
   const rect = menu.getBoundingClientRect();
   menu.style.left = Math.max(0, Math.min(x, window.innerWidth - rect.width - 4)) + 'px';
   menu.style.top = Math.max(0, Math.min(y, window.innerHeight - rect.height - 4)) + 'px';
   menu.style.visibility = '';
+}
+
+function openMenu(target, x, y) {
+  contextTarget = target;
+  const menu = ensureContextMenu();
+  menu.innerHTML = '';
+
+  if (target.kind === 'sku') {
+    // No heading and no product name: the row under the pointer is the context,
+    // and repeating its name and SKU only made the menu taller. Only actions that
+    // can actually work are listed — a greyed-out "Measure" on a card that has no
+    // pack still reads as an offer.
+    const entry = target.entry;
+    let actions = 0;
+
+    if (canMeasureEntry(entry)) {
+      menu.appendChild(menuItem('\u{1F4B0} Measure cart price', () => {
+        closeMenu();
+        probePriceFor(entry);
+      }));
+      actions++;
+    }
+
+    const purgeKey = normalizeSku(target.sku);
+    if (purgeKey) {
+      const skuHidden = state.purgedSkus.indexOf(purgeKey) !== -1;
+      menu.appendChild(menuItem(
+        skuHidden ? '\u21A9 Restore this SKU' : '\u{1F6AB} Hide This SKU',
+        () => {
+          closeMenu();
+          if (skuHidden) restoreSku(purgeKey);
+          else purgeSku(target.sku, target.name);
+        },
+        'cp-context-danger'
+      ));
+      actions++;
+    }
+
+    const lineKeyValue = entry ? lineOf(entry) : '';
+    if (lineKeyValue) {
+      const lineHidden = state.purgedLines.indexOf(lineKeyValue) !== -1;
+      menu.appendChild(menuItem(
+        lineHidden
+          ? '\u21A9 Restore this line'
+          : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
+        () => {
+          closeMenu();
+          if (lineHidden) restoreLine(lineKeyValue);
+          else purgeLine(lineKeyValue, entry.lineName);
+        },
+        'cp-context-danger'
+      ));
+      actions++;
+    }
+
+    if (!actions) {
+      menu.appendChild(menuItem('Nothing can be done with this row yet', () => closeMenu(),
+        'cp-context-disabled'));
+    }
+
+    clampMenu(menu, x, y);
+    return;
+  }
+
+  // Brand menu, opened from a brand checkbox in the Brand tab.
+  const brand = target.brand;
+  const hiddenBrand = isBrandPurged(brand);
+
+  menu.appendChild(menuItem('\u{1F4B0} Measure brand cart price', () => {
+    closeMenu();
+    probePriceForBrand(brand);
+  }));
+
+  menu.appendChild(menuItem('\u{1F50D} Focus', () => {
+    closeMenu();
+    startPreview(brand);
+  }));
+
+  menu.appendChild(menuItem(hiddenBrand ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand', () => {
+    closeMenu();
+    if (hiddenBrand) restoreBrand(brand);
+    else purgeBrand(brand);
+  }, 'cp-context-danger'));
+
+  clampMenu(menu, x, y);
 }
 
 function closeMenu() {

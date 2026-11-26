@@ -79,13 +79,23 @@ async function removeLine(cartId, itemId) {
   return true;
 }
 
-async function updateLine(cartId, itemId, quantity) {
+async function updateLine(cartId, itemId, quantity, productId, variantId) {
+  // BigCommerce rejects a line update without productId ("Missing required
+  // fields: productId"), so every update sends the identity back with the
+  // quantity rather than only the number that changed.
+  const lineItem = { quantity: Number(quantity) };
+  if (productId != null && productId !== '') lineItem.productId = Number(productId);
+  if (variantId != null && variantId !== '') lineItem.variantId = Number(variantId);
   const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
     method: 'PUT',
     headers: cartHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ lineItem: { quantity } }),
+    body: JSON.stringify({ lineItem }),
   });
-  if (!response.ok) throw new Error('cart update failed: HTTP ' + response.status);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    throw new Error('cart update failed: ' + detail);
+  }
   return true;
 }
 
@@ -183,13 +193,13 @@ async function probeCartPrice(request) {
       if (primingLine) {
         added = primingLine;
         if (Number(primingLine.quantity) !== result.qty) {
-          await updateLine(cartId, primingLine.id, result.qty);
+          await updateLine(cartId, primingLine.id, result.qty, primingLine.productId, primingLine.variantId);
         }
       }
     } else if (existingLine) {
       added = existingLine;
       if (Number(existingLine.quantity) !== result.qty) {
-        await updateLine(cartId, existingLine.id, result.qty);
+        await updateLine(cartId, existingLine.id, result.qty, existingLine.productId, existingLine.variantId);
       }
     }
 
@@ -238,7 +248,7 @@ async function probeCartPrice(request) {
           const current = await readCart();
           const currentLine = findCartLine(current, result.sku, result.productId);
           if (currentLine && Number(currentLine.quantity) !== restoreQuantity) {
-            await updateLine(cartId, currentLine.id, restoreQuantity);
+            await updateLine(cartId, currentLine.id, restoreQuantity, currentLine.productId, currentLine.variantId);
           }
         } else {
           await removeLine(cartId, added.id);

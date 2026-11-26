@@ -8,6 +8,7 @@ const TAB_CONFIG = [
   { id: 'general', label: 'General', type: 'range' },
   { id: 'brand', label: 'Brand', type: 'checkbox' },
   { id: 'pack', label: 'Packaging', type: 'checkbox' },
+  { id: 'purged', label: 'Purged', type: 'managed' },
 ];
 
 const RANGE_CONFIG = [
@@ -143,10 +144,119 @@ function brandsForProduct(row, index) {
 //   - trailing whitespace
 // Comparing without any of them is what lets a deal row resolve to its parent.
 function normalizeSku(value) {
+  // Trim first: trailing whitespace would otherwise sit between the SKU and the
+  // suffix, so the -QARR strip would miss it.
   return String(value == null ? '' : value)
+    .trim()
     .replace(/^_+/, '')
     .replace(/-QARR$/i, '')
     .trim();
+}
+
+// Vitola names, the "size category" that follows a product line in a title.
+//
+// A line purge has to be exact: hiding the line of "Montecristo No. 3" must hide
+// "Montecristo Robusto" but not "Montecristo Nicaragua by AJ Fernandez Robusto".
+// That only works if the line is the text before the vitola and the vitola is
+// recognised from a real vocabulary rather than guessed from capitalisation.
+//
+// Only words that are a whole vitola on their own belong here. Modifiers such as
+// "Gran", "Double" or "Short" are not sizes by themselves — "Gran Habano" is a
+// line, not a size — so they live in VITOLA_PHRASES as part of a full vitola.
+const VITOLA_WORDS = [
+  'robusto', 'toro', 'gordo', 'churchill', 'corona', 'panatela', 'lonsdale',
+  'torpedo', 'belicoso', 'perfecto', 'salomon', 'presidente', 'piramide', 'pyramid',
+  'figurado', 'diadema', 'culebra', 'lancero', 'lanceros', 'rothschild', 'rothchilde',
+  'sublime', 'canonazo', 'campana', 'dalia', 'exquisito', 'ninfa', 'laguito',
+  'celestial', 'wingman', 'majestic', 'regalia', 'gigante', 'hermoso', 'coronas',
+  'perlas', 'montesco', 'nacionales', 'especial', 'especiales', 'conquistador',
+  'vikingo', 'titan', 'brindis', 'armadas', 'gigantor', 'salamone',
+];
+
+// A multi-word vitola is matched before its parts, so "Double Corona" does not
+// leave a dangling "Double". These also rescue the modifier-only words.
+const VITOLA_PHRASES = [
+  'double corona', 'gran toro', 'gran robusto', 'gran churchill', 'gran corona',
+  'corona gorda', 'petite corona', 'petit corona', 'short corona', 'short robusto',
+  'short churchill', 'double robusto', 'double churchill', 'double toro',
+  'doble robusto', 'doble corona', 'doble toro',
+  'double perfecto', 'super toro', 'petite robusto', 'petit robusto', 'mini robusto',
+  'wide churchill', 'fat robusto', 'slim panatela', 'long corona',
+];
+
+// Packaging and size decorations that sit after the line and must not become part
+// of it: '(5.5"x44)', '[Mazo/25]', '- 5 Cigars', '5pk', 'Box of 10'.
+function stripNameDecorations(text) {
+  return String(text == null ? '' : text)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
+    .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
+    // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
+    // word only counts when a quantity follows or it ends the name: "Box-Pressed"
+    // is a shape, not a pack.
+    .replace(/\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi, ' ')
+    .replace(/\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi, ' ')
+    // "5pk", "10-pack", "20ct" put the quantity first.
+    .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
+    .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
+    .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+    .replace(/\s*[-–—]\s*$/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Where the vitola starts in a cleaned name, or -1 when none is recognised.
+function vitolaIndex(text) {
+  const lower = String(text || '').toLowerCase();
+  let best = -1;
+
+  const consider = match => {
+    if (!match) return;
+    // A leading separator is part of the match, not of the vitola.
+    const separator = match[0].length - match[0].replace(/^[\s\-/(]/, '').length;
+    const index = match.index + separator;
+    if (best === -1 || index < best) best = index;
+  };
+
+  for (const phrase of VITOLA_PHRASES) {
+    const pattern = new RegExp('(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])', 'i');
+    consider(pattern.exec(lower));
+  }
+
+  for (const word of VITOLA_WORDS) {
+    const pattern = new RegExp('(?:^|[\\s\\-/(])' + word + '(?:$|[\\s\\-/,)])', 'i');
+    consider(pattern.exec(lower));
+  }
+
+  // Cuban numbering ("No. 3", "No 2") is itself a size designation.
+  consider(/(?:^|[\s\-/(])no\.?\s*\d+(?=$|[\s\-/,)])/i.exec(lower));
+
+  // Three-digit vitola codes ("Nub 460", "Flathead 660"). Four-digit years in a
+  // line name ("Vintage 1990") are deliberately not treated as sizes.
+  consider(/(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower));
+
+  return best;
+}
+
+// The product line a title belongs to: everything before its size qualifier.
+//
+// Returns '' when the title names no recognisable vitola, because a line purge
+// built on a guess would hide products the user never pointed at.
+function lineNameFor(rawName) {
+  const cleaned = stripNameDecorations(String(rawName == null ? '' : rawName).replace(/\s+/g, ' ').trim());
+  if (!cleaned) return '';
+  const index = vitolaIndex(cleaned);
+  if (index <= 0) return '';
+  return cleaned.slice(0, index)
+    .replace(/[\s\-–—,;:/]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Identity for a line, compared the same way brand names are.
+function lineKey(value) {
+  return brandKey(value);
 }
 
 // Deal page, list layout: tr.deals-card inside #grouped-list.

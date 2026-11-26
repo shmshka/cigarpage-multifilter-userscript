@@ -28,13 +28,14 @@ Each prints a PASS/FAIL list and exits non-zero on any failure.
   that fails when CigarPage changes its markup, so run `node tests/site/probe.cjs`
   to re-capture after a site change.
 - **live** — deal-list, deal-grid and category pages. Asserts the panel builds,
-  brands resolve, filters hide and restore rows, SKU and brand hiding persist, a
-  recommendation carousel is not mistaken for a listing, and the cart is empty
-  afterwards.
+  brands resolve, filters hide and restore rows, SKU, line and brand hiding
+  persist, the Purged tab lists what is hidden, a recommendation carousel is not
+  mistaken for a listing, and the cart is empty afterwards.
 - **probe** — reads the deal headline from the deals feed, measures a real cart
   price through the panel's own menu action, checks the visible copy was patched,
-  compares against the stated tier when the cart actually applies one, and
-  confirms a customer's existing cart line survives the measurement.
+  compares against the stated tier when the cart actually applies one, confirms a
+  customer's existing cart line survives the measurement, and measures a brand
+  once to check every product of that brand is re-priced.
 
 ## Why the parsers are tested in a browser
 

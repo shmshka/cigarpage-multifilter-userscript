@@ -12,15 +12,18 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - Toggle to **hide sold-out** items
 - **Alphabetize** products by brand, then title
 - **One-click details** — injects each product's description under its row
-- **Cart prices on demand** — measure what the cart actually charges, one product
-  at a time, at quantity 1 / 4 / 5 / 10 or any quantity you type
+- **Cart prices on demand** — measure what the cart actually charges for one pack,
+  or measure one pack of a brand and apply that discount to every product of the
+  brand on the page. A measured price replaces the page price, shown in purple
+  with the label reading **Cart**. There is no page/cart switch: a measured price
+  is always shown.
 - Brands come from CigarPage's own brand data, so each product belongs to exactly
   one brand, and any brand the site publishes in lowercase or ALL CAPS is shown
   in proper case
-- Right-click a **product** to hide that exact pack; right-click a **brand** in
-  the panel's Brand tab to hide the brand
-- Panel position, collapsed state, hidden brands/SKUs, font size, price mode and
-  measurement quantity persist between visits. Checkbox and range filters reset
+- Right-click a **product** to hide its exact pack or its **product line**;
+  right-click a **brand** in the panel's Brand tab to measure or hide the brand
+- Panel position, collapsed state, hidden brands/lines/SKUs and font size persist
+  between visits. Checkbox and range filters reset
   on each visit, so a page never opens with products silently missing.
 
 Filtering never removes a product from the page. Hidden rows stay in the DOM with
@@ -53,25 +56,43 @@ Drag it, resize the panel font, and toggle filters to taste.
 
 ### Hiding
 
-**Hide Brand** (right-click a brand checkbox in the Brand tab) hides that brand's
-own products. A mixed multi-brand pack that merely contains the brand stays
-visible — bundles are what SKU purging is for. There is one hide option, listed
-under **Hidden brands** with a Restore button.
+Right-click a product and the menu offers three things, with no heading or
+product name in the way:
 
-**Hide this SKU** (right-click a product) hides that exact pack, listed under
-**Hidden SKUs** by display name with the SKU on hover.
+| Action | Hides |
+|---|---|
+| **Hide This SKU** | that exact pack |
+| **Hide This Line** | the product line that pack belongs to |
+| **Hide Brand** (Brand tab only) | that brand's own products |
+
+**Hide This Line** is exact. A line is the name before its size qualifier, so
+hiding the line of "Montecristo No. 3 (5.5"x44) - 5 Cigars" hides "Montecristo
+Robusto" but leaves "Montecristo Nicaragua by AJ Fernandez Robusto" visible,
+because that product's line is named differently. When a title has no
+recognisable size qualifier, no line is offered rather than guessing.
+
+Everything hidden is listed on the **Purged** tab, grouped into hidden brands,
+lines and SKUs, each with a Restore button.
 
 ### Cart prices
 
-CigarPage applies its quantity discounts in the cart, not on the page — a pack
-listed at $25 can ring up at $19.99 each once four are in the cart.
+CigarPage applies its quantity discounts in the cart, not on the page - a pack
+listed at $25 can ring up at $19.99 each once four are in the cart. A measurement
+therefore uses the quantity the sale advertises ("$19.99 on 4+" measures at 4),
+falling back to 4 when the page states no tier. Measuring at one unit would only
+ever report the page price.
 
-The **Cart $** button switches the panel into measurement mode, and the quantity
-box sets how many units to measure at. Right-click a product and choose
-**Measure cart price @ N** to measure that one row. The row is re-priced in place
-with the old price struck through; rows you have not measured keep the page
-price. Measurement is offered on a specific pack, not on a category card that
-represents a parent product with several packs.
+Right-click a product and choose **Measure cart price** to measure that one pack.
+The row is re-priced in place: the page price is struck through and the measured
+cart price appears in purple, with the price label reading **Cart**. Measurement
+is offered on a specific pack, not on a category card that represents a parent
+product with several packs.
+
+Right-click a brand in the Brand tab and choose **Measure brand cart price** to
+measure one pack of that brand and apply its percentage reduction to every
+product of the brand on the page. One cart write describes the whole brand. The
+status line under the panel reports the measurement, or that the cart price
+matches the page price.
 
 Every measurement adds one line to your cart, reads the real price, and removes
 that line again. The cart is left exactly as it was found, and the script never
@@ -122,9 +143,15 @@ The clipboard button copies the visible list as name and size.
   displays. Folding a sub-brand into its house therefore keeps it in the right
   place rather than filing "ACID" under A while the panel lists it under Drew
   Estate.
+- **Product lines** are named by stripping the pack and size decorations and then
+  cutting at the first recognised size qualifier ("Robusto", "Toro", "No. 3", a
+  three-digit vitola code). A title with no recognised qualifier yields no line,
+  because a guessed line would hide products the user never pointed at.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
   storefront calls. A price is only ever displayed after it has been measured.
+  A brand measurement applies a measured percentage to the brand's other packs,
+  which is inference from one real measurement, not a second cart write.
 
 ## Versioning
 
@@ -167,7 +194,7 @@ Source layout:
 | `src/model/` | Parsers, brand identity, price/tier maths, catalog index |
 | `src/adapters/` | One adapter per page layout, plus detection |
 | `src/cart.js` | Cart reads/writes and the price probe |
-| `src/panel.js` | Panel UI, filters, sorting, both purge modes |
+| `src/panel.js` | Panel UI, filters, sorting, purges, price overlay |
 | `src/main.js` | Bootstrap, caches, lifecycle |
 | `tests/unit/fixtures/` | Real HTML captured from the live site |
 
@@ -196,7 +223,7 @@ without end.
 
    ![Extras](infographic/out/04-extras.png)
 
-   These screenshots predate the current site and the purge-by-SKU toggle.
+   These screenshots predate the current site.
 
 </details>
 

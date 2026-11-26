@@ -32,6 +32,7 @@ const EXPORTS = [
   'findCartLine', 'cartProbeIsTrustworthy',
   'createEnrichmentIndex', 'loadCatalogue',
   'compareProductEntries', 'normalizeSku',
+  'lineNameFor', 'lineKey', 'stripNameDecorations', 'vitolaIndex',
 ];
 
 function loadModel(globals) {

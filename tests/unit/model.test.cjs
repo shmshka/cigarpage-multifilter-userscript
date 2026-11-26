@@ -366,6 +366,78 @@ test('unresolved products sort last instead of under U', () => {
   assert.deepStrictEqual(rows.map(r => r.brand), ['Alec Bradley', 'Zino', 'Unknown']);
 });
 
+// --- line names ------------------------------------------------------------
+
+test('the line is the name before its size qualifier', () => {
+  assert.strictEqual(m.lineNameFor('Montecristo No. 3 (5.5"x44) - 5 Cigars'), 'Montecristo');
+  assert.strictEqual(m.lineNameFor('Montecristo Robusto'), 'Montecristo');
+  assert.strictEqual(m.lineNameFor('Oliva Serie V Melanio Figurado'), 'Oliva Serie V Melanio');
+  assert.strictEqual(m.lineNameFor('Drew Estate Chateau Real Maduro Toro [mazo/25]'),
+    'Drew Estate Chateau Real Maduro');
+  assert.strictEqual(m.lineNameFor('Nub Connecticut 460'), 'Nub Connecticut');
+});
+
+test('a line purge is exact: the same house under another line survives', () => {
+  // The requirement, stated directly: hiding the line of "Montecristo No. 3"
+  // hides "Montecristo Robusto" but not the AJ Fernandez collaboration.
+  const blocked = m.lineKey(m.lineNameFor('Montecristo No. 3 (5.5"x44) - 5 Cigars'));
+  assert.strictEqual(m.lineKey(m.lineNameFor('Montecristo Robusto')), blocked);
+  assert.notStrictEqual(
+    m.lineKey(m.lineNameFor('Montecristo Nicaragua by AJ Fernandez Robusto')), blocked);
+
+  // The same split on the live page: the White line must not be folded into the
+  // plain Montecristo line. Its vitola is "Rothchilde", a spelled variant.
+  assert.strictEqual(m.lineNameFor('Montecristo White Rothchilde (5"x52) - 20 Cigars'),
+    'Montecristo White');
+  assert.notStrictEqual(
+    m.lineKey(m.lineNameFor('Montecristo White Rothchilde (5"x52) - 20 Cigars')), blocked);
+});
+
+test('a name with no size qualifier yields no line', () => {
+  // A guess here would hide products the user never pointed at.
+  assert.strictEqual(m.lineNameFor('La Aurora 20-Cigar Mystery Flight II'), '');
+  assert.strictEqual(m.lineNameFor('Hammersmith Work Horse Quad-Flame Torch Lighter- Black'), '');
+  assert.strictEqual(m.lineNameFor('JCN Brick House Mighty Mighty nat. 5pk'), '');
+  assert.strictEqual(m.lineNameFor(''), '');
+  assert.strictEqual(m.lineNameFor(null), '');
+});
+
+test('packaging and dimensions are stripped before the line is read', () => {
+  assert.strictEqual(m.stripNameDecorations('Graycliff Maduro Robusto (5.5"x52) - 20 Cigars'),
+    'Graycliff Maduro Robusto');
+  assert.strictEqual(m.stripNameDecorations('CAO Brazilia Gol! 5pk'), 'CAO Brazilia Gol!');
+  assert.strictEqual(m.stripNameDecorations('Oliva Serie V 5 x 50'), 'Oliva Serie V');
+});
+
+test('a shape word is not mistaken for packaging', () => {
+  // "Box-Pressed" describes the cigar; only a pack quantity makes a box a pack.
+  assert.strictEqual(m.stripNameDecorations('Graycliff Nicaragua Maduro Box-Pressed Robusto'),
+    'Graycliff Nicaragua Maduro Box-Pressed Robusto');
+});
+
+test('a four-digit year stays part of the line', () => {
+  // "Vintage 1990" is the line, not a size; three-digit codes like 660 are sizes.
+  assert.strictEqual(m.lineNameFor('Rocky Patel Vintage 1990 Fifty-Five 5pk'), '');
+  assert.strictEqual(m.lineNameFor('Factory Direct San Andres Oscuro 660 [WHEEL/30]'),
+    'Factory Direct San Andres Oscuro');
+});
+
+test('lines that begin with a vitola word are still readable', () => {
+  // "Gran" and "Double" are vitola modifiers, not vitolas. Treating them as
+  // standalone sizes made the whole line unreadable, so a house whose name
+  // begins with one could never have its line purged.
+  assert.strictEqual(m.lineNameFor('Gran Habano Corojo No. 5 Robusto'), 'Gran Habano Corojo');
+  assert.strictEqual(m.lineNameFor('Gran Habano Connecticut Rothschild'), 'Gran Habano Connecticut');
+  assert.strictEqual(m.lineNameFor('Camacho Double Corona'), 'Camacho');
+  assert.strictEqual(m.lineNameFor('Oliva Short Robusto'), 'Oliva');
+});
+
+test('a padded SKU still loses its sale suffix', () => {
+  // The suffix strip ran before the trim, so trailing whitespace hid the suffix.
+  assert.strictEqual(m.normalizeSku('  K5-RP0555-QARR  '), 'K5-RP0555');
+  assert.strictEqual(m.normalizeSku('\t_K5-RP0555-QARR\n'), 'K5-RP0555');
+});
+
 // --- SKU notations ---------------------------------------------------------
 
 test('SKUs compare equal across the notations the site uses', () => {

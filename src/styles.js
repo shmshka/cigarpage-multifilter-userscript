@@ -35,7 +35,7 @@ const PANEL_CSS = `
 #cp-filter-panel.cp-collapsed .cp-controls,
 #cp-filter-panel.cp-collapsed .cp-tab-content,
 #cp-filter-panel.cp-collapsed .cp-footer,
-#cp-filter-panel.cp-collapsed .cp-price-bar {
+#cp-filter-panel.cp-collapsed .cp-price-status {
   display: none;
 }
 #cp-filter-panel .cp-drag-handle {
@@ -282,34 +282,12 @@ const PANEL_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#cp-filter-panel .cp-price-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 8px;
+#cp-filter-panel .cp-price-status {
+  padding: 4px 8px;
+  color: #6A1B9A;
+  font-size: 10px;
   border-top: 1px solid #ddd;
-  font-size: 10px;
-  flex-wrap: wrap;
   flex-shrink: 0;
-}
-#cp-filter-panel .cp-price-bar button {
-  font-size: 10px;
-  padding: 2px 6px;
-  cursor: pointer;
-  background: none;
-  border: 1px solid #ccc;
-  border-radius: 3px;
-  color: #555;
-}
-#cp-filter-panel .cp-price-bar button.cp-active {
-  background: #6A1B9A;
-  color: #fff;
-  border-color: #4A148C;
-}
-#cp-filter-panel .cp-price-bar .cp-price-status {
-  flex-basis: 100%;
-  color: #888;
-  font-size: 10px;
 }
 #cp-filter-panel .cp-price-status.cp-price-error {
   color: #c62828;
@@ -391,6 +369,10 @@ const PANEL_CSS = `
 }
 #cp-context-menu .cp-context-disabled:hover {
   background: none;
+}
+#cp-filter-panel .cp-price-patched,
+.cp-price-patched {
+  color: #6A1B9A;
 }
 `;
 
