@@ -79,8 +79,28 @@ test('brand index resolves directory spellings and folds aliases', () => {
   assert.strictEqual(index.resolve('drew estate'), 'Drew Estate');
   assert.strictEqual(index.resolve('Acid'), 'Drew Estate');
   assert.strictEqual(index.resolve('acid'), 'Drew Estate');
+  // 601 is thin on its own (5 distinct SKUs) and the same line already sits
+  // under Espinosa, so it folds rather than splitting the line.
   assert.strictEqual(index.resolve('601'), 'Espinosa');
   assert.strictEqual(index.resolve('Black &amp; Mild'), 'Black & Mild');
+});
+
+test('a marque with its own mass stays separate from its house', () => {
+  // The fold table keeps these because each is large enough to filter on. The
+  // decision is data, not parentage: see the row counts in the README.
+  const index = m.createBrandIndex([
+    { name: 'Drew Estate', slug: 'drew-estate' },
+    { name: 'Liga Privada', slug: 'liga-privada' },
+    { name: 'JFR', slug: 'jfr' },
+    { name: 'Caldwell', slug: 'caldwell' },
+    { name: 'Caldwell Lost & Found', slug: 'caldwell-lost-found' },
+  ]);
+  assert.strictEqual(index.resolve('Liga Privada'), 'Liga Privada');
+  assert.strictEqual(index.resolve('liga privada'), 'Liga Privada');
+  assert.strictEqual(index.resolve('JFR'), 'JFR');
+  // Lost & Found is 4 distinct SKUs against 361 Caldwell rows of the same line,
+  // so it folds: one line must not appear under two labels.
+  assert.strictEqual(index.resolve('Caldwell Lost & Found'), 'Caldwell');
 });
 
 test('brand index keeps packaging brands distinct from houses', () => {
@@ -108,7 +128,7 @@ test('unresolved brands are shown in proper case, not as typed', () => {
   // 72 of the catalog's 257 brand spellings miss the directory entirely, and
   // many are lowercase in the source data.
   const index = m.createBrandIndex([]);
-  assert.strictEqual(index.resolve('ace prime'), 'Ace Prime');
+  assert.strictEqual(index.resolve('ace prime'), 'Ace Prime Cigars');
   assert.strictEqual(index.resolve('cohiba'), 'Cohiba');
   assert.strictEqual(index.resolve('trinidad'), 'Trinidad');
   assert.strictEqual(index.resolve('montcristo'), 'Montcristo');
@@ -126,15 +146,36 @@ test('proper case keeps acronyms and deliberate casing', () => {
   // Internal capitals mean the author chose the case.
   assert.strictEqual(index.resolve('ADVentura'), 'ADVentura');
   assert.strictEqual(index.resolve('AyC'), 'AyC');
-  // An alias still wins over casing, because the alias list is the authority.
+  // A declared fold still wins over casing, because the fold table is the
+  // authority on identity.
   assert.strictEqual(index.resolve('ACID'), 'Drew Estate');
-  assert.strictEqual(index.resolve('JFR'), 'Aganorsa Leaf');
+});
+
+test('canonical names override the directory where the site spells a house wrong', () => {
+  const index = m.createBrandIndex([
+    { name: 'H.Upmann', slug: 'h-upmann' },
+    { name: 'E.P.Carrillo', slug: 'e-p-carrillo' },
+    { name: 'Avo', slug: 'avo' },
+    { name: 'J.C. Newman', slug: 'j-c-newman' },
+    { name: 'Dunbarton Tobacco and Trust', slug: 'dunbarton-tobacco-and-trust' },
+  ]);
+  assert.strictEqual(index.resolve('H. Upmann'), 'H. Upmann');
+  assert.strictEqual(index.resolve('h. upmann'), 'H. Upmann');
+  assert.strictEqual(index.resolve('E.P. Carrillo'), 'E.P. Carrillo');
+  assert.strictEqual(index.resolve('E.P.Carrillo'), 'E.P. Carrillo');
+  assert.strictEqual(index.resolve('AVO'), 'AVO');
+  // The site's JC Newman spelling never matches the directory's key, which is
+  // why this used to surface as "Jc Newman".
+  assert.strictEqual(index.resolve('JC Newman'), 'J.C. Newman');
+  assert.strictEqual(index.resolve('jc newman'), 'J.C. Newman');
+  assert.strictEqual(index.resolve('Dunbarton'), 'Dunbarton Tobacco & Trust');
 });
 
 test('proper case handles particles and internal punctuation', () => {
   const index = m.createBrandIndex([]);
   assert.strictEqual(index.resolve('la aroma de cuba'), 'La Aroma de Cuba');
-  assert.strictEqual(index.resolve('h.upmann'), 'H.Upmann');
+  // A declared name beats the site's punctuation even with no directory entry.
+  assert.strictEqual(index.resolve('h.upmann'), 'H. Upmann');
   assert.strictEqual(index.resolve('5.11 tactical'), '5.11 Tactical');
   assert.strictEqual(index.resolve('ROMA CRAFT'), 'Roma Craft');
   assert.strictEqual(index.resolve("chillin' moose"), "Chillin' Moose");
@@ -142,13 +183,234 @@ test('proper case handles particles and internal punctuation', () => {
 
 test('proper case never overrides a directory spelling', () => {
   const index = m.createBrandIndex([{ name: 'ACID', slug: 'acid' }]);
-  // The directory is authoritative, so an exact hit keeps its casing even
-  // though the alias map would otherwise pull it into Drew Estate.
+  // The directory is authoritative for which brands exist, so an exact hit keeps
+  // its casing even though the fold table sends it to Drew Estate.
   assert.strictEqual(index.resolve('acid'), 'Drew Estate');
   assert.strictEqual(index.resolve('ACID'), 'Drew Estate');
 
   const plain = m.createBrandIndex([{ name: 'ROMA CRAFT', slug: 'roma-craft' }]);
   assert.strictEqual(plain.resolve('roma craft'), 'ROMA CRAFT');
+});
+
+test('a marque named only in the title is promoted out of its house', () => {
+  // The site files every Undercrown and Tabak Especial product under Drew
+  // Estate; the title is the only evidence of the marque.
+  const index = m.createBrandIndex([{ name: 'Drew Estate', slug: 'drew-estate' }]);
+  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Undercrown Maduro Gran Toro'), 'Undercrown');
+  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Tabak Especial Dulce Toro'), 'Tabak Especial');
+  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Java Mint Toro'), 'Java');
+  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Blackened M81 Robusto'), 'Blackened');
+  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Nica Rustica Broadleaf Gordo'), 'Nica Rustica');
+  assert.strictEqual(index.resolve('Drew Estate', 'Herrera Esteli Toro Especial'), 'Herrera Esteli');
+});
+
+test('a title only promotes a marque inside its own house', () => {
+  const index = m.createBrandIndex([]);
+  // A different house's title must not be promoted, and an unrelated word must
+  // not match a marque.
+  assert.strictEqual(index.resolve('Oliva', 'Oliva Serie V Melanio'), 'Oliva');
+  assert.strictEqual(index.resolve('Rocky Patel', 'Rocky Patel Java something else'), 'Rocky Patel');
+  // Word-bounded: "Java" must not match inside another word.
+  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Javana something'), 'Drew Estate');
+});
+
+test('title promotion also fixes the Liga Privada bucket the site mislabels', () => {
+  // 360 Undercrown rows are tagged Liga Privada by the site. The title wins, so
+  // Liga Privada keeps its own 80 SKUs and Undercrown becomes filterable.
+  const index = m.createBrandIndex([
+    { name: 'Drew Estate', slug: 'drew-estate' },
+    { name: 'Liga Privada', slug: 'liga-privada' },
+  ]);
+  assert.strictEqual(index.resolve('Liga Privada', 'Drew Estate Undercrown Maduro Gran Toro'), 'Undercrown');
+  assert.strictEqual(index.resolve('Liga Privada', 'Liga Privada No. 9 Robusto'), 'Liga Privada');
+  // A title with no house name at all still resolves through the marque list.
+  assert.strictEqual(index.resolveTitle('Drew Estate Undercrown Shade Robusto'), 'Undercrown');
+});
+
+test('a title names the brand when no source supplied one', () => {
+  const index = m.createBrandIndex([
+    { name: 'Rocky Patel', slug: 'rocky-patel' },
+    { name: 'Nub', slug: 'nub' },
+    { name: 'CAO', slug: 'cao' },
+    { name: 'AVO', slug: 'avo' },
+  ]);
+  // Short marcas were skipped by an earlier version's 4-character floor.
+  assert.strictEqual(index.resolveTitle('CAO Brazilia Gol 5pk'), 'CAO');
+  assert.strictEqual(index.resolveTitle('Nub Connecticut 460'), 'Nub');
+  assert.strictEqual(index.resolveTitle('AVO Syncro Nicaragua Toro'), 'AVO');
+  // Longest match wins, and matching is word-bounded.
+  assert.strictEqual(index.resolveTitle('Rocky Patel Vintage 1990 Robusto'), 'Rocky Patel');
+  assert.strictEqual(index.resolveTitle('Some Unbranded Product 5pk'), '');
+  assert.strictEqual(index.resolveTitle(''), '');
+});
+
+test('a mixed pack lists every house it names, but not its own parent', () => {
+  const index = m.createBrandIndex([
+    { name: 'Nub', slug: 'nub' },
+    { name: 'Cain', slug: 'cain' },
+    { name: 'Drew Estate', slug: 'drew-estate' },
+  ]);
+  assert.deepStrictEqual(
+    index.brandsInTitle('Nub & Cain 16-Cigar Sampler', 'Nub').sort(),
+    ['Cain']
+  );
+  // The marque's own house is not a second entry, or hiding the marque could
+  // never hide anything.
+  assert.deepStrictEqual(index.brandsInTitle('Drew Estate Undercrown Shade Toro', 'Undercrown'), []);
+});
+
+test('a label that belongs to a parent house does not list that house as a bundle', () => {
+  // JFR stays its own Brand entry but belongs to Aganorsa Leaf. Its rows name
+  // the parent in the title, and counting that as a second house would make JFR
+  // impossible to hide.
+  const index = m.createBrandIndex([
+    { name: 'Espinosa', slug: 'espinosa' },
+    { name: 'Drew Estate', slug: 'drew-estate' },
+    { name: 'Liga Privada', slug: 'liga-privada' },
+    { name: 'Aganorsa Leaf', slug: 'aganorsa-leaf' },
+    { name: 'JFR', slug: 'jfr' },
+  ]);
+  const row = 'Aganorsa Leaf JFR Lunatic Habano Robusto';
+  assert.strictEqual(index.resolve('JFR', row), 'JFR');
+  assert.deepStrictEqual(index.brandsInTitle(row, 'JFR'), []);
+  // A genuine second house still registers.
+  assert.deepStrictEqual(index.brandsInTitle('JFR & Espinosa 10-Cigar', 'JFR'), ['Espinosa']);
+});
+
+test('a sampler does not carry the houses it contains', () => {
+  // A sampler is packaging. If its title listed its contents as brands, a
+  // bundle would escape every brand hide, and hiding the brand whose sampler
+  // it is would stop working.
+  const index = m.createBrandIndex([
+    { name: 'Drew Estate', slug: 'drew-estate' },
+    { name: 'Oliva', slug: 'oliva' },
+  ]);
+  const sampled = index.resolve('Cigar Sampler', 'Drew Estate Mucho Duos 10-Cigar Smash Pack');
+  assert.strictEqual(sampled, 'Cigar Samplers');
+  assert.deepStrictEqual(index.brandsInTitle('Drew Estate Mucho Duos 10-Cigar Smash Pack', sampled), []);
+});
+
+test('a line the directory publishes without rows of its own folds into its house', () => {
+  // Clasico, San Lotano, Napoleon and friends exist as directory entries but
+  // never as a brand string; every occurrence is the line word inside another
+  // house's title. Left alone they would be Brand-tab rows that filter nothing.
+  const index = m.createBrandIndex([
+    { name: 'Joya de Nicaragua', slug: 'joya-de-nicaragua' },
+    { name: 'Clasico', slug: 'clasico' },
+    { name: 'AJ Fernandez', slug: 'aj-fernandez' },
+    { name: 'San Lotano', slug: 'san-lotano' },
+    { name: 'Montesino', slug: 'montesino' },
+    { name: 'Napoleon', slug: 'napoleon' },
+  ]);
+  assert.strictEqual(index.resolve('Clasico'), 'Joya de Nicaragua');
+  assert.strictEqual(index.resolve('San Lotano'), 'AJ Fernandez');
+  assert.strictEqual(index.resolve('Napoleon'), 'Montesino');
+  assert.deepStrictEqual(index.brandsInTitle('Joya de Nicaragua Clasico Robusto', 'Joya de Nicaragua'), []);
+});
+
+test('names() returns canonical labels only, with no duplicates', () => {
+  const directory = fixtureJson('brand-directory.json');
+  const index = m.createBrandIndex(directory);
+  const names = index.names();
+  // One label per house: "and" and "&" are the same house, so they must not
+  // both appear even though their brand keys differ.
+  const keys = names.map(name => m.houseKey(name));
+  assert.strictEqual(new Set(keys).size, keys.length, 'canonical names are unique per house');
+  // A fold source must never appear as its own label.
+  for (const from of Object.keys(m.BRAND_FOLD)) {
+    const asLabel = names.some(name => m.houseKey(name) === m.houseKey(from));
+    assert.strictEqual(asLabel, false, 'fold source is not a label: ' + from);
+  }
+});
+
+test('a dropped period inside an initialism is the same house', () => {
+  // The site emits "E.P. Carrillo" and "EP Carrillo", and "JC Newman" for
+  // "J.C. Newman". Dropping a period merges two words into one, so the house
+  // comparator has to treat both spellings as one house or the Brand tab lists
+  // the same house twice.
+  assert.strictEqual(m.houseKey('E.P. Carrillo'), m.houseKey('EP Carrillo'));
+  assert.strictEqual(m.houseKey('E.P.Carrillo'), m.houseKey('EP Carrillo'));
+  assert.strictEqual(m.houseKey('J.C. Newman'), m.houseKey('JC Newman'));
+  assert.strictEqual(m.houseKey('B.G. Meyer'), m.houseKey('BG Meyer'));
+  // ...while a longer real word is not swallowed by the letter run.
+  assert.notStrictEqual(m.houseKey('E.P. Carrillo'), m.houseKey('E.P. Carrillos'));
+
+  const index = m.createBrandIndex([{ name: 'E.P.Carrillo', slug: 'e-p-carrillo' }]);
+  assert.strictEqual(index.resolve('EP Carrillo'), 'E.P. Carrillo');
+  assert.strictEqual(index.resolve('E.P. Carrillo'), 'E.P. Carrillo');
+  assert.strictEqual(index.resolve('EPCarrillo'), 'E.P. Carrillo');
+});
+
+test('no two directory entries collapse to one house', () => {
+  // If two directory labels share a house key, the Brand tab would show two
+  // filters for one house, which is the defect this work exists to remove.
+  // This reads the raw directory, not names(): names() already dedupes, so a
+  // test over it could not fail.
+  const directory = fixtureJson('brand-directory.json');
+  const seen = new Map();
+  const dupes = [];
+  for (const entry of directory) {
+    const key = m.houseKey(entry.name);
+    if (seen.has(key)) dupes.push(seen.get(key) + ' / ' + entry.name);
+    else seen.set(key, entry.name);
+  }
+  assert.deepStrictEqual(dupes, []);
+});
+
+test('each house has exactly one declared display name', () => {
+  // The index looks a display name up by house, so two entries for one house
+  // would make the label depend on object order.
+  const byHouse = new Map();
+  const conflicts = [];
+  for (const [key, name] of Object.entries(m.BRAND_CANONICAL)) {
+    const house = m.houseKey(key);
+    if (byHouse.has(house) && byHouse.get(house) !== name) {
+      conflicts.push(house + ': ' + byHouse.get(house) + ' / ' + name);
+    }
+    byHouse.set(house, name);
+  }
+  assert.deepStrictEqual(conflicts, []);
+});
+
+// --- the shipped contract ---------------------------------------------------
+
+test('every raw brand string the site emits resolves to its promised label', () => {
+  // The fixture is every spelling the price log has ever recorded, with the
+  // title that carried it, so this is the regression gate for a new spelling:
+  // an unmapped one fails here rather than silently adding a Brand-tab entry.
+  const fixtureCases = fixtureJson('brand-cases.json');
+  const cases = fixtureCases.cases;
+  assert.ok(cases.length > 100, 'brand cases are present: ' + cases.length);
+
+  const index = m.createBrandIndex(fixtureJson('brand-directory.json'));
+  const broken = [];
+  for (const item of cases) {
+    const actual = item.raw ? index.resolve(item.raw, item.title) : index.resolveTitle(item.title);
+    const label = actual || 'Unknown';
+    if (label !== item.expect) {
+      broken.push(JSON.stringify(item.raw) + ' / ' + JSON.stringify(item.title) + ' -> ' + label + ' (expected ' + item.expect + ')');
+    }
+  }
+  assert.deepStrictEqual(broken, []);
+});
+
+test('the anti-merge list stays separate brands', () => {
+  // Houses that look similar on a string comparison but must never fold. The
+  // first pair is one letter apart and is the highest false-merge risk here.
+  const fixtureCases = fixtureJson('brand-cases.json');
+  const index = m.createBrandIndex(fixtureJson('brand-directory.json'));
+  const labels = new Set(index.names().map(name => m.houseKey(name)));
+  const missing = fixtureCases._antiMerge.filter(name => !labels.has(m.houseKey(name)));
+  assert.deepStrictEqual(missing, []);
+});
+
+test('Black Swan stays a series, not a house', () => {
+  // A CigarPage-exclusive series blended by at least five factories (Oliva,
+  // Joya, E.P. Carrillo, Rocky Patel, El Titan). Any single-parent fold would
+  // be wrong, so it must survive as its own label.
+  const index = m.createBrandIndex(fixtureJson('brand-directory.json'));
+  assert.strictEqual(index.resolve('Black Swan', 'OLIVA Black Swan Deluxe Tubos'), 'Black Swan');
+  assert.strictEqual(index.resolve('Black Swan', 'JOYA DE NICARAGUA Black Swan Toro'), 'Black Swan');
 });
 
 // --- tiers ------------------------------------------------------------------
@@ -478,8 +740,10 @@ test('houses the directory and catalog spell differently fold into one entry', (
     { name: 'OZ Family Cigars', slug: 'oz-family-cigars' },
   ]);
   // The catalog tags products "west tampa tobacco co." and "ozgener family cigars".
-  assert.strictEqual(index.resolve('west tampa tobacco co.'), 'West Tampa Cigar Co.');
-  assert.strictEqual(index.resolve('West Tampa Cigar Co.'), 'West Tampa Cigar Co.');
+  // The house's own name wins over the directory's, because the directory calls
+  // it "Cigar Co." while every product is tagged "Tobacco Co.".
+  assert.strictEqual(index.resolve('west tampa tobacco co.'), 'West Tampa Tobacco Co.');
+  assert.strictEqual(index.resolve('West Tampa Cigar Co.'), 'West Tampa Tobacco Co.');
   assert.strictEqual(index.resolve('ozgener family cigars'), 'OZ Family Cigars');
   assert.strictEqual(index.resolve('OZ Family Cigars'), 'OZ Family Cigars');
 });
@@ -488,9 +752,9 @@ test('houses the directory and catalog spell differently fold into one entry', (
 
 test('every brand the storefront publishes resolves to itself or its declared house', () => {
   // Captured from /brands.html by tests/site/probe.cjs. A directory spelling must
-  // round-trip, unless the alias list deliberately folds it into a parent house
-  // (ACID into Drew Estate, 601 into Espinosa). Anything else means the Brand tab
-  // would invent a duplicate entry.
+  // round-trip, unless the fold table deliberately sends it to another house
+  // (ACID into Drew Estate, TTT Trinidad into Trinidad). Anything else means the
+  // Brand tab would invent a duplicate entry.
   const directory = fixtureJson('brand-directory.json');
   assert.ok(directory.length > 300, 'directory fixture is present: ' + directory.length);
 
@@ -499,11 +763,41 @@ test('every brand the storefront publishes resolves to itself or its declared ho
   for (const entry of directory) {
     const resolved = index.resolve(entry.name);
     if (resolved === entry.name) continue;
-    const declared = m.BRAND_ALIASES[m.brandKey(entry.name)];
-    const expected = declared ? (index.resolve(declared) || declared) : entry.name;
+    const declared = m.BRAND_FOLD[m.brandKey(entry.name)] || m.BRAND_CANONICAL[m.brandKey(entry.name)];
+    if (!declared) {
+      broken.push(entry.name + ' -> ' + resolved + ' (undeclared fold)');
+      continue;
+    }
+    const expected = m.BRAND_CANONICAL[m.brandKey(declared)] || index.resolve(declared) || declared;
     if (resolved !== expected) broken.push(entry.name + ' -> ' + resolved + ' (expected ' + expected + ')');
   }
   assert.deepStrictEqual(broken, []);
+});
+
+test('every fold lands on a house the resolver already returns', () => {
+  // A fold declared to a name that nothing else resolves to would create a
+  // label with no rows. This is the defect that produced the bare "Foundation"
+  // and "PDR" entries in an earlier version.
+  const directory = fixtureJson('brand-directory.json');
+  const index = m.createBrandIndex(directory);
+  const canonical = new Set(index.names().map(name => m.houseKey(name)));
+  const orphans = Object.entries(m.BRAND_FOLD)
+    .filter(([from, to]) => !canonical.has(m.houseKey(to)))
+    .map(([from, to]) => from + ' -> ' + to);
+  assert.deepStrictEqual(orphans, []);
+
+  // And no fold may point at itself or form a cycle.
+  const looping = [];
+  for (const from of Object.keys(m.BRAND_FOLD)) {
+    const seen = new Set();
+    let current = m.houseKey(from);
+    while (m.BRAND_FOLD[current]) {
+      if (seen.has(current)) { looping.push(from); break; }
+      seen.add(current);
+      current = m.houseKey(m.BRAND_FOLD[current]);
+    }
+  }
+  assert.deepStrictEqual(looping, []);
 });
 
 test('every directory brand keeps readable casing through the resolver', () => {

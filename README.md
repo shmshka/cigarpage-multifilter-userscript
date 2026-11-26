@@ -111,19 +111,52 @@ The clipboard button copies the visible list as name and size.
 ## How it works
 
 - **Brands** are read from the storefront itself: `data-product-brand` on deal
-  pages, and CigarPage's own brand directory for canonical spelling. A short,
-  explicit alias list folds sub-brands into their parent house (ACID and
-  UnderCrown into Drew Estate, 601 into Espinosa, and so on). Cain and Nub stay
-  separate on purpose. Brands the directory does not know are title-cased unless
-  they are an acronym or deliberately mixed-case. Houses the directory and the
-  catalog spell differently — West Tampa Cigar Co. / West Tampa Tobacco Co.,
-  OZ Family Cigars / Ozgener Family — are folded so the tab lists one entry.
+  pages, and CigarPage's own brand directory for which houses exist. Four tables
+  in `src/model/brand.js` decide identity:
+
+  - `BRAND_FOLD` folds one spelling or one thin line into its house (ACID and
+    Deadwood into Drew Estate, Charter Oak into Foundation Cigar Co., Toscanello
+    into Toscano). A line is folded when it is thin **relative to the parent**:
+    it is kept separate only when it carries enough distinct SKUs of its own and
+    the same line is not already filed under the parent. Measured against the
+    price log, `Liga Privada` (68 SKUs), `Undercrown` (56), `Blackened` (27),
+    `Tabak Especial` (20), `Nica Rustica` (24), `Java` (8) and `JFR` (19) stay
+    separate; `601` (5 SKUs against 67 Espinosa rows) and `Caldwell Lost &
+    Found` (4 against 361 Caldwell rows) fold, because one line must not appear
+    under two labels.
+  - `MARCA_BY_TITLE` promotes a marque that has no brand string of its own. The
+    site files every Undercrown, Tabak Especial, Java and Blackened product under
+    Drew Estate, so the product title is the only evidence of the marque. A title
+    only promotes inside its own house, and matching is word-bounded.
+  - `BRAND_CANONICAL` writes the house's own name, which wins over the
+    directory where the site spells it wrong: `E.P. Carrillo`, `H. Upmann`,
+    `AVO`, `J.C. Newman`, `Dunbarton Tobacco & Trust`, `West Tampa Tobacco Co.`
+  - `BRAND_RENAMES` maps a display name an earlier version saved to the name this
+    version uses. A hidden brand is stored by its display name, so without this a
+    rename would silently un-hide it.
+
+  A second comparator, `houseKey`, decides whether two strings are the same
+  house: it ignores the conjunction (`and` / `&`) and periods inside an
+  initialism (`E.P.` / `EP`), which the site mixes freely. `BRAND_PARENT` names
+  a label that stays separate but still belongs to a house, so its own parent is
+  not mistaken for a second brand in a bundle.
+
+  Cain and Nub stay separate on purpose. Brands the directory does not know are
+  title-cased unless they are an acronym or deliberately mixed-case. Houses the
+  directory and the catalog spell differently — West Tampa Cigar Co. / West Tampa
+  Tobacco Co., OZ Family Cigars / Ozgener Family — are folded so the tab lists
+  one entry. A bundle that names two different houses (Nub & Cain) is listed
+  under both, so hiding one leaves it visible; a sampler is packaging and lists
+  no brands at all, so the brands it contains cannot keep it on screen.
 - **SKUs** are compared with leading underscores and the `-QARR` sale-bundle
   suffix removed, both when hiding and when resolving a brand. Sale pages carry
   `-QARR` on rows the catalog stores without it; comparing raw strings left every
   such row unplaceable and every SKU purge inert.
 - **A product the catalog does not list at all** still gets its brand from its own
-  title, using the brand directory, before falling back to "Unknown".
+  title: the longest brand name in the title wins, word-bounded, and two
+  characters is the floor so `CAO`, `Nub`, `AVO` and `QI` are not skipped. A title
+  that names no brand stays `Unknown`, which is also the sort sentinel that keeps
+  unresolved rows at the bottom of the list.
 - **SKUs** come from the product attributes on deal pages. Category cards carry
   only a product ID, so their brand and SKU are resolved through CigarPage's
   SearchSpring catalog index (about 2,600 products and 7,700 pack variants),
@@ -197,6 +230,15 @@ Source layout:
 | `src/panel.js` | Panel UI, filters, sorting, purges, price overlay |
 | `src/main.js` | Bootstrap, caches, lifecycle |
 | `tests/unit/fixtures/` | Real HTML captured from the live site |
+| `tests/unit/fixtures/brand-cases.json` | Every raw brand spelling and the label it must resolve to |
+| `tests/unit/fixtures/brand-directory.json` | Snapshot of the 391-entry `/brands.html` directory |
+
+`brand-cases.json` is the contract for brand identity: it holds every distinct
+raw brand string the storefront and catalogue have emitted, with a title and the
+label the resolver must return. When the site invents a spelling the test fails
+rather than silently adding a Brand-tab entry. Regenerate it from the price log
+in the sibling `cigarpage-db` project after a collection run, then review the
+diff: a new case is either a spelling to map or a genuine new house.
 
 The e2e suites drive the real site through `bladebro`, so they need a browser and
 a network connection. They are not hermetic; `/cigars.html` in particular grows

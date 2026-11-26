@@ -1,0 +1,1569 @@
+{
+  "_comment": "Every distinct raw brand string the storefront and catalogue emit, with the title that carried it and the label the resolver must return. Regenerate from cigarpage-db when the site invents a spelling. This is a contract: an unmapped spelling fails the test rather than silently adding a Brand-tab entry.",
+  "_generated": "2026-11-26",
+  "cases": [
+    {
+      "raw": "12 Angry Men",
+      "title": "12 Angry Men: Headliner Selection",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "5.11 Tactical",
+      "title": "5.11 Tactical ThumbDrive Holster M&amp;P Compact/Commander Size (.45) RH - 4&quot;",
+      "expect": "5.11 Tactical"
+    },
+    {
+      "raw": "601",
+      "title": "Espinosa 601 La Bomba F-BOMB 5pk",
+      "expect": "Espinosa"
+    },
+    {
+      "raw": "ace prime",
+      "title": "Pichardo Cigar Core Collection (6 Cigars)",
+      "expect": "Ace Prime Cigars"
+    },
+    {
+      "raw": "Ace Prime",
+      "title": "Pichardo Clasico Maduro",
+      "expect": "Ace Prime Cigars"
+    },
+    {
+      "raw": "Aganorsa Leaf",
+      "title": "Guardian of the Farm",
+      "expect": "Aganorsa Leaf"
+    },
+    {
+      "raw": "aging room",
+      "title": "SWAG Elite Eight (Sampler/8)",
+      "expect": "Aging Room"
+    },
+    {
+      "raw": "Aging Room",
+      "title": "Aging Room La Boheme",
+      "expect": "Aging Room"
+    },
+    {
+      "raw": "AJ Fernandez",
+      "title": "El Pulpo",
+      "expect": "AJ Fernandez"
+    },
+    {
+      "raw": "aladino",
+      "title": "Aladino Maduro BP Robusto 5pk",
+      "expect": "Aladino"
+    },
+    {
+      "raw": "Aladino",
+      "title": "Aladino Corojo",
+      "expect": "Aladino"
+    },
+    {
+      "raw": "Alec Bradley",
+      "title": "Alec Bradley Coyol",
+      "expect": "Alec Bradley"
+    },
+    {
+      "raw": "all saints",
+      "title": "All Saints Rerum Novarum 10pk",
+      "expect": "All Saints"
+    },
+    {
+      "raw": "All Saints",
+      "title": "All Saints St. Anne",
+      "expect": "All Saints"
+    },
+    {
+      "raw": "Angelenos",
+      "title": "Angelenos",
+      "expect": "Angelenos"
+    },
+    {
+      "raw": "Arturo Fuente",
+      "title": "Arturo Fuente",
+      "expect": "Arturo Fuente"
+    },
+    {
+      "raw": "Ashton",
+      "title": "Ashton VSG",
+      "expect": "Ashton"
+    },
+    {
+      "raw": "AVO",
+      "title": "Avo XO",
+      "expect": "AVO"
+    },
+    {
+      "raw": "black label trading co.",
+      "title": "Black Label Trading Co. Bishop's Blend 2026 Barber Pole",
+      "expect": "Black Label Trading Co."
+    },
+    {
+      "raw": "Black Label Trading Co.",
+      "title": "Black Works Studio NBK",
+      "expect": "Black Label Trading Co."
+    },
+    {
+      "raw": "Black Swan",
+      "title": "Oliva Black Swan",
+      "expect": "Black Swan"
+    },
+    {
+      "raw": "Black Works Studio",
+      "title": "Black Works Studio Killer Bee Petite Corona 10pk",
+      "expect": "Black Label Trading Co."
+    },
+    {
+      "raw": "Blackbird",
+      "title": "Blackbird Crow",
+      "expect": "Blackbird"
+    },
+    {
+      "raw": "bolivar",
+      "title": "Bolivar Gran Republica Gigante 5pk",
+      "expect": "Bolivar"
+    },
+    {
+      "raw": "Bolivar",
+      "title": "Bolivar Cofradia",
+      "expect": "Bolivar"
+    },
+    {
+      "raw": "Boveda",
+      "title": "Boveda Wood Holder",
+      "expect": "Boveda"
+    },
+    {
+      "raw": "brick house",
+      "title": "JCN Brick House Toro nat. 5pk",
+      "expect": "Brick House"
+    },
+    {
+      "raw": "Brick House",
+      "title": "Brick House",
+      "expect": "Brick House"
+    },
+    {
+      "raw": "bugatti",
+      "title": "Bugatti Mystery 2-Lighter Pack",
+      "expect": "Bugatti"
+    },
+    {
+      "raw": "Bugatti",
+      "title": "Bugatti B5 Dual Torch Lighter",
+      "expect": "Bugatti"
+    },
+    {
+      "raw": "Caldwell",
+      "title": "Caldwell Anastasia",
+      "expect": "Caldwell"
+    },
+    {
+      "raw": "Caldwell Lost & Found",
+      "title": "Caldwell Lost & Found Cream Machine Robusto (Box/10)",
+      "expect": "Caldwell"
+    },
+    {
+      "raw": "Camacho",
+      "title": "Camacho Corojo",
+      "expect": "Camacho"
+    },
+    {
+      "raw": "CAO",
+      "title": "CAO MX2",
+      "expect": "CAO"
+    },
+    {
+      "raw": "Cavalier",
+      "title": "Cavalier Inner Circle",
+      "expect": "Cavalier"
+    },
+    {
+      "raw": "Charter Oak",
+      "title": "Charter Oak Especiales",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "ChiMolly",
+      "title": "ChiMolly Pangu",
+      "expect": "ChiMolly"
+    },
+    {
+      "raw": "Cigar boxes",
+      "title": "Set of 10: Empty Wooden Cigar Boxes",
+      "expect": "Cigar Boxes"
+    },
+    {
+      "raw": "Cigar caddy",
+      "title": "Cigar Caddy 3400 Humidor 5-Capacity",
+      "expect": "Cigar Caddy"
+    },
+    {
+      "raw": "Cigar Page",
+      "title": "Cigar Page Star Cap",
+      "expect": "Cigar Page"
+    },
+    {
+      "raw": "Cigar Sampler",
+      "title": "Easy Pickins FULL Medley 5",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "cigar samplers",
+      "title": "Medium-Bodied Mashup",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Cigar samplers",
+      "title": "30 Rack of V",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "CigarPage",
+      "title": "CP Herfner 8.75\" Ceramic Ashtray",
+      "expect": "Cigar Page"
+    },
+    {
+      "raw": "Costa",
+      "title": "Costa Sunglasses",
+      "expect": "Costa"
+    },
+    {
+      "raw": "Crowned Heads",
+      "title": "Crowned Heads Juarez",
+      "expect": "Crowned Heads"
+    },
+    {
+      "raw": "Cuba Aliados",
+      "title": "Cuba Aliados Original Blend",
+      "expect": "Cuba Aliados"
+    },
+    {
+      "raw": "Davidoff",
+      "title": "Davidoff Escurio",
+      "expect": "Davidoff"
+    },
+    {
+      "raw": "Dentuso",
+      "title": "Dentuso Original Folding Knife",
+      "expect": "Dentuso"
+    },
+    {
+      "raw": "Diamond Crown",
+      "title": "Diamond Crown Maduro",
+      "expect": "Diamond Crown"
+    },
+    {
+      "raw": "diesel",
+      "title": "Diesel Esteli Puro Gigante 10pk",
+      "expect": "Diesel"
+    },
+    {
+      "raw": "Diesel",
+      "title": "Diesel Uncaged",
+      "expect": "Diesel"
+    },
+    {
+      "raw": "Dime Bank",
+      "title": "Dime Bank",
+      "expect": "Preemption Cigar Co."
+    },
+    {
+      "raw": "Discord",
+      "title": "Full Mast Firepower #12 8-Cigar Sampler",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Dissident",
+      "title": "Dissident Rant",
+      "expect": "Dissident"
+    },
+    {
+      "raw": "Dokken",
+      "title": "Dokken Duck Leg Key Chain",
+      "expect": "Dokken"
+    },
+    {
+      "raw": "Don Pepin",
+      "title": "My Father Don Pepin Vintage Edition Toro 5pk",
+      "expect": "My Father"
+    },
+    {
+      "raw": "Double Nicaraguans",
+      "title": "Double Maduro Nicaraguans",
+      "expect": "Double Nicaraguans"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Java Red Toro 5pk",
+      "expect": "Java"
+    },
+    {
+      "raw": "Drew Estate Herrera Esteli",
+      "title": "Herrera Esteli Toro Especial 5pk",
+      "expect": "Herrera Esteli"
+    },
+    {
+      "raw": "Dunbarton",
+      "title": "Dunbarton Umbagog",
+      "expect": "Dunbarton Tobacco & Trust"
+    },
+    {
+      "raw": "dunhill",
+      "title": "Dunhill Signed Range Toro (Bx/3)",
+      "expect": "Dunhill"
+    },
+    {
+      "raw": "E.P Carrillo",
+      "title": "E.P. Carrillo Ascend Ridge 5pk",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "E.P. Carrillo",
+      "title": "KB-EPA6150-20-B",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "E.P.Carrillo",
+      "title": "E.P. Carrillo Essence Sumatra Toro [3/5's]",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "Eiroa",
+      "title": "Eiroa CBT",
+      "expect": "Eiroa"
+    },
+    {
+      "raw": "El Mago",
+      "title": "El Mago Pepe",
+      "expect": "El Mago"
+    },
+    {
+      "raw": "el rey del mundo",
+      "title": "El Rey del Mundo Rob LARGA Oscuro 10pk",
+      "expect": "El Rey del Mundo"
+    },
+    {
+      "raw": "El Rey Del Mundo",
+      "title": "El Rey del Mundo",
+      "expect": "El Rey del Mundo"
+    },
+    {
+      "raw": "el titan de bronze",
+      "title": "El Titan de Bronze Seleccion de La Casa CT (Brown) Toro [Dress Mazo/10]",
+      "expect": "El Titan de Bronze"
+    },
+    {
+      "raw": "El Titan De Bronze",
+      "title": "El Titan de Bronze Nicaragua",
+      "expect": "El Titan de Bronze"
+    },
+    {
+      "raw": "el viejo",
+      "title": "El Viejo Culebra Quad+ Pack [2/2's]",
+      "expect": "El Viejo Continente"
+    },
+    {
+      "raw": "El Viejo",
+      "title": "El Viejo Continente Maduro",
+      "expect": "El Viejo Continente"
+    },
+    {
+      "raw": "El Viejo Continente",
+      "title": "The Circus Twister Barberpole 10pk",
+      "expect": "El Viejo Continente"
+    },
+    {
+      "raw": "Emilio",
+      "title": "Emilio Cigars LJZ",
+      "expect": "Emilio Cigars"
+    },
+    {
+      "raw": "Emilio Cigars",
+      "title": "Emilio Cigars Suave 7x48 10pk",
+      "expect": "Emilio Cigars"
+    },
+    {
+      "raw": "Engagement",
+      "title": "Engagement",
+      "expect": "Engagement"
+    },
+    {
+      "raw": "EPC",
+      "title": "EPC Triumph Sampler (Box/3)",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "Espinosa",
+      "title": "Murcielago",
+      "expect": "Espinosa"
+    },
+    {
+      "raw": "Excalibur",
+      "title": "Hoyo de Monterrey Excalibur Illusione",
+      "expect": "Hoyo de Monterrey"
+    },
+    {
+      "raw": "ferio tego",
+      "title": "Ferio Tego Timeless Supreme 554 5pk",
+      "expect": "Ferio Tego"
+    },
+    {
+      "raw": "Ferio Tego",
+      "title": "Ferio Tego Summa",
+      "expect": "Ferio Tego"
+    },
+    {
+      "raw": "Florida Man",
+      "title": "Florida Man",
+      "expect": "Florida Man"
+    },
+    {
+      "raw": "Foundation Cigar Co.",
+      "title": "Olmec Claro",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "Garcia y Vega",
+      "title": "Garcia y Vega",
+      "expect": "Garcia Y Vega"
+    },
+    {
+      "raw": "gispert",
+      "title": "Gispert Toro 10pk",
+      "expect": "Gispert"
+    },
+    {
+      "raw": "Gispert",
+      "title": "Gispert",
+      "expect": "Gispert"
+    },
+    {
+      "raw": "God of Fire",
+      "title": "God of Fire KKP Special Reserve Piramide 58 Travel Humidor [Empty]",
+      "expect": "God of Fire"
+    },
+    {
+      "raw": "gran cantera",
+      "title": "Gran Cantera Churchill Maduro (2/10's)",
+      "expect": "Gran Cantera"
+    },
+    {
+      "raw": "Gran Cantera",
+      "title": "Gran Cantera Maduro",
+      "expect": "Gran Cantera"
+    },
+    {
+      "raw": "h. upmann",
+      "title": "H. Upmann 1844 Anejo Toro 5pk",
+      "expect": "H. Upmann"
+    },
+    {
+      "raw": "H. Upmann",
+      "title": "H. Upmann The Banker",
+      "expect": "H. Upmann"
+    },
+    {
+      "raw": "H.Upmann",
+      "title": "H. Upmann Nicaragua Heritage by AJ Fernandez Corona",
+      "expect": "H. Upmann"
+    },
+    {
+      "raw": "Hammersmith",
+      "title": "Hammersmith Combo Pack",
+      "expect": "Hammersmith"
+    },
+    {
+      "raw": "Hat",
+      "title": "Crowned Heads &quot;PLUME&quot; Meshback Cap - Black",
+      "expect": "Hat"
+    },
+    {
+      "raw": "Havana Q",
+      "title": "JCN Hav. Q by Quorom Double Toro (Bag/20)",
+      "expect": "Havana Q"
+    },
+    {
+      "raw": "herrera esteli",
+      "title": "Drew Estate Herrera Esteli Toro Especial 10pk",
+      "expect": "Herrera Esteli"
+    },
+    {
+      "raw": "Herrera Esteli",
+      "title": "Herrera Esteli by Drew Estate",
+      "expect": "Herrera Esteli"
+    },
+    {
+      "raw": "hoyo de monterrey",
+      "title": "Excalibur Fiesta #1 (Sampler/8)",
+      "expect": "Hoyo de Monterrey"
+    },
+    {
+      "raw": "Hoyo De Monterrey",
+      "title": "Hoyo de Monterrey Excalibur",
+      "expect": "Hoyo de Monterrey"
+    },
+    {
+      "raw": "hvc",
+      "title": "HVC Pan Caliente Connecticut",
+      "expect": "HVC"
+    },
+    {
+      "raw": "HVC",
+      "title": "HVC Serie A",
+      "expect": "HVC"
+    },
+    {
+      "raw": "Illusione",
+      "title": "Illusione Epernay",
+      "expect": "Illusione"
+    },
+    {
+      "raw": "Integra Boost",
+      "title": "Integra Boost 72% Humi-pack (8g)",
+      "expect": "Integra Boost"
+    },
+    {
+      "raw": "jc newman",
+      "title": "JCN Sarzedas Toro [4/5's]",
+      "expect": "J.C. Newman"
+    },
+    {
+      "raw": "JC Newman",
+      "title": "Havana Q by Quorom",
+      "expect": "J.C. Newman"
+    },
+    {
+      "raw": "jetline",
+      "title": "JetLine Mongoose Single Flame Lighter - Red",
+      "expect": "Jetline"
+    },
+    {
+      "raw": "Jetline",
+      "title": "JetLine Regal Dual Flame Lighter - Red",
+      "expect": "Jetline"
+    },
+    {
+      "raw": "jfr",
+      "title": "JFR Super Toro 4-pack Sampler",
+      "expect": "JFR"
+    },
+    {
+      "raw": "JFR",
+      "title": "JFR Lunatic Habano",
+      "expect": "JFR"
+    },
+    {
+      "raw": "joya de nicaragua",
+      "title": "Joya de Nicaragua Clasico Toro 5pk",
+      "expect": "Joya de Nicaragua"
+    },
+    {
+      "raw": "Joya De Nicaragua",
+      "title": "Joya de Nicaragua Clasico",
+      "expect": "Joya de Nicaragua"
+    },
+    {
+      "raw": "kristoff",
+      "title": "Kristoff Hab. Matador 5pk",
+      "expect": "Kristoff"
+    },
+    {
+      "raw": "Kristoff",
+      "title": "Kristoff Habano",
+      "expect": "Kristoff"
+    },
+    {
+      "raw": "Kristoff Original Maduro",
+      "title": "Kristoff Original Maduro Matador 5pk",
+      "expect": "Kristoff"
+    },
+    {
+      "raw": "l'atelier",
+      "title": "L'Atelier ROXY Maduro 10pk",
+      "expect": "L'Atelier"
+    },
+    {
+      "raw": "L'Atelier",
+      "title": "L'Atelier",
+      "expect": "L'Atelier"
+    },
+    {
+      "raw": "la aroma de cuba",
+      "title": "La Aroma Reserva Maximo 5pk",
+      "expect": "La Aroma de Cuba"
+    },
+    {
+      "raw": "La Aroma De Cuba",
+      "title": "La Aroma de Cuba",
+      "expect": "La Aroma de Cuba"
+    },
+    {
+      "raw": "La Aurora",
+      "title": "La Aurora 107 USA",
+      "expect": "La Aurora"
+    },
+    {
+      "raw": "la flor dominicana",
+      "title": "La Flor Dominicana Solis 5pk",
+      "expect": "La Flor Dominicana"
+    },
+    {
+      "raw": "La Flor Dominicana",
+      "title": "La Flor Dominicana Tins",
+      "expect": "La Flor Dominicana"
+    },
+    {
+      "raw": "la gloria cubana",
+      "title": "La Gloria Serie R No 5 MAD 5pk",
+      "expect": "La Gloria Cubana"
+    },
+    {
+      "raw": "La Gloria Cubana",
+      "title": "La Gloria Cubana Maduro",
+      "expect": "La Gloria Cubana"
+    },
+    {
+      "raw": "La Palina",
+      "title": "La Palina KB",
+      "expect": "La Palina"
+    },
+    {
+      "raw": "Liberator",
+      "title": "SET OF 3 : Liberator Guillotine Double-Blade Cigar Cutter",
+      "expect": "Liberator"
+    },
+    {
+      "raw": "liga privada",
+      "title": "Drew Estate Undercrown Shade Corona 10pk",
+      "expect": "Undercrown"
+    },
+    {
+      "raw": "Liga Privada",
+      "title": "Liga Privada T52",
+      "expect": "Liga Privada"
+    },
+    {
+      "raw": "Liga Privada Unico Serie",
+      "title": "Liga Privada Unico Serie Dirty Rat",
+      "expect": "Liga Privada"
+    },
+    {
+      "raw": "LOFB",
+      "title": "LOFB Serie L Corona (Box/13)",
+      "expect": "League of Fat Bastards"
+    },
+    {
+      "raw": "Luciano",
+      "title": "Pichardo Clasico Maduro Toro (Box/20)",
+      "expect": "Luciano"
+    },
+    {
+      "raw": "macanudo",
+      "title": "M by Macanudo Toro 5pk",
+      "expect": "Macanudo"
+    },
+    {
+      "raw": "Macanudo",
+      "title": "Macanudo 1968",
+      "expect": "Macanudo"
+    },
+    {
+      "raw": "Marketing",
+      "title": "90+Rated 10-Cigar Sampler + Lighter",
+      "expect": "Marketing"
+    },
+    {
+      "raw": "Ministry of Cigars",
+      "title": "Ministry of Cigars",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "montecristo",
+      "title": "Montecristo M Magnum 10pk",
+      "expect": "Montecristo"
+    },
+    {
+      "raw": "Montecristo",
+      "title": "Montecristo",
+      "expect": "Montecristo"
+    },
+    {
+      "raw": "montesino",
+      "title": "Montesino No. 2 NATURAL 10pk",
+      "expect": "Montesino"
+    },
+    {
+      "raw": "Montesino",
+      "title": "Montesino Maduro",
+      "expect": "Montesino"
+    },
+    {
+      "raw": "My Father",
+      "title": "My Father",
+      "expect": "My Father"
+    },
+    {
+      "raw": "Nica Rustica",
+      "title": "Drew Estate Nica Rustica Shade Toro (Box/25)",
+      "expect": "Nica Rustica"
+    },
+    {
+      "raw": "Nub",
+      "title": "Nub Nudes",
+      "expect": "Nub"
+    },
+    {
+      "raw": "Oliva",
+      "title": "Oliva Serie O",
+      "expect": "Oliva"
+    },
+    {
+      "raw": "Opus Tactical",
+      "title": "Opus Tactical LE Folding Knife- Black/Tiger",
+      "expect": "Opus Tactical"
+    },
+    {
+      "raw": "Oscar",
+      "title": "Oscar 2012 Corojo Sixty 10pk",
+      "expect": "Oscar Valladares"
+    },
+    {
+      "raw": "oscar valladares",
+      "title": "Island Jim by Oscar",
+      "expect": "Oscar Valladares"
+    },
+    {
+      "raw": "Oscar Valladares",
+      "title": "The Oscar Maduro",
+      "expect": "Oscar Valladares"
+    },
+    {
+      "raw": "OZ Family Cigars",
+      "title": "OZ Family Cigars Aramas A55 5pk",
+      "expect": "OZ Family Cigars"
+    },
+    {
+      "raw": "Padron",
+      "title": "Padron‎",
+      "expect": "Padron"
+    },
+    {
+      "raw": "palio",
+      "title": "Set of 3: Palio Mystery CUTTERS [3-PK]",
+      "expect": "Palio"
+    },
+    {
+      "raw": "partagas",
+      "title": "Partagas Black Clasico 5pk",
+      "expect": "Partagas"
+    },
+    {
+      "raw": "Partagas",
+      "title": "Partagas",
+      "expect": "Partagas"
+    },
+    {
+      "raw": "Perdomo",
+      "title": "Perdomo Fresco",
+      "expect": "Perdomo"
+    },
+    {
+      "raw": "perla del mar",
+      "title": "JCN Perla del Mar Shade Toro 5pk",
+      "expect": "Perla del Mar"
+    },
+    {
+      "raw": "Perla Del Mar",
+      "title": "Perla del Mar Shade",
+      "expect": "Perla del Mar"
+    },
+    {
+      "raw": "Plasencia",
+      "title": "Plasencia Cosecha 149",
+      "expect": "Plasencia"
+    },
+    {
+      "raw": "Preemption Cigar Co.",
+      "title": "Dime Bank Robusto Larga [WHEEL/30]",
+      "expect": "Preemption Cigar Co."
+    },
+    {
+      "raw": "punch",
+      "title": "Punch Golden Era Robusto 10pk",
+      "expect": "Punch"
+    },
+    {
+      "raw": "Punch",
+      "title": "Punch Clasico",
+      "expect": "Punch"
+    },
+    {
+      "raw": "Purchase Order",
+      "title": "J.C. Newman Diamond Crown Royal Family Sampler (Box/4)",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Pure Craft",
+      "title": "Pure Craft Salomon 24-Cigar FreshPacks [4/6's]",
+      "expect": "Pure Craft"
+    },
+    {
+      "raw": "qi",
+      "title": "Kennedy 75-ct Humidor",
+      "expect": "QI"
+    },
+    {
+      "raw": "QI",
+      "title": "Constitution/Flag 40-ct Humidor",
+      "expect": "QI"
+    },
+    {
+      "raw": "Quality Importers",
+      "title": "Set of 3: Liberator Torch Lighters - ASSORTED [3-PACK]",
+      "expect": "Quality Importers"
+    },
+    {
+      "raw": "Rare Fare",
+      "title": "Rare Fare Friday! Log in for Page Plus exclusive pricing.",
+      "expect": "Rare Fare"
+    },
+    {
+      "raw": "Rocky  Patel",
+      "title": "Rocky Patel Twentieth Fumas Maduro Toro [40 Cigars: 2/20's]",
+      "expect": "Rocky Patel"
+    },
+    {
+      "raw": "Rocky Patel",
+      "title": "Java Red 58 5pk",
+      "expect": "Rocky Patel"
+    },
+    {
+      "raw": "Rojas",
+      "title": "Rojas Havana Nights",
+      "expect": "Rojas"
+    },
+    {
+      "raw": "roly",
+      "title": "Roly Sweet Toro [Mazo/20]",
+      "expect": "Roly"
+    },
+    {
+      "raw": "Roly",
+      "title": "Roly Sweet",
+      "expect": "Roly"
+    },
+    {
+      "raw": "ROMA CRAFT",
+      "title": "RoMa Craft Baka",
+      "expect": "RoMa Craft"
+    },
+    {
+      "raw": "Romeo Y Julieta",
+      "title": "Romeo y Julieta 1875",
+      "expect": "Romeo y Julieta"
+    },
+    {
+      "raw": "Romeo y Julieta Reserva",
+      "title": "Romeo y Julieta Reserva Real Nicaragua Profundo Robusto 5pk",
+      "expect": "Romeo y Julieta"
+    },
+    {
+      "raw": "room 101",
+      "title": "~ Room 101 Johnny Tobacconaut Toro 10pk",
+      "expect": "Room 101"
+    },
+    {
+      "raw": "Room 101",
+      "title": "Room 101 Hit &amp; Run",
+      "expect": "Room 101"
+    },
+    {
+      "raw": "Root",
+      "title": "Full Mast Firepower #4 8-Cigar Sampler",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "S.T. Dupont",
+      "title": "S.T. Dupont Fluo MaxiJet Torch Lighter - Black/Blue",
+      "expect": "S.T. Dupont"
+    },
+    {
+      "raw": "Sampler",
+      "title": "Nica Prime Ultimate Gordo Grip 32-Rack",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Samplers",
+      "title": "JFay Triple-Play: Thin Maduros 9-Cigar Sampler",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "san cristobal",
+      "title": "San Cristobal Elegancia Imperial 10pk",
+      "expect": "San Cristobal"
+    },
+    {
+      "raw": "San Cristobal",
+      "title": "San Cristobal",
+      "expect": "San Cristobal"
+    },
+    {
+      "raw": "Smash Pack",
+      "title": "Smash Pack: Your Mom vs. Caldwell Long Live the Queen Maduro",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "smash packs",
+      "title": "Dominican Duo Smash Pack of 10",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Smash Packs",
+      "title": "Smash Pack: Gurkha Beauty vs Beast",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Southern Draw",
+      "title": "Southern Draw Manzanita",
+      "expect": "Southern Draw"
+    },
+    {
+      "raw": "Swag",
+      "title": "Swag Black",
+      "expect": "Swag"
+    },
+    {
+      "raw": "tatuaje",
+      "title": "Tatuaje Black",
+      "expect": "Tatuaje"
+    },
+    {
+      "raw": "Tatuaje",
+      "title": "Tatuaje Miami",
+      "expect": "Tatuaje"
+    },
+    {
+      "raw": "The Upsetters",
+      "title": "Foundation Cigar Co. The Upsetters The Skipper 5pk",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "Toscanello",
+      "title": "Toscanello Natural (Pack/5)",
+      "expect": "Toscano"
+    },
+    {
+      "raw": "trinidad",
+      "title": "Trinidad Espiritu Series No.1 Toro 5pk",
+      "expect": "Trinidad"
+    },
+    {
+      "raw": "Trinidad",
+      "title": "Trinidad Espiritu Series No. 1",
+      "expect": "Trinidad"
+    },
+    {
+      "raw": "Under Armour",
+      "title": "Under Armour Skylar Sunglasses",
+      "expect": "Under Armour"
+    },
+    {
+      "raw": "Vasa",
+      "title": "Vasa",
+      "expect": "Vasa"
+    },
+    {
+      "raw": "vector",
+      "title": "Vector Urbano Triple Torch Lighter - Black Matte",
+      "expect": "Vector"
+    },
+    {
+      "raw": "Vector",
+      "title": "Vector Guardian",
+      "expect": "Vector"
+    },
+    {
+      "raw": "Viva La Vida",
+      "title": "AJ Fernandez Viva La Vida",
+      "expect": "AJ Fernandez"
+    },
+    {
+      "raw": "warped",
+      "title": "Warped Futuro Seleccion 109 Toro 10pk",
+      "expect": "Warped"
+    },
+    {
+      "raw": "Warped",
+      "title": "Warped Corto",
+      "expect": "Warped"
+    },
+    {
+      "raw": "West Tampa Cigar Co.",
+      "title": "West Tampa Tobacco Co. White Gigante 5pk",
+      "expect": "West Tampa Tobacco Co."
+    },
+    {
+      "raw": "west tampa tobacco co.",
+      "title": "West Tampa Tobacco Co. Red Toro 5pk",
+      "expect": "West Tampa Tobacco Co."
+    },
+    {
+      "raw": "West Tampa Tobacco Co.",
+      "title": "West Tampa Tobacco Co. Red",
+      "expect": "West Tampa Tobacco Co."
+    },
+    {
+      "raw": "Xikar",
+      "title": "Xikar Ultra Mag Torch Lighter- Bronze",
+      "expect": "Xikar"
+    },
+    {
+      "raw": "Yeti",
+      "title": "Yeti Rambler Tumbler",
+      "expect": "Yeti"
+    },
+    {
+      "raw": "zino",
+      "title": "Zino Nicaragua Toro 10pk",
+      "expect": "Zino"
+    },
+    {
+      "raw": "Zino",
+      "title": "Zino Honduras",
+      "expect": "Zino"
+    },
+    {
+      "raw": "",
+      "title": "Premium Selection Maduro Toro",
+      "expect": "Unknown"
+    },
+    {
+      "raw": "Cigar Sampler",
+      "title": "Oliva Master Blends III 15-Cigar Flight",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Cigar samplers",
+      "title": "Best of Trinidad - Ultimate 7-Cigar Collection",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "cigar samplers",
+      "title": "La Palina Classic Series 12-Cigar Toro Sampler",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Sampler",
+      "title": "Full Mast Firepower #9 8-Cigar Sampler",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Samplers",
+      "title": "Some 8-Cigar Flight",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Smash Pack",
+      "title": "Drew Estate Mucho Duos: 10-Cigar Smash Pack",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Smash Packs",
+      "title": "Drew Estate Mucho Duos: 10-Cigar Smash Pack",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Root",
+      "title": "Full Mast Firepower #6 8-Cigar Sampler",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Ministry of Cigars",
+      "title": "Ministry of Cigars: Blackened M81 Grip",
+      "expect": "Cigar Samplers"
+    },
+    {
+      "raw": "Rocky Patel",
+      "title": "Rocky Patel Vintage 1990 Robusto",
+      "expect": "Rocky Patel"
+    },
+    {
+      "raw": "Rocky  Patel",
+      "title": "Rocky  Patel Vintage 1990 Robusto",
+      "expect": "Rocky Patel"
+    },
+    {
+      "raw": "Kristoff",
+      "title": "Kristoff San Andres 6x60",
+      "expect": "Kristoff"
+    },
+    {
+      "raw": "kristoff",
+      "title": "Kristoff San Andres 6x60",
+      "expect": "Kristoff"
+    },
+    {
+      "raw": "Kristoff Original Maduro",
+      "title": "Kristoff Original Maduro Robusto 5pk",
+      "expect": "Kristoff"
+    },
+    {
+      "raw": "La Flor Dominicana",
+      "title": "La Flor Dominicana Ligero",
+      "expect": "La Flor Dominicana"
+    },
+    {
+      "raw": "la flor dominicana",
+      "title": "La Flor Dominicana Ligero",
+      "expect": "La Flor Dominicana"
+    },
+    {
+      "raw": "Romeo Y Julieta",
+      "title": "Romeo y Julieta 1875 Nicaragua Toro",
+      "expect": "Romeo y Julieta"
+    },
+    {
+      "raw": "E.P. Carrillo",
+      "title": "E.P. Carrillo Inch No. 62",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "E.P.Carrillo",
+      "title": "E.P. Carrillo Inch No. 62",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "E.P Carrillo",
+      "title": "E.P. Carrillo Inch No. 62",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "EP Carrillo",
+      "title": "EP Carrillo Overruns: La Alianza 5pk",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "EPCarrillo",
+      "title": "EP Carrillo Overruns Toro Maduro",
+      "expect": "E.P. Carrillo"
+    },
+    {
+      "raw": "H. Upmann",
+      "title": "H. Upmann 1844 Reserve Robusto",
+      "expect": "H. Upmann"
+    },
+    {
+      "raw": "h. upmann",
+      "title": "H. Upmann 1844 Reserve Robusto",
+      "expect": "H. Upmann"
+    },
+    {
+      "raw": "H.Upmann",
+      "title": "H. Upmann 1844 Reserve Robusto",
+      "expect": "H. Upmann"
+    },
+    {
+      "raw": "AVO",
+      "title": "AVO Syncro Nicaragua Toro",
+      "expect": "AVO"
+    },
+    {
+      "raw": "Avo",
+      "title": "AVO Classic Robusto",
+      "expect": "AVO"
+    },
+    {
+      "raw": "JC Newman",
+      "title": "JCN Sarzedas Robusto 5pk",
+      "expect": "J.C. Newman"
+    },
+    {
+      "raw": "jc newman",
+      "title": "JCN Sarzedas Toro 5pk",
+      "expect": "J.C. Newman"
+    },
+    {
+      "raw": "Dunbarton",
+      "title": "Dunbarton Mi Querida",
+      "expect": "Dunbarton Tobacco & Trust"
+    },
+    {
+      "raw": "West Tampa Tobacco Co.",
+      "title": "West Tampa Tobacco Co. White Toro",
+      "expect": "West Tampa Tobacco Co."
+    },
+    {
+      "raw": "west tampa tobacco co.",
+      "title": "West Tampa Tobacco Co. Red Toro",
+      "expect": "West Tampa Tobacco Co."
+    },
+    {
+      "raw": "West Tampa Cigar Co.",
+      "title": "West Tampa Tobacco Co. Black Toro",
+      "expect": "West Tampa Tobacco Co."
+    },
+    {
+      "raw": "El Rey Del Mundo",
+      "title": "El Rey Del Mundo Shade Grown Robusto",
+      "expect": "El Rey del Mundo"
+    },
+    {
+      "raw": "el rey del mundo",
+      "title": "El Rey Del Mundo Oscuro Robusto",
+      "expect": "El Rey del Mundo"
+    },
+    {
+      "raw": "Joya De Nicaragua",
+      "title": "Joya de Nicaragua Antano 1970",
+      "expect": "Joya de Nicaragua"
+    },
+    {
+      "raw": "joya de nicaragua",
+      "title": "Joya de Nicaragua Clasico",
+      "expect": "Joya de Nicaragua"
+    },
+    {
+      "raw": "Macanudo",
+      "title": "Macanudo Inspirado White Toro",
+      "expect": "Macanudo"
+    },
+    {
+      "raw": "Montecristo",
+      "title": "Montecristo White Rothchilde",
+      "expect": "Montecristo"
+    },
+    {
+      "raw": "montecristo",
+      "title": "Montecristo White Rothchilde",
+      "expect": "Montecristo"
+    },
+    {
+      "raw": "La Gloria Cubana",
+      "title": "La Gloria Cubana Serie R",
+      "expect": "La Gloria Cubana"
+    },
+    {
+      "raw": "Ferio Tego",
+      "title": "Ferio Tego Timeless Prestige",
+      "expect": "Ferio Tego"
+    },
+    {
+      "raw": "Roly",
+      "title": "Roly Natural Robusto",
+      "expect": "Roly"
+    },
+    {
+      "raw": "ROMA CRAFT",
+      "title": "RoMa Craft La Maestranza",
+      "expect": "RoMa Craft"
+    },
+    {
+      "raw": "Trinidad",
+      "title": "Trinidad Espiritu Series No. 3 Toro",
+      "expect": "Trinidad"
+    },
+    {
+      "raw": "trinidad",
+      "title": "Trinidad Espiritu Series No. 2 Toro 5pk",
+      "expect": "Trinidad"
+    },
+    {
+      "raw": "TTT Trinidad",
+      "title": "Trinidad Espiritu Series No. 1 Toro",
+      "expect": "Trinidad"
+    },
+    {
+      "raw": "Ace Prime",
+      "title": "Ace Prime Pichardo Clasico",
+      "expect": "Ace Prime Cigars"
+    },
+    {
+      "raw": "ace prime",
+      "title": "Ace Prime Pichardo Clasico",
+      "expect": "Ace Prime Cigars"
+    },
+    {
+      "raw": "Cigar Page",
+      "title": "Cigar Page Ceramic Ashtray",
+      "expect": "Cigar Page"
+    },
+    {
+      "raw": "CigarPage",
+      "title": "CP Chimpo Deluxe Ceramic Ashtray",
+      "expect": "Cigar Page"
+    },
+    {
+      "raw": "QI",
+      "title": "Cigar Jar Acrylic Humidor - 15-Capacity",
+      "expect": "QI"
+    },
+    {
+      "raw": "qi",
+      "title": "Cigar Jar Acrylic Humidor - 20-capacity",
+      "expect": "QI"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Undercrown Shade Robusto",
+      "expect": "Undercrown"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Undercrown Maduro Gran Toro",
+      "expect": "Undercrown"
+    },
+    {
+      "raw": "Liga Privada",
+      "title": "Drew Estate Undercrown Shade Gran Toro",
+      "expect": "Undercrown"
+    },
+    {
+      "raw": "liga privada",
+      "title": "Drew Estate Undercrown Maduro Robusto",
+      "expect": "Undercrown"
+    },
+    {
+      "raw": "Liga Privada",
+      "title": "Liga Privada No. 9 Robusto",
+      "expect": "Liga Privada"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Tabak Especial Dulce Toro",
+      "expect": "Tabak Especial"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Java Mint Toro",
+      "expect": "Java"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Blackened M81 Robusto",
+      "expect": "Blackened"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Nica Rustica by Drew Estate Connecticut Shade",
+      "expect": "Nica Rustica"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Nica Rustica Broadleaf Gordo 5pk",
+      "expect": "Nica Rustica"
+    },
+    {
+      "raw": "Herrera Esteli",
+      "title": "Herrera Esteli Toro Especial 5pk",
+      "expect": "Herrera Esteli"
+    },
+    {
+      "raw": "Drew Estate Herrera Esteli",
+      "title": "Drew Estate Herrera Esteli Toro Especial 5pk",
+      "expect": "Herrera Esteli"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Herrera Esteli Toro Especial 10pk",
+      "expect": "Herrera Esteli"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Acid Liquid 5pk",
+      "expect": "Drew Estate"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Factory Smokes Sweet Robusto",
+      "expect": "Drew Estate"
+    },
+    {
+      "raw": "Drew Estate",
+      "title": "Drew Estate Deadwood Fat Bottom Betty",
+      "expect": "Drew Estate"
+    },
+    {
+      "raw": "Espinosa",
+      "title": "Espinosa Crema Robusto",
+      "expect": "Espinosa"
+    },
+    {
+      "raw": "601",
+      "title": "Espinosa 601 Blue Label Maduro Robusto",
+      "expect": "Espinosa"
+    },
+    {
+      "raw": "Murcielago",
+      "title": "Espinosa Murcielago Robusto",
+      "expect": "Espinosa"
+    },
+    {
+      "raw": "Aganorsa Leaf",
+      "title": "Aganorsa Leaf New Cub Corojo",
+      "expect": "Aganorsa Leaf"
+    },
+    {
+      "raw": "JFR",
+      "title": "JFR Lunatic Habano Lunatic El Chiquito",
+      "expect": "JFR"
+    },
+    {
+      "raw": "jfr",
+      "title": "JFR Lunatic Maduro Short Titan 5pk",
+      "expect": "JFR"
+    },
+    {
+      "raw": "Foundation Cigar Co.",
+      "title": "Foundation Cigar Co. The Tabernacle Broadleaf Maduro Corona",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "Charter Oak",
+      "title": "Foundation Cigar Co. Charter Oak Habano Grande 5pk",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "The Upsetters",
+      "title": "Foundation Cigar Co. The Upsetters SKA 5pk",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "The Tabernacle",
+      "title": "Foundation Cigar Co. The Tabernacle Hav. Seed CT #142 Toro",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "The Wise Man",
+      "title": "Foundation The Wise Man Maduro Robusto 5pk",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "Foundation",
+      "title": "Foundation The Wise Man Corojo Robusto",
+      "expect": "Foundation Cigar Co."
+    },
+    {
+      "raw": "Caldwell",
+      "title": "Caldwell Blind Man's Bluff Connecticut",
+      "expect": "Caldwell"
+    },
+    {
+      "raw": "Caldwell Lost & Found",
+      "title": "Caldwell Lost & Found Blue Collar Toro Connecticut",
+      "expect": "Caldwell"
+    },
+    {
+      "raw": "Oscar",
+      "title": "Oscar Leaf by Oscar Connecticut Toro 10pk",
+      "expect": "Oscar Valladares"
+    },
+    {
+      "raw": "Oscar Valladares",
+      "title": "Oscar Valladares McFly Natural",
+      "expect": "Oscar Valladares"
+    },
+    {
+      "raw": "El Viejo Continente",
+      "title": "El Viejo Continente Mare Nostrum",
+      "expect": "El Viejo Continente"
+    },
+    {
+      "raw": "El Viejo",
+      "title": "El Viejo Continente The Circus",
+      "expect": "El Viejo Continente"
+    },
+    {
+      "raw": "Emilio Cigars",
+      "title": "Emilio Cigars Papa Joe 5x50 10pk",
+      "expect": "Emilio Cigars"
+    },
+    {
+      "raw": "Emilio",
+      "title": "Emilio Cigars Suave",
+      "expect": "Emilio Cigars"
+    },
+    {
+      "raw": "LOFB",
+      "title": "LOFB Serie L Corona",
+      "expect": "League of Fat Bastards"
+    },
+    {
+      "raw": "AJ Fernandez",
+      "title": "AJ Fernandez New World Oscuro",
+      "expect": "AJ Fernandez"
+    },
+    {
+      "raw": "Viva La Vida",
+      "title": "AJ Fernandez Viva La Vida Toro 10pk",
+      "expect": "AJ Fernandez"
+    },
+    {
+      "raw": "My Father",
+      "title": "My Father La Gran Oferta",
+      "expect": "My Father"
+    },
+    {
+      "raw": "Don Pepin",
+      "title": "My Father Don Pepin Vintage Edition",
+      "expect": "My Father"
+    },
+    {
+      "raw": "Preemption Cigar Co.",
+      "title": "Dime Bank Robusto Larga",
+      "expect": "Preemption Cigar Co."
+    },
+    {
+      "raw": "Dime Bank",
+      "title": "Dime Bank Robusto Larga",
+      "expect": "Preemption Cigar Co."
+    },
+    {
+      "raw": "Hoyo de Monterrey",
+      "title": "Hoyo de Monterrey Excalibur",
+      "expect": "Hoyo de Monterrey"
+    },
+    {
+      "raw": "Toscanello",
+      "title": "Toscanello Aroma Limoncello (Pack/5)",
+      "expect": "Toscano"
+    },
+    {
+      "raw": "OZ Family Cigars",
+      "title": "OZ Family Cigars Maracana Toro 5pk",
+      "expect": "OZ Family Cigars"
+    },
+    {
+      "raw": "ozgener family cigars",
+      "title": "OZ Family Cigars Karatoba Gordo 5pk",
+      "expect": "OZ Family Cigars"
+    },
+    {
+      "raw": "Black Label Trading Co.",
+      "title": "Black Label Trading Co. Royalty Robusto",
+      "expect": "Black Label Trading Co."
+    },
+    {
+      "raw": "Black Works Studio",
+      "title": "Black Works Studio Killer Bee Petite Corona",
+      "expect": "Black Label Trading Co."
+    }
+  ],
+  "_antiMerge": [
+    "Montecristo",
+    "Montesino",
+    "La Aurora",
+    "La Aroma de Cuba",
+    "Black Swan",
+    "Havana Q",
+    "Diamond Crown",
+    "Brick House",
+    "Perla del Mar",
+    "Florida Man",
+    "Angelenos",
+    "Cain",
+    "Nub",
+    "Oliva",
+    "Luciano",
+    "Ace Prime Cigars"
+  ]
+}

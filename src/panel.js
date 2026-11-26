@@ -84,6 +84,29 @@ for (const brand of state.ignoredBrands) {
 }
 state.ignoredBrands = [];
 
+// A purge is stored as the canonical display name, so a name this version
+// resolves differently would leave the purge inert and the brand visible again.
+// Rename what is stored, then dedupe, because two old spellings can now be one
+// house.
+//
+// A name this version does not know is kept, not dropped: a purge saved for a
+// brand that is not on today's page must still apply when that brand appears
+// later, and the directory is the only source of truth for which labels exist.
+const renamedBrands = [];
+for (const brand of state.purgedBrands) {
+  // A hand-edited or older value may carry stray whitespace; trim before the
+  // lookup so the rename still applies. Non-strings are dropped, because a
+  // purge is compared against a display name.
+  if (typeof brand !== 'string') continue;
+  const stored = brand.trim();
+  if (!stored) continue;
+  // Own properties only: a purged brand called "constructor" must not pick up
+  // Object.prototype.
+  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored) ? BRAND_RENAMES[stored] : stored;
+  if (renamedBrands.indexOf(renamed) === -1) renamedBrands.push(renamed);
+}
+state.purgedBrands = renamedBrands;
+
 // Stored SKU keys are normalised, because filtering compares them against
 // normalised row values. A key saved by an earlier version may still carry the
 // -QARR suffix or an underscore prefix.
@@ -213,17 +236,21 @@ function roundRangeValue(value, step, direction) {
 // then the row's own title as a last resort — a sale can stock a product the
 // catalog does not list (K5-RP47048 on /cp-swanky-soiree-redux is one), and its
 // title still names the house. "Unknown" now means no source named any brand.
+//
+// The title is passed with the brand because some marcas only exist there: the
+// site files every Undercrown and Tabak Especial product under Drew Estate, and
+// the product title is the only evidence of the marque.
 function brandOf(entry) {
   if (entry.brand !== undefined) return entry.brand;
   const resolved = enrichment
     ? enrichment.resolve(entry.data)
     : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
 
-  let canonical = resolved.brand ? brandIndex.resolve(resolved.brand) : 'Unknown';
-  if (canonical === 'Unknown') {
-    const fromTitle = brandFromTitle(entry.data.name);
-    if (fromTitle) canonical = fromTitle;
-  }
+  const title = entry.data && entry.data.name ? entry.data.name : '';
+  let canonical = resolved.brand ? brandIndex.resolve(resolved.brand, title) : brandIndex.resolveTitle(title);
+  // "Unknown" is the sort sentinel and an honest label: it must be returned
+  // when no source names a brand, never an empty string.
+  if (!canonical) canonical = 'Unknown';
 
   entry.resolved = resolved;
   entry.brand = canonical;
@@ -231,38 +258,18 @@ function brandOf(entry) {
   return canonical;
 }
 
-// The brand a product title names, if the directory recognises one. Longest first
-// so "Rocky Patel" wins over a shorter brand contained in it.
-function brandFromTitle(name) {
-  const key = brandKey(name);
-  if (!key) return '';
-  const names = brandIndex.names().slice().sort((a, b) => b.length - a.length);
-  for (const candidate of names) {
-    const candidateKey = brandKey(candidate);
-    if (candidateKey.length < 4) continue;
-    if (key.indexOf(candidateKey) === -1) continue;
-    return brandIndex.resolve(candidate);
-  }
-  return '';
-}
-
 // Every brand a row carries, primary first. A mixed pack lists more than one, and
 // that is the only reason brand hiding needs the full list.
+//
+// The marque's own house is excluded: an Undercrown row belongs to Undercrown,
+// not also to Drew Estate, or hiding Undercrown could never hide anything. Only
+// a genuine second house named in the title ("Nub & Cain") adds an entry.
 function brandsOf(entry) {
   if (entry.brands !== undefined) return entry.brands;
   const primary = brandOf(entry);
-  const brands = [primary];
   const title = String(entry.data.name || '');
-  if (title && primary !== 'Unknown') {
-    const key = brandKey(title);
-    for (const name of brandIndex.names()) {
-      if (brands.indexOf(name) !== -1) continue;
-      const nameKey = brandKey(name);
-      if (nameKey.length < 4) continue;
-      if (key.indexOf(nameKey) === -1) continue;
-      brands.push(name);
-    }
-  }
+  const brands = [primary];
+  for (const name of brandIndex.brandsInTitle(title, primary)) brands.push(name);
   entry.brands = brands;
   return brands;
 }
@@ -299,6 +306,10 @@ function refreshResolvedBrands() {
     delete entry.line;
     delete entry.lineName;
   }
+  // A preview and a measured brand ratio are both keyed by canonical name, so a
+  // resolver change orphans them. Dropping them re-derives both from the rows.
+  previewBrand = null;
+  brandPriceProbe.prices.clear();
 }
 
 // --- filtering --------------------------------------------------------------

@@ -366,6 +366,15 @@ Tests live in `tests/unit/` and run with Node's built-in runner
   the directory itself gives the parent brand (`/brands/acid/` → `Acid`, which
   maps to `Drew Estate` only if the user's alias list says so).
 
+  Later note (v4.0.0): folding grew back into four named tables —
+  `BRAND_FOLD`, `MARCA_BY_TITLE`, `BRAND_CANONICAL`, `BRAND_RENAMES` — because
+  the site tags product lines as brands and some marcas exist only in a product
+  title. `BrandIndex.resolve(rawBrand, title)` therefore takes the product title
+  as a second argument, and `BrandIndex.resolveTitle(title)` covers a row no
+  source branded. `src/model/brand.js` and `README.md` are the current
+  authority; the reasoning in this step still holds (fold only where a decision
+  is declared, and never guess a parent from a name).
+
 Done when: a test asserts all 391 directory brands resolve to themselves; the
 alias list resolves each alias to its parent; and no unresolved brand silently
 falls back to `Unknown` without appearing in a counter the panel can display.

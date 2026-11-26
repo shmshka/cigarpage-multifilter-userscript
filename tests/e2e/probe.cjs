@@ -265,8 +265,9 @@ async function main() {
       if (setup.ok) {
         await client.sleep(12000);
         // Compare against the panel's own brand grouping, not the raw
-        // data-product-brand: aliases fold Acid and Liga Privada into Drew Estate,
-        // so the raw attribute under-reports the rows one brand actually owns.
+        // data-product-brand: a fold (Acid into Drew Estate) and a title marque
+        // (Undercrown out of Drew Estate) both mean the raw attribute disagrees
+        // with the label the panel files a row under.
         const applied = asJson(await client.evalJS(`(function(){
           var brand = ${JSON.stringify(setup.brand || '')};
           var labelNode = Array.prototype.filter.call(
