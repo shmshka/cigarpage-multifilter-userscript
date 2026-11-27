@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.0.1
+// @version      4.1.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -190,12 +190,34 @@ function normalizeSku(value) {
     .trim();
 }
 
+// The character offset at which a leading brand name ends.
+//
+// The brand list lives in src/model/brand.js, which loads after this file, so the
+// lookup happens at call time through the index the panel already builds. When no
+// index exists the guard is simply inactive: a missing brand list must not break
+// line naming, only make it less careful.
+function brandSpanFor(text) {
+  try {
+    const index = typeof brandIndex !== 'undefined' ? brandIndex : null;
+    return index && typeof index.leadingBrandSpan === 'function' ? index.leadingBrandSpan(text) : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 // Vitola names, the "size category" that follows a product line in a title.
 //
 // A line purge has to be exact: hiding the line of "Montecristo No. 3" must hide
 // "Montecristo Robusto" but not "Montecristo Nicaragua by AJ Fernandez Robusto".
 // That only works if the line is the text before the vitola and the vitola is
-// recognised from a real vocabulary rather than guessed from capitalisation.
+// recognised from a stated vocabulary rather than guessed from capitalisation.
+//
+// The vocabulary is STATED, not inferred. A size-band derivation over the live
+// catalogue was measured and cannot separate the two families: the inch spread of
+// a wrapper ("maduro" 0.87) overlaps a real vitola's ("corona" 0.81), because the
+// storefront sells every wrapper in every size. So membership is a recorded
+// decision, and the catalogue is used to CHECK it (see panel.test.cjs), never to
+// propose it.
 //
 // Only words that are a whole vitola on their own belong here. Modifiers such as
 // "Gran", "Double" or "Short" are not sizes by themselves — "Gran Habano" is a
@@ -248,7 +270,58 @@ const VITOLA_WORDS = [
   'armadas',
   'gigantor',
   'salamone',
+  // Shapes the catalogue sells under their own name, confirmed against SKU size
+  // codes rather than guessed: "pig" is 4.2"x60 (Under 5 / Flying Pig),
+  // "mandible" 4.5"x60 (Asylum Insidious), "bully" 5"x50 (Drew Estate),
+  // "gordito" 5.4"x60, "matador" 6.5"x56.
+  'pig',
+  'mandible',
+  'bully',
+  'gordito',
+  'matador',
+  'chubb',
 ];
+
+// Wrapper, shade and priming words. These describe the leaf, not the size, and
+// they are never evidence that a word is a vitola. They are listed so the test
+// over the catalogue can assert that nothing here is ever treated as a size.
+const WRAPPER_WORDS = [
+  'maduro',
+  'natural',
+  'connecticut',
+  'habano',
+  'hab',
+  'hab.',
+  'mad',
+  'nat',
+  'nat.',
+  'oscuro',
+  'sumatra',
+  'cameroon',
+  'broadleaf',
+  'corojo',
+  'criollo',
+  'colorado',
+  'rosado',
+  'shade',
+  'grown',
+  'sungrown',
+  'sun',
+  'negro',
+  'claro',
+  'candela',
+  'ecuador',
+];
+
+// Size names that are not English vitola words, recorded as facts because no rule
+// can derive one from two observations.
+//
+// "Celebramos" is the case that prompted this: Cohiba Black ships it as
+// K5-CGK5549, i.e. 5.5" x 49 — the same band as the Cohiba Corona beside it.
+// Each entry names the size the catalogue gives it, so a reviewer can check it.
+const VITOLA_ALIASES = {
+  celebramos: { size: '5.5x49', evidence: 'Cohiba Black Celebramos 5pk, SKU K5-CGK5549' },
+};
 
 // A multi-word vitola is matched before its parts, so "Double Corona" does not
 // leave a dangling "Double". These also rescue the modifier-only words.
@@ -312,8 +385,21 @@ function stripNameDecorations(text) {
 }
 
 // Where the vitola starts in a cleaned name, or -1 when none is recognised.
-function vitolaIndex(text) {
-  const lower = String(text || '').toLowerCase();
+//
+// `options.avoidBrandWords` refuses a match that lands inside a leading brand name,
+// which is how a house called "El Titan de Bronze" stops producing a line called
+// "El". The brand list is supplied by the caller (see lineNameFor) because this
+// file must not depend on src/model/brand.js.
+function vitolaIndex(text, options) {
+  const opts = options || {};
+  // A hyphen between two letters joins one size name and must not split it:
+  // "Double-Robusto" is the phrase "Double Robusto", and reading it as
+  // "Double" + "Robusto" left the line ending in a dangling modifier. Matching
+  // happens with hyphens normalised to spaces; the substitution is character for
+  // character, so an index here is an index in the original string.
+  const lower = String(text || '')
+    .toLowerCase()
+    .replace(/([a-z])-([a-z])/g, '$1 $2');
   let best = -1;
 
   const consider = match => {
@@ -324,25 +410,45 @@ function vitolaIndex(text) {
     if (best === -1 || index < best) best = index;
   };
 
+  // A word inside a leading brand name is not a size.
+  const insideBrand = index => {
+    if (!opts.avoidBrandWords) return false;
+    const span =
+      typeof opts.avoidBrandWords === 'number' ? opts.avoidBrandWords : brandSpanFor(text);
+    return span > 0 && index < span;
+  };
+
   for (const phrase of VITOLA_PHRASES) {
     const pattern = new RegExp(
       '(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])',
       'i'
     );
-    consider(pattern.exec(lower));
+    const match = pattern.exec(lower);
+    if (match && !insideBrand(match.index)) consider(match);
   }
 
   for (const word of VITOLA_WORDS) {
     const pattern = new RegExp('(?:^|[\\s\\-/(])' + word + '(?:$|[\\s\\-/,)])', 'i');
-    consider(pattern.exec(lower));
+    const match = pattern.exec(lower);
+    if (match && !insideBrand(match.index)) consider(match);
+  }
+
+  // A recorded bespoke size name. Same word-boundary treatment as a vitola word,
+  // because that is exactly what it is: the storefront's own label for a size.
+  for (const alias of Object.keys(VITOLA_ALIASES)) {
+    const pattern = new RegExp('(?:^|[\\s\\-/(])' + alias + '(?:$|[\\s\\-/,)])', 'i');
+    const match = pattern.exec(lower);
+    if (match && !insideBrand(match.index)) consider(match);
   }
 
   // Cuban numbering ("No. 3", "No 2") is itself a size designation.
-  consider(/(?:^|[\s\-/(])no\.?\s*\d+(?=$|[\s\-/,)])/i.exec(lower));
+  const numbered = /(?:^|[\s\-/(])no\.?\s*\d+(?=$|[\s\-/,)])/i.exec(lower);
+  if (numbered && !insideBrand(numbered.index)) consider(numbered);
 
   // Three-digit vitola codes ("Nub 460", "Flathead 660"). Four-digit years in a
   // line name ("Vintage 1990") are deliberately not treated as sizes.
-  consider(/(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower));
+  const code = /(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower);
+  if (code && !insideBrand(code.index)) consider(code);
 
   return best;
 }
@@ -351,6 +457,12 @@ function vitolaIndex(text) {
 //
 // Returns '' when the title names no recognisable vitola, because a line purge
 // built on a guess would hide products the user never pointed at.
+//
+// A vitola word inside a house's own name is not a size: "El Titan de Bronze"
+// contains "titan", "Room 101" contains "room". Cutting there produced a line
+// called "El" and a button offering to hide every El Titan de Bronze cigar as
+// "El". The guard is a fact rather than a heuristic — the word is one the brand
+// directory uses — so it needs no brand detection in the title.
 function lineNameFor(rawName) {
   const cleaned = stripNameDecorations(
     String(rawName == null ? '' : rawName)
@@ -358,7 +470,7 @@ function lineNameFor(rawName) {
       .trim()
   );
   if (!cleaned) return '';
-  const index = vitolaIndex(cleaned);
+  const index = vitolaIndex(cleaned, { avoidBrandWords: true });
   if (index <= 0) return '';
   return cleaned
     .slice(0, index)
@@ -1245,6 +1357,40 @@ function createBrandIndex(entries) {
     return marcaForTitle(title, best.house) || best.name;
   }
 
+  // The character offset at which a leading brand name ends, or 0 when the text
+  // does not begin with one.
+  //
+  // A vitola word inside a house's own name is not a size — "El Titan de Bronze"
+  // contains "titan", "Room 101" contains "room" — so a line purge must not cut
+  // there. This answers only "how many characters does the leading brand occupy",
+  // which is all the caller needs: a wrong label with the right span is harmless,
+  // because nothing downstream depends on which house was named.
+  //
+  // The word lists are facts from the directory, not a guess from the title.
+  function leadingBrandSpan(text) {
+    const cleaned = String(text == null ? '' : text).trim();
+    const key = brandKey(cleaned);
+    if (!key) return 0;
+    const candidates = canonicalIndex.slice().sort((a, b) => b.key.length - a.key.length);
+    for (const entry of candidates) {
+      if (key === entry.key) return cleaned.length;
+      if (key.startsWith(entry.key + ' ')) {
+        // Map the key prefix back to a character offset by consuming the same
+        // words in order, so a punctuation-only difference cannot land mid-word.
+        const words = cleaned.split(/\s+/);
+        let accumulated = '';
+        for (let i = 0; i < words.length; i++) {
+          accumulated = brandKey(words.slice(0, i + 1).join(' '));
+          if (accumulated === entry.key) {
+            return words.slice(0, i + 1).join(' ').length;
+          }
+        }
+        return 0;
+      }
+    }
+    return 0;
+  }
+
   // The other houses a title names, for the mixed-pack rule. This is the only
   // place the rule matters: hiding a brand must not hide a bundle that merely
   // contains it.
@@ -1290,6 +1436,7 @@ function createBrandIndex(entries) {
     names: () => canonicalNames.slice(),
     resolve,
     resolveTitle,
+    leadingBrandSpan,
     brandsInTitle,
     // Directory membership only. A fold target the directory does not publish
     // (Undercrown, Cigar Page) is a valid label but not a directory brand.

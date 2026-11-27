@@ -54,6 +54,11 @@ const EXPORTS = [
   'lineKey',
   'stripNameDecorations',
   'vitolaIndex',
+  'VITOLA_WORDS',
+  'VITOLA_PHRASES',
+  'VITOLA_ALIASES',
+  'WRAPPER_WORDS',
+  'brandSpanFor',
 ];
 
 function loadModel(globals) {

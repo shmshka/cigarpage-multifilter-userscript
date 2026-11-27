@@ -636,6 +636,40 @@ function createBrandIndex(entries) {
     return marcaForTitle(title, best.house) || best.name;
   }
 
+  // The character offset at which a leading brand name ends, or 0 when the text
+  // does not begin with one.
+  //
+  // A vitola word inside a house's own name is not a size — "El Titan de Bronze"
+  // contains "titan", "Room 101" contains "room" — so a line purge must not cut
+  // there. This answers only "how many characters does the leading brand occupy",
+  // which is all the caller needs: a wrong label with the right span is harmless,
+  // because nothing downstream depends on which house was named.
+  //
+  // The word lists are facts from the directory, not a guess from the title.
+  function leadingBrandSpan(text) {
+    const cleaned = String(text == null ? '' : text).trim();
+    const key = brandKey(cleaned);
+    if (!key) return 0;
+    const candidates = canonicalIndex.slice().sort((a, b) => b.key.length - a.key.length);
+    for (const entry of candidates) {
+      if (key === entry.key) return cleaned.length;
+      if (key.startsWith(entry.key + ' ')) {
+        // Map the key prefix back to a character offset by consuming the same
+        // words in order, so a punctuation-only difference cannot land mid-word.
+        const words = cleaned.split(/\s+/);
+        let accumulated = '';
+        for (let i = 0; i < words.length; i++) {
+          accumulated = brandKey(words.slice(0, i + 1).join(' '));
+          if (accumulated === entry.key) {
+            return words.slice(0, i + 1).join(' ').length;
+          }
+        }
+        return 0;
+      }
+    }
+    return 0;
+  }
+
   // The other houses a title names, for the mixed-pack rule. This is the only
   // place the rule matters: hiding a brand must not hide a bundle that merely
   // contains it.
@@ -681,6 +715,7 @@ function createBrandIndex(entries) {
     names: () => canonicalNames.slice(),
     resolve,
     resolveTitle,
+    leadingBrandSpan,
     brandsInTitle,
     // Directory membership only. A fold target the directory does not publish
     // (Undercrown, Cigar Page) is a valid label but not a directory brand.

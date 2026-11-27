@@ -7,13 +7,14 @@
 // files. Linting the concatenation has the same rules, one static globals list,
 // and no maintenance when a file is added.
 //
-// The three functions allowed below are deliberately test-only: they are pure
-// arithmetic that the unit suite pins down, and they have had no production
-// caller since the rebuild. They are listed by name so a *new* unused function
-// still fails.
+// The symbols allowed below are deliberately test-only: `tierUnitPrice`,
+// `perStickPrice` and `cartProbeIsTrustworthy` are pure arithmetic the unit suite
+// pins down, and `WRAPPER_WORDS` is a vocabulary the vitola test asserts against.
+// None has a production caller. They are listed by name so a *new* unused
+// function still fails.
 import globals from 'globals';
 
-const TEST_ONLY = ['tierUnitPrice', 'perStickPrice', 'cartProbeIsTrustworthy'];
+const TEST_ONLY = ['tierUnitPrice', 'perStickPrice', 'cartProbeIsTrustworthy', 'WRAPPER_WORDS'];
 
 export default [
   {
@@ -25,18 +26,24 @@ export default [
       globals: Object.assign({}, globals.browser),
     },
     rules: {
-      'no-unused-vars': ['error', {
-        argsIgnorePattern: '^_',
-        caughtErrorsIgnorePattern: '^_',
-        varsIgnorePattern: '^(' + TEST_ONLY.join('|') + ')$',
-      }],
+      'no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          varsIgnorePattern: '^(' + TEST_ONLY.join('|') + ')$',
+        },
+      ],
       'no-undef': 'error',
       // A userscript cannot rely on module scope, and an accidental ESM import
       // would make the file unloadable by every manager.
-      'no-restricted-syntax': ['error', {
-        selector: 'ImportDeclaration',
-        message: 'the shipped file must stay a classic script',
-      }],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ImportDeclaration',
+          message: 'the shipped file must stay a classic script',
+        },
+      ],
     },
   },
   {

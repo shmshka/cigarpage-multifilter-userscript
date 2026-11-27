@@ -61,6 +61,15 @@ test('the built file carries the source version', () => {
   assert.strictEqual(built, source, 'run `node scripts/build.mjs` after changing the version');
 });
 
+test('package.json carries the same version as the userscript', () => {
+  // Two places now name a version. They drifted once already: the header moved to
+  // 4.1.0 while package.json still said 4.0.1, and nothing noticed because each
+  // was only ever read by its own consumer.
+  const source = headerVersion(read('src/header.js'));
+  const pkg = JSON.parse(read('package.json'));
+  assert.strictEqual(pkg.version, source, 'package.json version must match src/header.js');
+});
+
 test('the built file starts with the userscript metadata block', () => {
   const built = read('cigarpage-filter.user.js');
   assert.ok(

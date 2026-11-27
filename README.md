@@ -70,7 +70,10 @@ product name in the way:
 **Hide This Line** is exact. A line is the name before its size qualifier, so
 hiding the line of "Montecristo No. 3 (5.5"x44) - 5 Cigars" hides "Montecristo
 Robusto" but leaves "Montecristo Nicaragua by AJ Fernandez Robusto" visible,
-because that product's line is named differently. When a title has no
+because that product's line is named differently. Wrapper and shade words stay
+part of the line — hiding "Oliva Serie V Maduro Robusto" hides the Maduro line and
+not the Connecticut one — and a size inside a house's own name is not a size, so
+hiding a line never cuts "El Titan de Bronze" down to "El". When a title has no
 recognisable size qualifier, no line is offered rather than guessing.
 
 Everything hidden is listed on the **Purged** tab, grouped into hidden brands,
@@ -187,6 +190,26 @@ which Safari rejects outside a user gesture.
   cutting at the first recognised size qualifier ("Robusto", "Toro", "No. 3", a
   three-digit vitola code). A title with no recognised qualifier yields no line,
   because a guessed line would hide products the user never pointed at.
+
+  The vitola vocabulary is **stated, not inferred**. A derivation from the live
+  catalogue was measured and cannot separate the two families — the size spread of
+  a wrapper (`maduro`, 0.87) overlaps a real vitola's (`corona`, 0.81) — because
+  the storefront sells every wrapper in every size. Wrapper, shade and priming
+  words (`WRAPPER_WORDS`) are therefore listed separately and are never treated as
+  sizes, and a test over a committed catalogue snapshot asserts that no wrapper
+  ever becomes one.
+
+  Two things a vitola list alone gets wrong, both fixed here:
+
+  - a size word inside a house's own name is not a size. "El Titan de Bronze"
+    contains "titan" and "Room 101" contains "room", so a purge must not cut
+    there; the guard is a fact from the brand directory rather than a guess.
+  - a hyphen between two words joins one size name. "Double-Robusto" and
+    "Double Robusto" are the same vitola and must resolve to the same line.
+
+  Sizes the storefront invents ("Celebramos") cannot be derived from two
+  observations, so each is recorded in `VITOLA_ALIASES` with the SKU size it was
+  seen at, and a test checks the record and the line it produces.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
   storefront calls. A price is only ever displayed after it has been measured.
@@ -235,6 +258,7 @@ node tests/e2e/fixtures.cjs   # DOM parsers against captured fixtures
 node tests/e2e/live.cjs       # the three real layouts
 node tests/e2e/probe.cjs      # real cart-price measurement and cleanup
 node tests/site/probe.cjs     # re-capture fixtures after a site change
+node tests/site/capture-variant-sizes.cjs   # refresh the vitola vocabulary snapshot
 ```
 
 The unit suite runs in about 250 ms and covers more than the model layer. The
@@ -249,6 +273,7 @@ without a network or a browser:
 | `panel.test.cjs` | the hide rule, brand-price inference, measurement quantity, saved-state migration, the Safari clipboard path |
 | `load.test.cjs` | pager URL construction, the network pagination block, the fill report |
 | `targets.test.cjs` | which live sale page a suite may choose |
+| `vitola.test.cjs` | the size vocabulary, against a committed catalogue snapshot |
 | `build.test.cjs` | the shipped file is exactly the concatenation of `src/` and evaluates |
 | `release.test.cjs` | a `src/` change carries a version bump |
 
@@ -264,6 +289,7 @@ Source layout:
 | `tests/unit/fixtures/` | Real HTML captured from the live site |
 | `tests/unit/fixtures/brand-cases.json` | Every raw brand spelling and the label it must resolve to |
 | `tests/unit/fixtures/brand-directory.json` | Snapshot of the 391-entry `/brands.html` directory |
+| `tests/unit/fixtures/variant-sizes.txt` | Catalogue variant labels with their SKU size codes, for the vitola tests |
 
 `brand-cases.json` is the contract for brand identity: it holds every distinct
 raw brand string the storefront and catalogue have emitted, with a title and the
