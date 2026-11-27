@@ -425,6 +425,89 @@ test('Safari takes the synchronous copy path, other engines prefer the async API
   assert.strictEqual(chrome.execCommand, 0, 'Chrome does not fall back needlessly');
 });
 
+// --- product lines ----------------------------------------------------------
+//
+// A line is the storefront's own name for the product family, not a string parsed
+// out of a row title. The title carries size and packaging, and stripping those
+// back is what produced wrong lines ("La Aurora" for "La Aurora 107 Nicaragua").
+
+function fakeEnrichment(bySku) {
+  return {
+    productNameForSku: sku => bySku[String(sku || '').trim()] || '',
+  };
+}
+
+test('a line comes from the catalogue family when the pack is known', async () => {
+  const api = await loadSources({ expose: ['lineOf', 'lineNameFor'] });
+  api.setEnrichment(
+    fakeEnrichment({
+      'K5-OLN4546': 'Oliva Serie V Melanio',
+      'KB-ALP6062-20-B': 'Alec Bradley Prensado Double T',
+    })
+  );
+
+  const entry = {
+    data: {
+      layout: 'deal-list',
+      sku: 'K5-OLN4546',
+      name: 'Oliva Serie V Melanio Natural No. 4 5pk',
+    },
+  };
+  assert.strictEqual(api.lineOf(entry), 'oliva serie v melanio');
+  assert.strictEqual(entry.lineName, 'Oliva Serie V Melanio');
+});
+
+test('a reviewed family name is folded to its line', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  api.setEnrichment(fakeEnrichment({ 'KB-LP94032-50': 'Rocky Patel The Edge Habano' }));
+
+  const entry = {
+    data: {
+      layout: 'deal-list',
+      sku: 'KB-LP94032-50',
+      name: 'Rocky Patel The Edge Habano Robusto',
+    },
+  };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, 'Rocky Patel The Edge');
+});
+
+test('a category card is its own family, so it has a line', async () => {
+  // A category card is a parent product with no pack chosen. Previously it could
+  // never offer a line, because its title carries no size to cut at.
+  const api = await loadSources({ expose: ['lineOf'] });
+  const entry = { data: { layout: 'category', sku: null, name: 'Oliva Serie V Melanio' } };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, 'Oliva Serie V Melanio');
+  assert.strictEqual(entry.line, 'oliva serie v melanio');
+});
+
+test('a pack the catalogue does not know falls back to reading the title', async () => {
+  const api = await loadSources({ expose: ['lineOf', 'lineNameFor'] });
+  api.setEnrichment(fakeEnrichment({}));
+  const entry = { data: { layout: 'deal-list', sku: 'UNKNOWN-SKU', name: 'Montecristo Robusto' } };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, api.lineNameFor('Montecristo Robusto'));
+});
+
+test('a line is resolved once and cached on the entry', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  let calls = 0;
+  api.setEnrichment({
+    productNameForSku: () => {
+      calls++;
+      return 'Gurkha Ghost';
+    },
+  });
+  const entry = {
+    data: { layout: 'deal-list', sku: 'KB-1', name: 'Gurkha Ghost Connecticut Robusto' },
+  };
+  api.lineOf(entry);
+  api.lineOf(entry);
+  api.lineOf(entry);
+  assert.strictEqual(calls, 1, 'the catalogue is consulted once per row');
+});
+
 // --- state migration --------------------------------------------------------
 //
 // A purge is stored as a display name, so a rename silently un-hides a brand if

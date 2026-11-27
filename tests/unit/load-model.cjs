@@ -51,6 +51,8 @@ const EXPORTS = [
   'compareProductEntries',
   'normalizeSku',
   'lineNameFor',
+  'lineForParentName',
+  'LINE_OVERRIDES',
   'lineKey',
   'stripNameDecorations',
   'vitolaIndex',

@@ -93,11 +93,27 @@ function createEnrichmentIndex() {
     return productsById.get(String(productId)) || null;
   }
 
+  // The parent product a pack SKU belongs to, or null.
+  //
+  // The parent's `name` is the storefront's own title for the product family —
+  // "Oliva Serie V Melanio" — which is what a shopper calls the line. A row's own
+  // title carries the size and packaging on top of it, so the family name is the
+  // better authority when the catalogue knows the pack.
+  function productNameForSku(sku) {
+    const key = normalizeSku(sku);
+    if (!key) return '';
+    const variant = variantsBySku.get(key);
+    if (variant && variant.name) return variant.name;
+    const product = productsBySku.get(key);
+    return product && product.name ? product.name : '';
+  }
+
   return {
     addHit,
     resolve,
     variantsFor,
     productFor,
+    productNameForSku,
     get size() {
       return productsById.size;
     },

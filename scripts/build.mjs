@@ -34,6 +34,7 @@ export const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-
 export const FILES = [
   'src/model/parse.js',
   'src/model/brand.js',
+  'src/model/lines.js',
   'src/model/price.js',
   'src/model/sort.js',
   'src/model/index.js',

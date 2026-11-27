@@ -504,6 +504,13 @@ function feedRowFor(groupEntry) {
   );
   if (!template) return null;
   const row = template.cloneNode(true);
+  // The template carries the panel's verdicts for its own product. A backfilled
+  // row is a different cigar, so inheriting them left it marked with the
+  // template's line — and a purge of that line then looked like it had missed it.
+  row.removeAttribute('data-cp-line');
+  row.removeAttribute('data-cp-brand');
+  row.removeAttribute('data-cp-hidden');
+  row.classList.remove('cp-row-hidden', 'cp-row-pending');
 
   const productId = String(groupEntry.productId || '');
   const sku = String(groupEntry.sku || '');

@@ -335,12 +335,39 @@ function skuOf(entry) {
 }
 
 // The line a product belongs to, resolved once and cached like its brand.
+//
+// The line is the storefront's own name for the product family — the title of the
+// product page, "Oliva Serie V Melanio" — because that is what a shopper calls the
+// line. Reading it out of a row's title instead is what produced the previous
+// errors: the title carries size and packaging on top, and stripping those back
+// dropped or mangled parts of the name ("La Aurora" for "La Aurora 107 Nicaragua",
+// "Perdomo Lot" for "Perdomo Lot 23", "JCN Diamond Crown" for "Diamond Crown").
+//
+// The family name comes from the catalogue index when the pack is known. A
+// category card is itself a product family, so its own name is the answer. Only
+// when neither is available does it fall back to reading the title, which is what
+// a sale advertises for a product the catalogue does not list.
 function lineOf(entry) {
   if (entry.line !== undefined) return entry.line;
-  const name = entry.data && entry.data.name ? entry.data.name : '';
-  entry.lineName = lineNameFor(name);
-  entry.line = entry.lineName ? lineKey(entry.lineName) : '';
+  const row = entry.data || {};
+  const name = row.name ? String(row.name) : '';
+  const parent = parentNameOf(entry);
+  const lineName = parent ? lineForParentName(parent) : lineNameFor(name);
+  entry.lineName = lineName;
+  entry.line = lineName ? lineKey(lineName) : '';
   return entry.line;
+}
+
+// The product family a row belongs to, or '' when neither the catalogue nor the
+// page states one.
+function parentNameOf(entry) {
+  const row = entry.data || {};
+  // A category card is a parent product with no pack chosen, so the card's own
+  // name is the family.
+  if (row.layout === 'category' && row.name) return String(row.name);
+  if (!enrichment || !row.sku) return '';
+  const parent = enrichment.productNameForSku(row.sku);
+  return parent || '';
 }
 
 // A readable label for a purged line, taken from a row on the page when possible.
@@ -466,6 +493,10 @@ function applyFilters() {
     const line = lineOf(entry);
     if (line && target.getAttribute('data-cp-line') !== line) {
       target.setAttribute('data-cp-line', line);
+    } else if (!line && target.hasAttribute('data-cp-line')) {
+      // A row can arrive carrying a line it does not own, so the attribute must be
+      // cleared when this row has none rather than left to describe the old one.
+      target.removeAttribute('data-cp-line');
     }
     // Rows arriving from the site are marked pending by the observer so they
     // never render unfiltered; this pass decides their real state.
