@@ -19,8 +19,10 @@
 // from the controller is what makes the filter set exact; guessing a slug is not.
 function currentSearchParams() {
   try {
-    const controller = window.searchspring && window.searchspring.controller
-      && window.searchspring.controller.search;
+    const controller =
+      window.searchspring &&
+      window.searchspring.controller &&
+      window.searchspring.controller.search;
     const params = controller && controller.params;
     if (!params || !Array.isArray(params.filters)) return null;
     return params.filters
@@ -33,11 +35,19 @@ function currentSearchParams() {
 
 function searchSpringUrl(filters, page, perPage) {
   const query = filters
-    .map(filter => '&filter.' + encodeURIComponent(filter.field) + '=' + encodeURIComponent(filter.value))
+    .map(
+      filter =>
+        '&filter.' + encodeURIComponent(filter.field) + '=' + encodeURIComponent(filter.value)
+    )
     .join('');
-  return 'https://h6158n.a.searchspring.io/api/search/search.json?siteId=h6158n'
-    + '&resultsFormat=native&resultsPerPage=' + (perPage || 100)
-    + '&page=' + page + query;
+  return (
+    'https://h6158n.a.searchspring.io/api/search/search.json?siteId=h6158n' +
+    '&resultsFormat=native&resultsPerPage=' +
+    (perPage || 100) +
+    '&page=' +
+    page +
+    query
+  );
 }
 
 // Where new items belong: the parent of an item already on the page.
@@ -95,9 +105,10 @@ async function appendDealPage(pageNumber) {
   const html = await response.text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
 
-  const selector = adapter.layout === 'deal-list'
-    ? '#grouped-list tr.deals-card'
-    : 'article.card[data-member-price-sku]';
+  const selector =
+    adapter.layout === 'deal-list'
+      ? '#grouped-list tr.deals-card'
+      : 'article.card[data-member-price-sku]';
 
   const container = appendContainerFor();
   const incoming = doc.querySelectorAll(selector);
@@ -117,10 +128,14 @@ function rowKeyOf(node) {
   const product = productNodeIn(node);
   if (!product) return '';
   if (adapter.layout === 'deal-list') {
-    return product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || '';
+    return (
+      product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || ''
+    );
   }
   if (adapter.layout === 'deal-grid') {
-    return product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || '';
+    return (
+      product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || ''
+    );
   }
   return product.getAttribute('data-product-id') || '';
 }
@@ -160,9 +175,10 @@ function appendUniqueRows(container, nodes) {
 // `article.card`, so the adapter hides and sorts it like any other.
 function buildCategoryCard(hit, wrapperTemplate) {
   const wrapper = wrapperTemplate.cloneNode(true);
-  const card = wrapper.matches && wrapper.matches('article.card')
-    ? wrapper
-    : (wrapper.querySelector('article.card') || wrapper);
+  const card =
+    wrapper.matches && wrapper.matches('article.card')
+      ? wrapper
+      : wrapper.querySelector('article.card') || wrapper;
 
   card.setAttribute('data-product-id', String(hit.uid));
   // A clone inherits the template's identity attributes, which would make every
@@ -179,10 +195,14 @@ function buildCategoryCard(hit, wrapperTemplate) {
   // Every nested identity reference follows the new card. Leaving one behind
   // makes the card's own controls act on the template product: the image link
   // opens it, and "Compare" selects it.
-  for (const el of card.querySelectorAll('[data-entity-id]')) el.setAttribute('data-entity-id', String(hit.uid));
-  for (const el of card.querySelectorAll('[data-product-id]')) el.setAttribute('data-product-id', String(hit.uid));
-  for (const el of card.querySelectorAll('[data-live-for]')) el.setAttribute('data-live-for', String(hit.uid));
-  for (const compare of card.querySelectorAll('input[name="products[]"]')) compare.value = String(hit.uid);
+  for (const el of card.querySelectorAll('[data-entity-id]'))
+    el.setAttribute('data-entity-id', String(hit.uid));
+  for (const el of card.querySelectorAll('[data-product-id]'))
+    el.setAttribute('data-product-id', String(hit.uid));
+  for (const el of card.querySelectorAll('[data-live-for]'))
+    el.setAttribute('data-live-for', String(hit.uid));
+  for (const compare of card.querySelectorAll('input[name="products[]"]'))
+    compare.value = String(hit.uid);
   for (const label of card.querySelectorAll('label[for^="compare-"]')) {
     label.setAttribute('for', 'compare-' + hit.uid);
     const input = label.querySelector('input');
@@ -192,10 +212,13 @@ function buildCategoryCard(hit, wrapperTemplate) {
   // The hidden details block belongs to the template product. Category cards
   // publish no trustworthy blend data for another product, so remove it rather
   // than let Details show the wrong cigar.
-  for (const node of card.querySelectorAll('.information-show-details-box, .blend-info')) node.remove();
+  for (const node of card.querySelectorAll('.information-show-details-box, .blend-info'))
+    node.remove();
 
   // One product URL for every link on the card: image, title, and CTA.
-  for (const anchor of card.querySelectorAll('.card-figure__link, .card-title a, .card-actions a, a[data-event-type="product-click"]')) {
+  for (const anchor of card.querySelectorAll(
+    '.card-figure__link, .card-title a, .card-actions a, a[data-event-type="product-click"]'
+  )) {
     if (hit.url) anchor.setAttribute('href', hit.url);
     else anchor.removeAttribute('href');
   }
@@ -311,7 +334,10 @@ function isBlockedPaginationRequest(url, method, init) {
   if (init && init.headers && init.headers[PANEL_REQUEST_HEADER] === '1') return false;
   try {
     const parsed = new URL(url, location.href);
-    const page = parseInt(parsed.searchParams.get('page') || parsed.searchParams.get('p') || '1', 10);
+    const page = parseInt(
+      parsed.searchParams.get('page') || parsed.searchParams.get('p') || '1',
+      10
+    );
     if (!Number.isFinite(page) || page <= 1) return false;
 
     // SearchSpring paginates category listings through search.json.
@@ -386,7 +412,10 @@ function installScrollBlockers(doc) {
   if (!w.__cpScrollBlocked) {
     w.__cpScrollBlocked = { removed: 0 };
 
-    for (const proto of [w.EventTarget && w.EventTarget.prototype, w.Window && w.Window.prototype].filter(Boolean)) {
+    for (const proto of [
+      w.EventTarget && w.EventTarget.prototype,
+      w.Window && w.Window.prototype,
+    ].filter(Boolean)) {
       const original = proto.addEventListener;
       if (!original || original.__cpWrapped) continue;
       const wrapped = function (type, listener, options) {
@@ -399,7 +428,11 @@ function installScrollBlockers(doc) {
         return original.call(this, type, listener, options);
       };
       wrapped.__cpWrapped = true;
-      try { proto.addEventListener = wrapped; } catch (_) { /* frozen prototype */ }
+      try {
+        proto.addEventListener = wrapped;
+      } catch (_) {
+        /* frozen prototype */
+      }
     }
   }
 
@@ -408,14 +441,16 @@ function installScrollBlockers(doc) {
     style.id = 'cigarpage-filter-no-scroll-load';
     // Remove the sentinel from layout, and stop the theme's own loading spinner
     // from reserving space that would keep the page scrollable.
-    style.textContent = '[data-infinite-scroll-status]{display:none !important;}'
-      + '.infinite-scroll-status{display:none !important;}';
+    style.textContent =
+      '[data-infinite-scroll-status]{display:none !important;}' +
+      '.infinite-scroll-status{display:none !important;}';
     (doc.head || doc.documentElement).appendChild(style);
   }
 
   // Tell the search controller there is nothing after the current page.
   try {
-    const controller = w.searchspring && w.searchspring.controller && w.searchspring.controller.search;
+    const controller =
+      w.searchspring && w.searchspring.controller && w.searchspring.controller.search;
     const pagination = controller && controller.store && controller.store.pagination;
     if (pagination && pagination.totalPages != null) {
       pagination.currentPage = pagination.totalPages;
@@ -424,7 +459,9 @@ function installScrollBlockers(doc) {
     if (controller && controller.page && typeof controller.page === 'object') {
       controller.page.next = null;
     }
-  } catch (_) { /* the listener block above is the primary mechanism */ }
+  } catch (_) {
+    /* the listener block above is the primary mechanism */
+  }
 }
 
 // The theme re-renders the listing (and its sentinel) when results change, which
@@ -462,7 +499,9 @@ function guardAgainstRerender() {
 // the storefront reads it, including the Add to Cart button and quantity input,
 // so buying a backfilled row cannot add the template's product.
 function feedRowFor(groupEntry) {
-  const template = document.querySelector('#grouped-list tr.deals-card, article.card[data-member-price-sku]');
+  const template = document.querySelector(
+    '#grouped-list tr.deals-card, article.card[data-member-price-sku]'
+  );
   if (!template) return null;
   const row = template.cloneNode(true);
 
@@ -483,10 +522,10 @@ function feedRowFor(groupEntry) {
 // Remove the template product's own facts from a cloned row.
 function stripTemplateContent(row) {
   for (const node of row.querySelectorAll(
-    '.blend-info, .information-show-details-box, .card-text.brand, sv-product-loyalty-points,'
-    + ' .product-status-message, .card-figcaption label, .card-figcaption input,'
-    + ' .rrp-price--withoutTax, .live-price__msrp, [data-product-rrp-price-without-tax],'
-    + ' .information-blend-info, .information-show-details'
+    '.blend-info, .information-show-details-box, .card-text.brand, sv-product-loyalty-points,' +
+      ' .product-status-message, .card-figcaption label, .card-figcaption input,' +
+      ' .rrp-price--withoutTax, .live-price__msrp, [data-product-rrp-price-without-tax],' +
+      ' .information-blend-info, .information-show-details'
   )) {
     node.remove();
   }
@@ -501,7 +540,9 @@ function stripTemplateContent(row) {
   // record either.
   for (const cell of row.querySelectorAll('td')) {
     if (cell.querySelector('button, input, [data-product-price-without-tax]')) continue;
-    const text = String(cell.textContent || '').replace(/\s+/g, ' ').trim();
+    const text = String(cell.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (/\d/.test(text) && /\b(cigars?|packs?|box|tins?|mazo|bundle|wheel)\b/i.test(text)) {
       cell.textContent = '';
     }
@@ -521,11 +562,16 @@ function rewriteRowIdentity(row, identity) {
   row.removeAttribute('data-position');
   row.removeAttribute('data-test');
 
-  for (const el of row.querySelectorAll('[data-entity-id]')) el.setAttribute('data-entity-id', productId);
-  for (const el of row.querySelectorAll('[data-product-id]')) el.setAttribute('data-product-id', productId);
-  for (const el of row.querySelectorAll('[data-live-for]')) el.setAttribute('data-live-for', productId);
-  for (const el of row.querySelectorAll('[data-product-sku]')) el.setAttribute('data-product-sku', sku);
-  for (const el of row.querySelectorAll('[data-product-url]')) el.removeAttribute('data-product-url');
+  for (const el of row.querySelectorAll('[data-entity-id]'))
+    el.setAttribute('data-entity-id', productId);
+  for (const el of row.querySelectorAll('[data-product-id]'))
+    el.setAttribute('data-product-id', productId);
+  for (const el of row.querySelectorAll('[data-live-for]'))
+    el.setAttribute('data-live-for', productId);
+  for (const el of row.querySelectorAll('[data-product-sku]'))
+    el.setAttribute('data-product-sku', sku);
+  for (const el of row.querySelectorAll('[data-product-url]'))
+    el.removeAttribute('data-product-url');
 
   const suffixFor = id => {
     const match = String(id || '').match(/-(mobile|desktop|grid)$/);
@@ -581,7 +627,8 @@ function rewriteRowIdentity(row, identity) {
     for (const cell of row.querySelectorAll(
       '[data-product-price-without-tax], .price-section--primary, [data-live-amount]'
     )) {
-      if (cell.hasAttribute('data-live-amount')) cell.setAttribute('data-live-amount', String(price));
+      if (cell.hasAttribute('data-live-amount'))
+        cell.setAttribute('data-live-amount', String(price));
       else cell.textContent = '$' + price.toFixed(2);
     }
   } else {
@@ -688,20 +735,41 @@ async function loadWholeListing(options) {
     // site renders per page cannot truncate the walk.
     const expected = adapter.expectedCount(dealGroup);
     const startPage = currentPageNumber() > 1 ? 1 : 2;
+    // How the walk ended, so a caller can tell a complete listing from one that
+    // stopped for another reason. "Added rows" is not enough: the feed backfill
+    // below can supply a row a page never rendered, which is legitimate, while a
+    // walk that hit a page cap left real pages unfetched, which is not.
+    let pagesWalked = 0;
+    let finish = 'cap';
+    // Rows already in the document when the walk began. A second fill on the same
+    // page starts at the total and finishes in one page; that is complete, and the
+    // starting count is what makes the report say so rather than look truncated.
+    const startRows = adapter.rows().length;
 
     for (let page = startPage; page <= maxPages; page++) {
       let result;
       try {
         result = await appendDealPage(page);
       } catch (err) {
-        console.log('[CigarPage Filter] page ' + page + ' failed:', err && err.message ? err.message : err);
+        console.log(
+          '[CigarPage Filter] page ' + page + ' failed:',
+          err && err.message ? err.message : err
+        );
+        finish = 'page-failed';
         break;
       }
+      pagesWalked++;
       added += result.added;
       // A page with rows but nothing new is the current page or a repeat; a page
       // with no rows at all is beyond the end of the listing.
-      if (result.total === 0) break;
-      if (expected && adapter.rows().length >= expected) break;
+      if (result.total === 0) {
+        finish = 'end-of-listing';
+        break;
+      }
+      if (expected && adapter.rows().length >= expected) {
+        finish = 'feed-complete';
+        break;
+      }
     }
 
     // The pager is not always complete: a group can list products that none of
@@ -713,7 +781,19 @@ async function loadWholeListing(options) {
       console.log('[CigarPage Filter] fed ' + backfilled + ' row(s) the pages did not render');
     }
 
-    return { added };
+    return {
+      added,
+      expected,
+      startRows,
+      pagesWalked,
+      backfilled,
+      finish,
+      rows: adapter.rows().length,
+      // A cap or a failed page means real pages were left unfetched. That is the
+      // condition a completeness test must be able to see; the backfill cannot
+      // hide it because it only adds what the feed names.
+      complete: finish === 'end-of-listing' || finish === 'feed-complete',
+    };
   } finally {
     // Whatever the outcome, the listing is now ours to manage: the site must not
     // keep appending on scroll, because a filter that shortens the page would

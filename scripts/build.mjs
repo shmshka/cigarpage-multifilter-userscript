@@ -11,34 +11,27 @@
 //   patch  a fix with no new behaviour
 // The build refuses to emit a non-semver version, so a typo cannot ship.
 //
+// The concatenation is exported rather than private: the tests assert that the
+// shipped file is exactly what this produces, so a change to src/ that was not
+// rebuilt is caught instead of silently shipping the previous version.
+//
 // Run:  node scripts/build.mjs
 'use strict';
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'cigarpage-filter.user.js');
 
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
-
-function readHeader() {
-  return readFileSync(join(ROOT, 'src/header.js'), 'utf8').replace(/\s+$/, '');
-}
-
-function readVersion(header) {
-  const match = header.match(/\/\/ @version\s+(\S+)/);
-  if (!match) throw new Error('src/header.js has no @version line');
-  const version = match[1];
-  if (!SEMVER.test(version)) {
-    throw new Error(`src/header.js @version "${version}" is not semantic versioning`);
-  }
-  return version;
-}
+// One semver rule for both the build and the tests. A prerelease is a valid
+// version a userscript manager can compare, so the tests must accept what the
+// build accepts.
+export const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 
 // Order matters: each file may reference anything declared above it.
-const FILES = [
+export const FILES = [
   'src/model/parse.js',
   'src/model/brand.js',
   'src/model/price.js',
@@ -55,18 +48,36 @@ const FILES = [
   'src/main.js',
 ];
 
-// The metadata block has to be the first thing in the file: userscript managers
-// scan the head of the file for it, and a comment inside the IIFE is invisible
-// to them.
-const header = readHeader();
-const version = readVersion(header);
+export function readHeader() {
+  return readFileSync(join(ROOT, 'src/header.js'), 'utf8').replace(/\s+$/, '');
+}
 
-const body = FILES.map(file => {
-  const text = readFileSync(join(ROOT, file), 'utf8').replace(/\s+$/, '');
-  return `  // ---- ${file} ----\n${text}`;
-}).join('\n\n');
+export function readVersion(header) {
+  const match = header.match(/\/\/ @version\s+(\S+)/);
+  if (!match) throw new Error('src/header.js has no @version line');
+  const version = match[1];
+  if (!SEMVER.test(version)) {
+    throw new Error(`src/header.js @version "${version}" is not semantic versioning`);
+  }
+  return version;
+}
 
-const out = `${header}
+// The exact text of the shipped file, from the current source. Pure: reads src/,
+// writes nothing, so a test can compare bytes without touching the build output.
+export function buildText() {
+  // The metadata block has to be the first thing in the file: userscript managers
+  // scan the head of the file for it, and a comment inside the IIFE is invisible
+  // to them.
+  const header = readHeader();
+  // Validates the version and fails the build if it is not semver.
+  readVersion(header);
+
+  const body = FILES.map(file => {
+    const text = readFileSync(join(ROOT, file), 'utf8').replace(/\s+$/, '');
+    return `  // ---- ${file} ----\n${text}`;
+  }).join('\n\n');
+
+  return `${header}
 
 (function () {
   'use strict';
@@ -74,6 +85,17 @@ const out = `${header}
 ${body}
 })();
 `;
+}
 
-writeFileSync(OUT, out, 'utf8');
-console.log(`built ${OUT} (v${version}, ${out.split('\n').length} lines, ${out.length} bytes)`);
+function main() {
+  const out = buildText();
+  writeFileSync(OUT, out, 'utf8');
+  console.log(
+    `built ${OUT} (v${readVersion(readHeader())}, ${out.split('\n').length} lines, ${out.length} bytes)`
+  );
+}
+
+// Importing this file for its exports must not rewrite the build output.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

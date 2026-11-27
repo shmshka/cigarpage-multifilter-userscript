@@ -46,9 +46,7 @@ function observeNewRows(adapter, isTracked, onNewRows) {
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
         if (node.nodeType !== 1) continue;
-        const matchesRow = node.matches
-          ? node.matches('tr.deals-card, article.card')
-          : false;
+        const matchesRow = node.matches ? node.matches('tr.deals-card, article.card') : false;
         const wrapsRow = node.querySelector
           ? !!node.querySelector('tr.deals-card, article.card')
           : false;
@@ -69,43 +67,15 @@ function observeNewRows(adapter, isTracked, onNewRows) {
   observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
   return {
     disconnect() {
-      if (scheduled !== null) { clearTimeout(scheduled); scheduled = null; }
+      if (scheduled !== null) {
+        clearTimeout(scheduled);
+        scheduled = null;
+      }
       observer.disconnect();
     },
   };
 }
 
-// Scroll until the page stops producing new rows.
-//
-// Retired as the loading mechanism: driving a scroll listener meant moving the
-// viewport, which the user sees. src/load.js fetches each page instead. Kept
-// only because the e2e suites use it to fill a page for assertions.
-async function scrollUntilComplete(adapter, expectedCount, options) {
-  const opts = options || {};
-  const maxScrolls = Number(opts.maxScrolls) > 0 ? Number(opts.maxScrolls) : 60;
-  const quiet = Number(opts.quietScrolls) > 0 ? Number(opts.quietScrolls) : 2;
-  const pause = Number(opts.pauseMs) > 0 ? Number(opts.pauseMs) : 700;
-  let lastCount = adapter.rows().length;
-  let quietRuns = 0;
-
-  for (let i = 0; i < maxScrolls; i++) {
-    if (expectedCount != null && adapter.rows().length >= expectedCount) break;
-    window.scrollTo(0, document.documentElement.scrollHeight);
-    await new Promise(resolve => setTimeout(resolve, pause));
-    const count = adapter.rows().length;
-    if (count === lastCount) {
-      quietRuns++;
-      if (quietRuns >= quiet) break;
-    } else {
-      quietRuns = 0;
-      lastCount = count;
-    }
-  }
-
-  const total = adapter.rows().length;
-  return {
-    total,
-    expected: expectedCount,
-    complete: expectedCount == null ? null : total >= expectedCount,
-  };
-}
+// Scroll-free loading has replaced every caller of this. It is not kept for the
+// e2e suites either: they fetch, and a dead function with a comment claiming
+// otherwise is a trap for the next reader.

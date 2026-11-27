@@ -7,3 +7,7 @@ cigarpage-emails
 
 opencode-launcher.cmd
 opencode-desktop.cmd
+
+# Development tooling (lint/format). The userscript itself ships without build
+# steps or dependencies; these are only for the test and review workflow.
+node_modules/

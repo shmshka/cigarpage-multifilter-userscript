@@ -12,20 +12,53 @@ const TAB_CONFIG = [
 ];
 
 const RANGE_CONFIG = [
-  { id: 'price', label: 'Price', dataKey: 'price', minKey: 'priceMin', maxKey: 'priceMax', stateKey: 'priceRange', step: 0.25, format: value => '$' + value.toFixed(2) },
-  { id: 'gauge', label: 'Gauge', dataKey: 'sizeGauge', minKey: 'gaugeMin', maxKey: 'gaugeMax', stateKey: 'gaugeRange', step: 1, format: value => String(value) },
-  { id: 'length', label: 'Length', dataKey: 'sizeLength', minKey: 'lengthMin', maxKey: 'lengthMax', stateKey: 'lengthRange', step: 0.05, format: value => Number(value.toFixed(2)).toString() + '"' },
+  {
+    id: 'price',
+    label: 'Price',
+    dataKey: 'price',
+    minKey: 'priceMin',
+    maxKey: 'priceMax',
+    stateKey: 'priceRange',
+    step: 0.25,
+    format: value => '$' + value.toFixed(2),
+  },
+  {
+    id: 'gauge',
+    label: 'Gauge',
+    dataKey: 'sizeGauge',
+    minKey: 'gaugeMin',
+    maxKey: 'gaugeMax',
+    stateKey: 'gaugeRange',
+    step: 1,
+    format: value => String(value),
+  },
+  {
+    id: 'length',
+    label: 'Length',
+    dataKey: 'sizeLength',
+    minKey: 'lengthMin',
+    maxKey: 'lengthMax',
+    stateKey: 'lengthRange',
+    step: 0.05,
+    format: value => Number(value.toFixed(2)).toString() + '"',
+  },
 ];
 
 // Money as displayed, with the site's own whitespace and currency symbol noise
 // removed. Returns NaN rather than 0 so "no price" never looks like "free".
 function parseMoney(text) {
-  const match = String(text == null ? '' : text).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  const match = String(text == null ? '' : text)
+    .replace(/,/g, '')
+    .match(/-?\d+(?:\.\d+)?/);
   return match ? parseFloat(match[0]) : NaN;
 }
 
 function textOf(el) {
-  return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  return el
+    ? String(el.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
 }
 
 // Packaging descriptors collapse so equivalent packagings share one filter
@@ -49,7 +82,9 @@ function derivePackFromName(name) {
   if (!name) return '';
   const lower = String(name).toLowerCase();
   const isBox = /\bbox\b/.test(lower);
-  const m = lower.match(/(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/);
+  const m = lower.match(
+    /(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/
+  );
   const count = m ? parseInt(m[1] || m[2] || m[3], 10) : null;
   if (isBox) return count !== null ? 'Box of ' + count : 'Box';
   if (count !== null) return count + ' Cigars';
@@ -72,7 +107,11 @@ function parseSize(raw) {
 function parseStrength(el) {
   if (!el) return { strength: '', strengthScore: null };
   const raw = String(el.getAttribute('data-strength') || el.className || '');
-  const tokens = raw.toLowerCase().split(',').map(t => t.trim()).filter(Boolean)
+  const tokens = raw
+    .toLowerCase()
+    .split(',')
+    .map(t => t.trim())
+    .filter(Boolean)
     .filter(t => /^(mild|medium|full)$/.test(t));
   if (!tokens.length) return { strength: '', strengthScore: null };
   const rank = { mild: 0, medium: 1, full: 2 };
@@ -139,46 +178,114 @@ function normalizeSku(value) {
 // "Gran", "Double" or "Short" are not sizes by themselves — "Gran Habano" is a
 // line, not a size — so they live in VITOLA_PHRASES as part of a full vitola.
 const VITOLA_WORDS = [
-  'robusto', 'toro', 'gordo', 'churchill', 'corona', 'panatela', 'lonsdale',
-  'torpedo', 'belicoso', 'perfecto', 'salomon', 'presidente', 'piramide', 'pyramid',
-  'figurado', 'diadema', 'culebra', 'lancero', 'lanceros', 'rothschild', 'rothchilde',
-  'sublime', 'canonazo', 'campana', 'dalia', 'exquisito', 'ninfa', 'laguito',
-  'celestial', 'wingman', 'majestic', 'regalia', 'gigante', 'hermoso', 'coronas',
-  'perlas', 'montesco', 'nacionales', 'especial', 'especiales', 'conquistador',
-  'vikingo', 'titan', 'brindis', 'armadas', 'gigantor', 'salamone',
+  'robusto',
+  'toro',
+  'gordo',
+  'churchill',
+  'corona',
+  'panatela',
+  'lonsdale',
+  'torpedo',
+  'belicoso',
+  'perfecto',
+  'salomon',
+  'presidente',
+  'piramide',
+  'pyramid',
+  'figurado',
+  'diadema',
+  'culebra',
+  'lancero',
+  'lanceros',
+  'rothschild',
+  'rothchilde',
+  'sublime',
+  'canonazo',
+  'campana',
+  'dalia',
+  'exquisito',
+  'ninfa',
+  'laguito',
+  'celestial',
+  'wingman',
+  'majestic',
+  'regalia',
+  'gigante',
+  'hermoso',
+  'coronas',
+  'perlas',
+  'montesco',
+  'nacionales',
+  'especial',
+  'especiales',
+  'conquistador',
+  'vikingo',
+  'titan',
+  'brindis',
+  'armadas',
+  'gigantor',
+  'salamone',
 ];
 
 // A multi-word vitola is matched before its parts, so "Double Corona" does not
 // leave a dangling "Double". These also rescue the modifier-only words.
 const VITOLA_PHRASES = [
-  'double corona', 'gran toro', 'gran robusto', 'gran churchill', 'gran corona',
-  'corona gorda', 'petite corona', 'petit corona', 'short corona', 'short robusto',
-  'short churchill', 'double robusto', 'double churchill', 'double toro',
-  'doble robusto', 'doble corona', 'doble toro',
-  'double perfecto', 'super toro', 'petite robusto', 'petit robusto', 'mini robusto',
-  'wide churchill', 'fat robusto', 'slim panatela', 'long corona',
+  'double corona',
+  'gran toro',
+  'gran robusto',
+  'gran churchill',
+  'gran corona',
+  'corona gorda',
+  'petite corona',
+  'petit corona',
+  'short corona',
+  'short robusto',
+  'short churchill',
+  'double robusto',
+  'double churchill',
+  'double toro',
+  'doble robusto',
+  'doble corona',
+  'doble toro',
+  'double perfecto',
+  'super toro',
+  'petite robusto',
+  'petit robusto',
+  'mini robusto',
+  'wide churchill',
+  'fat robusto',
+  'slim panatela',
+  'long corona',
 ];
 
 // Packaging and size decorations that sit after the line and must not become part
 // of it: '(5.5"x44)', '[Mazo/25]', '- 5 Cigars', '5pk', 'Box of 10'.
 function stripNameDecorations(text) {
-  return String(text == null ? '' : text)
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
-    .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
-    // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
-    // word only counts when a quantity follows or it ends the name: "Box-Pressed"
-    // is a shape, not a pack.
-    .replace(/\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi, ' ')
-    .replace(/\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi, ' ')
-    // "5pk", "10-pack", "20ct" put the quantity first.
-    .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
-    .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
-    .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
-    .replace(/\s*[-–—]\s*$/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return (
+    String(text == null ? '' : text)
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
+      .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
+      // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
+      // word only counts when a quantity follows or it ends the name: "Box-Pressed"
+      // is a shape, not a pack.
+      .replace(
+        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
+        ' '
+      )
+      .replace(
+        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi,
+        ' '
+      )
+      // "5pk", "10-pack", "20ct" put the quantity first.
+      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
+      .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
+      .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+      .replace(/\s*[-–—]\s*$/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 }
 
 // Where the vitola starts in a cleaned name, or -1 when none is recognised.
@@ -195,7 +302,10 @@ function vitolaIndex(text) {
   };
 
   for (const phrase of VITOLA_PHRASES) {
-    const pattern = new RegExp('(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])', 'i');
+    const pattern = new RegExp(
+      '(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])',
+      'i'
+    );
     consider(pattern.exec(lower));
   }
 
@@ -219,11 +329,16 @@ function vitolaIndex(text) {
 // Returns '' when the title names no recognisable vitola, because a line purge
 // built on a guess would hide products the user never pointed at.
 function lineNameFor(rawName) {
-  const cleaned = stripNameDecorations(String(rawName == null ? '' : rawName).replace(/\s+/g, ' ').trim());
+  const cleaned = stripNameDecorations(
+    String(rawName == null ? '' : rawName)
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
   if (!cleaned) return '';
   const index = vitolaIndex(cleaned);
   if (index <= 0) return '';
-  return cleaned.slice(0, index)
+  return cleaned
+    .slice(0, index)
     .replace(/[\s\-–—,;:/]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -238,24 +353,29 @@ function lineKey(value) {
 function parseDealRow(row) {
   if (!row) return null;
   const fields = readCustomFields(row);
-  const name = textOf(row.querySelector('.information-data .product-name'))
-    || cleanBrand(row.getAttribute('data-name'));
+  const name =
+    textOf(row.querySelector('.information-data .product-name')) ||
+    cleanBrand(row.getAttribute('data-name'));
   const button = row.querySelector('button.add-to-cart-button');
   const size = parseSize(fields.Size || name);
   const strength = parseStrength(row.querySelector('.strength-bar-content'));
   const sku = cleanBrand(
-    row.getAttribute('data-member-price-sku')
-    || (button && button.getAttribute('data-product-sku'))
-    || (fields.SKU || '').replace(/^SKU:\s*/i, '')
+    row.getAttribute('data-member-price-sku') ||
+      (button && button.getAttribute('data-product-sku')) ||
+      (fields.SKU || '').replace(/^SKU:\s*/i, '')
   );
   const stockText = textOf(row.querySelector('.stock'));
-  const priceEl = row.querySelector('td [data-product-price-without-tax]')
-    || row.querySelector('[data-product-price-without-tax]');
-  const msrpEl = row.querySelector('td [data-product-rrp-price-without-tax]')
-    || row.querySelector('[data-product-rrp-price-without-tax]');
+  const priceEl =
+    row.querySelector('td [data-product-price-without-tax]') ||
+    row.querySelector('[data-product-price-without-tax]');
+  const msrpEl =
+    row.querySelector('td [data-product-rrp-price-without-tax]') ||
+    row.querySelector('[data-product-rrp-price-without-tax]');
   return {
     layout: 'deal-list',
-    productId: cleanBrand(row.getAttribute('data-entity-id') || (button && button.getAttribute('data-product-id'))),
+    productId: cleanBrand(
+      row.getAttribute('data-entity-id') || (button && button.getAttribute('data-product-id'))
+    ),
     sku,
     name,
     brand: cleanBrand(row.getAttribute('data-product-brand')),
@@ -281,8 +401,8 @@ function parseDealRow(row) {
 // Deal page, grid layout: article.card[data-member-price-sku].
 function parseDealCard(card) {
   if (!card) return null;
-  const name = cleanBrand(card.getAttribute('data-name'))
-    || textOf(card.querySelector('.card-title'));
+  const name =
+    cleanBrand(card.getAttribute('data-name')) || textOf(card.querySelector('.card-title'));
   const size = parseSize(name);
   const priceEl = card.querySelector('.price-section--primary');
   const msrpEl = card.querySelector('.live-price__msrp, .price--rrp');
@@ -291,17 +411,21 @@ function parseDealCard(card) {
   // The old parser hard-coded soldOut:false, so the Stock toggle never hid one.
   const hasBuyButton = !!card.querySelector('.add-to-cart-button');
   const soldOut = !hasBuyButton && /out of stock|sold out/i.test(textOf(card));
-  const inStock = soldOut ? false : (hasBuyButton ? true : null);
+  const inStock = soldOut ? false : hasBuyButton ? true : null;
   return {
     layout: 'deal-grid',
-    productId: cleanBrand(card.getAttribute('data-entity-id') || card.getAttribute('data-product-id')),
+    productId: cleanBrand(
+      card.getAttribute('data-entity-id') || card.getAttribute('data-product-id')
+    ),
     sku: cleanBrand(card.getAttribute('data-member-price-sku')),
     name,
     brand: cleanBrand(card.getAttribute('data-product-brand')),
     pack: derivePackFromName(name),
     packRaw: '',
     // data-product-price is the authoritative number; the text is a fallback.
-    price: parseMoney(card.getAttribute('data-product-price')) || parseMoney(priceEl && priceEl.textContent),
+    price:
+      parseMoney(card.getAttribute('data-product-price')) ||
+      parseMoney(priceEl && priceEl.textContent),
     msrp: parseMoney(msrpEl && msrpEl.textContent),
     sizeLength: size.sizeLength,
     sizeGauge: size.sizeGauge,
@@ -336,10 +460,14 @@ function parseCategoryCard(card) {
     brand: null,
     pack: derivePackFromName(name),
     packRaw: '',
-    price: liveAmount ? parseFloat(liveAmount.getAttribute('data-live-amount')) : parseMoney(priceEl && priceEl.textContent),
-    msrp: msrpEl ? parseMoney(msrpEl.textContent) : (card.querySelector('[data-live-msrp]')
-      ? parseFloat(card.querySelector('[data-live-msrp]').getAttribute('data-live-msrp'))
-      : NaN),
+    price: liveAmount
+      ? parseFloat(liveAmount.getAttribute('data-live-amount'))
+      : parseMoney(priceEl && priceEl.textContent),
+    msrp: msrpEl
+      ? parseMoney(msrpEl.textContent)
+      : card.querySelector('[data-live-msrp]')
+        ? parseFloat(card.querySelector('[data-live-msrp]').getAttribute('data-live-msrp'))
+        : NaN,
     sizeLength: size.sizeLength,
     sizeGauge: size.sizeGauge,
     strength: '',
@@ -377,7 +505,9 @@ function parseVariant(rawVariant) {
 
 function parseVariants(raw) {
   if (raw == null || raw === '') return [];
-  const decoded = String(raw).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const decoded = String(raw)
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
   let list;
   try {
     list = JSON.parse(decoded);
@@ -444,11 +574,11 @@ function parseDealGroup(entry) {
     description: stripHtml(entry.description),
     products: Array.isArray(entry.products)
       ? entry.products.map(p => ({
-        productId: p.id == null ? '' : String(p.id),
-        sku: cleanBrand(p.sku),
-        price: Number(p.price),
-        sortOrder: Number(p.productSortOrder) || 0,
-      }))
+          productId: p.id == null ? '' : String(p.id),
+          sku: cleanBrand(p.sku),
+          price: Number(p.price),
+          sortOrder: Number(p.productSortOrder) || 0,
+        }))
       : [],
   };
 }

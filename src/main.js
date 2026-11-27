@@ -21,7 +21,9 @@ function readBrandCache() {
 function writeBrandCache(entries) {
   try {
     localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({ at: Date.now(), entries }));
-  } catch (_) { /* cache is best effort; the directory refetches next visit */ }
+  } catch (_) {
+    /* cache is best effort; the directory refetches next visit */
+  }
 }
 
 // The storefront's brand directory. Reading the rendered links is more reliable
@@ -44,7 +46,9 @@ async function loadBrandDirectory() {
     for (const anchor of doc.querySelectorAll('a[href]')) {
       const match = String(anchor.getAttribute('href')).match(/\/brands\/([a-z0-9-]+)\/?$/);
       if (!match) continue;
-      const name = String(anchor.textContent || '').replace(/\s+/g, ' ').trim();
+      const name = String(anchor.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim();
       if (!name) continue;
       if (entries.some(entry => entry.slug === match[1])) continue;
       entries.push({ name, slug: match[1] });
@@ -58,7 +62,10 @@ async function loadBrandDirectory() {
     // A missing directory must not disable the panel: the site's own brand
     // strings still resolve, only without canonical spelling.
     if (!brandIndex) brandIndex = createBrandIndex([]);
-    console.log('[CigarPage Filter] brand directory unavailable:', err && err.message ? err.message : err);
+    console.log(
+      '[CigarPage Filter] brand directory unavailable:',
+      err && err.message ? err.message : err
+    );
     return brandIndex;
   }
 }
@@ -79,7 +86,9 @@ function readIndexCache() {
 function writeIndexCache(hits) {
   try {
     sessionStorage.setItem(INDEX_CACHE_KEY, JSON.stringify({ at: Date.now(), hits }));
-  } catch (_) { /* quota is small for this; a miss only costs one refetch */ }
+  } catch (_) {
+    /* quota is small for this; a miss only costs one refetch */
+  }
 }
 
 // Category listings cannot filter or purge without brand and SKU, so the index
@@ -112,9 +121,16 @@ async function loadEnrichmentIndex() {
       onHit: hit => hits.push(hit),
     });
     if (summary.complete) writeIndexCache(hits);
-    else console.log('[CigarPage Filter] catalog index incomplete:', summary.fetched + '/' + summary.expected);
+    else
+      console.log(
+        '[CigarPage Filter] catalog index incomplete:',
+        summary.fetched + '/' + summary.expected
+      );
   } catch (err) {
-    console.log('[CigarPage Filter] catalog index unavailable:', err && err.message ? err.message : err);
+    console.log(
+      '[CigarPage Filter] catalog index unavailable:',
+      err && err.message ? err.message : err
+    );
   }
 
   // Indexing is progress, not a result: it must not outlive the work it describes.
@@ -196,6 +212,18 @@ async function autoLoadAll() {
     return;
   }
 
+  // Published for the e2e suite: a completeness test needs to know how the walk
+  // ended, not only how many rows it produced. Rows alone cannot distinguish a
+  // complete listing from a truncated one hidden by the feed backfill.
+  lastListingFill = Object.assign({ layout: adapter.layout }, summary);
+  // A test cannot read a closure variable, so the fill report is exposed. It holds
+  // no product data: layout, counts and how the walk ended.
+  try {
+    window.__cpListingFill = lastListingFill;
+  } catch (_) {
+    /* frozen window */
+  }
+
   if (!summary.added) {
     if (summary.skipped) console.log('[CigarPage Filter] listing load skipped:', summary.skipped);
     return;
@@ -239,11 +267,17 @@ async function init() {
       const groups = await readDealGroups();
       dealGroup = currentDealGroup(groups);
     } catch (err) {
-      console.log('[CigarPage Filter] deal feed unavailable:', err && err.message ? err.message : err);
+      console.log(
+        '[CigarPage Filter] deal feed unavailable:',
+        err && err.message ? err.message : err
+      );
     }
   }
 
-  observer = observeNewRows(adapter, row => rowData.has(row), onNewRows);
+  // The observer owns new rows for the life of the page: it is the only thing
+  // that adopts rows the storefront appends, so its handle is intentionally kept
+  // for the page's lifetime rather than stored and never read.
+  observeNewRows(adapter, row => rowData.has(row), onNewRows);
 
   waitForRows(120, 250, found => {
     if (!found) {
@@ -313,4 +347,6 @@ try {
   } else {
     init();
   }
-} catch (_) { /* cross-origin subframe: nothing to do */ }
+} catch (_) {
+  /* cross-origin subframe: nothing to do */
+}

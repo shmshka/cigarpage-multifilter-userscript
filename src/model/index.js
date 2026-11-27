@@ -20,9 +20,14 @@ function createEnrichmentIndex() {
   // Accepts either a raw SearchSpring hit or an already-normalised product, so
   // a cached index round-trips without being parsed twice.
   function addHit(hit) {
-    const product = hit && hit.variants && hit.layout === undefined && hit.productId !== undefined && hit.categories
-      ? hit
-      : parseSearchSpringHit(hit);
+    const product =
+      hit &&
+      hit.variants &&
+      hit.layout === undefined &&
+      hit.productId !== undefined &&
+      hit.categories
+        ? hit
+        : parseSearchSpringHit(hit);
     if (!product || !product.productId) return false;
     productsById.set(product.productId, product);
     const parentSku = normalizeSku(product.sku);
@@ -93,13 +98,27 @@ function createEnrichmentIndex() {
     resolve,
     variantsFor,
     productFor,
-    get size() { return productsById.size; },
-    get variantSize() { return variantsBySku.size; },
-    get unresolved() { return [...unresolved]; },
-    get complete() { return complete; },
-    get expected() { return expected; },
-    markStarted(count) { expected = Number(count) || 0; },
-    markComplete() { complete = true; },
+    get size() {
+      return productsById.size;
+    },
+    get variantSize() {
+      return variantsBySku.size;
+    },
+    get unresolved() {
+      return [...unresolved];
+    },
+    get complete() {
+      return complete;
+    },
+    get expected() {
+      return expected;
+    },
+    markStarted(count) {
+      expected = Number(count) || 0;
+    },
+    markComplete() {
+      complete = true;
+    },
   };
 }
 
@@ -114,8 +133,14 @@ async function loadCatalogue(index, options) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
   const pause = Number(opts.pauseMs) >= 0 ? Number(opts.pauseMs) : 120;
 
-  const url = page => origin + '/api/search/search.json?siteId=' + encodeURIComponent(siteId)
-    + '&resultsFormat=native&resultsPerPage=' + perPage + '&page=' + page;
+  const url = page =>
+    origin +
+    '/api/search/search.json?siteId=' +
+    encodeURIComponent(siteId) +
+    '&resultsFormat=native&resultsPerPage=' +
+    perPage +
+    '&page=' +
+    page;
 
   const first = await fetchJson(url(1));
   if (!first || !first.pagination) throw new Error('catalogue: unexpected response');
@@ -146,7 +171,9 @@ async function loadCatalogue(index, options) {
       payload = await fetchJson(url(page));
     } catch (err) {
       // One failed page leaves a hole; stop rather than pretend the rest covers.
-      throw new Error('catalogue: page ' + page + ' failed: ' + (err && err.message ? err.message : err));
+      throw new Error(
+        'catalogue: page ' + page + ' failed: ' + (err && err.message ? err.message : err)
+      );
     }
     pageSize = consume(payload);
     if (onProgress) onProgress(fetched, first.pagination.totalResults);
@@ -154,11 +181,19 @@ async function loadCatalogue(index, options) {
   }
 
   index.markComplete();
-  return { fetched, expected: Number(first.pagination.totalResults), complete: fetched >= Number(first.pagination.totalResults) };
+  return {
+    fetched,
+    expected: Number(first.pagination.totalResults),
+    complete: fetched >= Number(first.pagination.totalResults),
+  };
 }
 
 async function fetchJson(url) {
-  const response = await fetch(url, { credentials: 'omit', headers: { Accept: 'application/json' }, cache: 'no-store' });
+  const response = await fetch(url, {
+    credentials: 'omit',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
   if (!response.ok) throw new Error('HTTP ' + response.status);
   return response.json();
 }

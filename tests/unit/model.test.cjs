@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { loadModel } = require('./load-model.cjs');
-const { fixture, fixtureJson } = require('./fixtures.cjs');
+const { fixtureJson } = require('./fixtures.cjs');
 
 const m = loadModel();
 
@@ -42,10 +42,14 @@ test('derivePackFromName only reads a unit the name states', () => {
 });
 
 test('parseStrength keeps the range and ranks to the stronger end', () => {
-  assert.deepStrictEqual(m.parseStrength({ getAttribute: () => 'medium', className: '' }),
-    { strength: 'Medium', strengthScore: 50 });
-  assert.deepStrictEqual(m.parseStrength({ getAttribute: () => 'medium, full', className: '' }),
-    { strength: 'Full', strengthScore: 80 });
+  assert.deepStrictEqual(m.parseStrength({ getAttribute: () => 'medium', className: '' }), {
+    strength: 'Medium',
+    strengthScore: 50,
+  });
+  assert.deepStrictEqual(m.parseStrength({ getAttribute: () => 'medium, full', className: '' }), {
+    strength: 'Full',
+    strengthScore: 80,
+  });
   assert.deepStrictEqual(m.parseStrength(null), { strength: '', strengthScore: null });
 });
 
@@ -196,12 +200,27 @@ test('a marque named only in the title is promoted out of its house', () => {
   // The site files every Undercrown and Tabak Especial product under Drew
   // Estate; the title is the only evidence of the marque.
   const index = m.createBrandIndex([{ name: 'Drew Estate', slug: 'drew-estate' }]);
-  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Undercrown Maduro Gran Toro'), 'Undercrown');
-  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Tabak Especial Dulce Toro'), 'Tabak Especial');
+  assert.strictEqual(
+    index.resolve('Drew Estate', 'Drew Estate Undercrown Maduro Gran Toro'),
+    'Undercrown'
+  );
+  assert.strictEqual(
+    index.resolve('Drew Estate', 'Drew Estate Tabak Especial Dulce Toro'),
+    'Tabak Especial'
+  );
   assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Java Mint Toro'), 'Java');
-  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Blackened M81 Robusto'), 'Blackened');
-  assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Nica Rustica Broadleaf Gordo'), 'Nica Rustica');
-  assert.strictEqual(index.resolve('Drew Estate', 'Herrera Esteli Toro Especial'), 'Herrera Esteli');
+  assert.strictEqual(
+    index.resolve('Drew Estate', 'Drew Estate Blackened M81 Robusto'),
+    'Blackened'
+  );
+  assert.strictEqual(
+    index.resolve('Drew Estate', 'Drew Estate Nica Rustica Broadleaf Gordo'),
+    'Nica Rustica'
+  );
+  assert.strictEqual(
+    index.resolve('Drew Estate', 'Herrera Esteli Toro Especial'),
+    'Herrera Esteli'
+  );
 });
 
 test('a title only promotes a marque inside its own house', () => {
@@ -209,7 +228,10 @@ test('a title only promotes a marque inside its own house', () => {
   // A different house's title must not be promoted, and an unrelated word must
   // not match a marque.
   assert.strictEqual(index.resolve('Oliva', 'Oliva Serie V Melanio'), 'Oliva');
-  assert.strictEqual(index.resolve('Rocky Patel', 'Rocky Patel Java something else'), 'Rocky Patel');
+  assert.strictEqual(
+    index.resolve('Rocky Patel', 'Rocky Patel Java something else'),
+    'Rocky Patel'
+  );
   // Word-bounded: "Java" must not match inside another word.
   assert.strictEqual(index.resolve('Drew Estate', 'Drew Estate Javana something'), 'Drew Estate');
 });
@@ -221,7 +243,10 @@ test('title promotion also fixes the Liga Privada bucket the site mislabels', ()
     { name: 'Drew Estate', slug: 'drew-estate' },
     { name: 'Liga Privada', slug: 'liga-privada' },
   ]);
-  assert.strictEqual(index.resolve('Liga Privada', 'Drew Estate Undercrown Maduro Gran Toro'), 'Undercrown');
+  assert.strictEqual(
+    index.resolve('Liga Privada', 'Drew Estate Undercrown Maduro Gran Toro'),
+    'Undercrown'
+  );
   assert.strictEqual(index.resolve('Liga Privada', 'Liga Privada No. 9 Robusto'), 'Liga Privada');
   // A title with no house name at all still resolves through the marque list.
   assert.strictEqual(index.resolveTitle('Drew Estate Undercrown Shade Robusto'), 'Undercrown');
@@ -250,13 +275,15 @@ test('a mixed pack lists every house it names, but not its own parent', () => {
     { name: 'Cain', slug: 'cain' },
     { name: 'Drew Estate', slug: 'drew-estate' },
   ]);
-  assert.deepStrictEqual(
-    index.brandsInTitle('Nub & Cain 16-Cigar Sampler', 'Nub').sort(),
-    ['Cain']
-  );
+  assert.deepStrictEqual(index.brandsInTitle('Nub & Cain 16-Cigar Sampler', 'Nub').sort(), [
+    'Cain',
+  ]);
   // The marque's own house is not a second entry, or hiding the marque could
   // never hide anything.
-  assert.deepStrictEqual(index.brandsInTitle('Drew Estate Undercrown Shade Toro', 'Undercrown'), []);
+  assert.deepStrictEqual(
+    index.brandsInTitle('Drew Estate Undercrown Shade Toro', 'Undercrown'),
+    []
+  );
 });
 
 test('a label that belongs to a parent house does not list that house as a bundle', () => {
@@ -287,7 +314,10 @@ test('a sampler does not carry the houses it contains', () => {
   ]);
   const sampled = index.resolve('Cigar Sampler', 'Drew Estate Mucho Duos 10-Cigar Smash Pack');
   assert.strictEqual(sampled, 'Cigar Samplers');
-  assert.deepStrictEqual(index.brandsInTitle('Drew Estate Mucho Duos 10-Cigar Smash Pack', sampled), []);
+  assert.deepStrictEqual(
+    index.brandsInTitle('Drew Estate Mucho Duos 10-Cigar Smash Pack', sampled),
+    []
+  );
 });
 
 test('a line the directory publishes without rows of its own folds into its house', () => {
@@ -305,7 +335,10 @@ test('a line the directory publishes without rows of its own folds into its hous
   assert.strictEqual(index.resolve('Clasico'), 'Joya de Nicaragua');
   assert.strictEqual(index.resolve('San Lotano'), 'AJ Fernandez');
   assert.strictEqual(index.resolve('Napoleon'), 'Montesino');
-  assert.deepStrictEqual(index.brandsInTitle('Joya de Nicaragua Clasico Robusto', 'Joya de Nicaragua'), []);
+  assert.deepStrictEqual(
+    index.brandsInTitle('Joya de Nicaragua Clasico Robusto', 'Joya de Nicaragua'),
+    []
+  );
 });
 
 test('names() returns canonical labels only, with no duplicates', () => {
@@ -388,7 +421,16 @@ test('every raw brand string the site emits resolves to its promised label', () 
     const actual = item.raw ? index.resolve(item.raw, item.title) : index.resolveTitle(item.title);
     const label = actual || 'Unknown';
     if (label !== item.expect) {
-      broken.push(JSON.stringify(item.raw) + ' / ' + JSON.stringify(item.title) + ' -> ' + label + ' (expected ' + item.expect + ')');
+      broken.push(
+        JSON.stringify(item.raw) +
+          ' / ' +
+          JSON.stringify(item.title) +
+          ' -> ' +
+          label +
+          ' (expected ' +
+          item.expect +
+          ')'
+      );
     }
   }
   assert.deepStrictEqual(broken, []);
@@ -410,7 +452,10 @@ test('Black Swan stays a series, not a house', () => {
   // be wrong, so it must survive as its own label.
   const index = m.createBrandIndex(fixtureJson('brand-directory.json'));
   assert.strictEqual(index.resolve('Black Swan', 'OLIVA Black Swan Deluxe Tubos'), 'Black Swan');
-  assert.strictEqual(index.resolve('Black Swan', 'JOYA DE NICARAGUA Black Swan Toro'), 'Black Swan');
+  assert.strictEqual(
+    index.resolve('Black Swan', 'JOYA DE NICARAGUA Black Swan Toro'),
+    'Black Swan'
+  );
 });
 
 // --- tiers ------------------------------------------------------------------
@@ -430,7 +475,10 @@ test('parseTierFromTitle returns null for flat and range headlines', () => {
   // Eight of the ten live groups state no tier at all.
   assert.strictEqual(m.parseTierFromTitle('$3 and under: handmade premiums, top brands.'), null);
   assert.strictEqual(m.parseTierFromTitle('Crime in progress: Romeo 1875 boxes from $59'), null);
-  assert.strictEqual(m.parseTierFromTitle('Centurian, Beauty, and Beast, Oh My! Gurkha Mazo\'s from $65'), null);
+  assert.strictEqual(
+    m.parseTierFromTitle("Centurian, Beauty, and Beast, Oh My! Gurkha Mazo's from $65"),
+    null
+  );
   assert.strictEqual(m.parseTierFromTitle(''), null);
 });
 
@@ -583,12 +631,10 @@ test('products sort by brand, then by name', () => {
     { brand: 'CAO', name: 'Brazilia' },
   ];
   rows.sort(m.compareProductEntries);
-  assert.deepStrictEqual(rows.map(r => r.brand + '/' + r.name), [
-    'Alec Bradley/Prensado',
-    'CAO/Brazilia',
-    'Oliva/Connecticut',
-    'Oliva/Serie V',
-  ]);
+  assert.deepStrictEqual(
+    rows.map(r => r.brand + '/' + r.name),
+    ['Alec Bradley/Prensado', 'CAO/Brazilia', 'Oliva/Connecticut', 'Oliva/Serie V']
+  );
 });
 
 test('sorting ignores case and compares numbers numerically', () => {
@@ -598,11 +644,10 @@ test('sorting ignores case and compares numbers numerically', () => {
     { brand: 'Oliva', name: 'Flight #1' },
   ];
   rows.sort(m.compareProductEntries);
-  assert.deepStrictEqual(rows.map(r => r.brand + '/' + r.name), [
-    'CAO/Flight #2',
-    'Oliva/Flight #1',
-    'oliva/Flight #10',
-  ]);
+  assert.deepStrictEqual(
+    rows.map(r => r.brand + '/' + r.name),
+    ['CAO/Flight #2', 'Oliva/Flight #1', 'oliva/Flight #10']
+  );
 });
 
 test('the canonical brand decides order, so folded sub-brands stay with their house', () => {
@@ -614,8 +659,14 @@ test('the canonical brand decides order, so folded sub-brands stay with their ho
     { brand: index.resolve('Drew Estate'), name: 'Chateau Real' },
   ];
   rows.sort(m.compareProductEntries);
-  assert.deepStrictEqual(rows.map(r => r.brand), ['Camacho', 'Drew Estate', 'Drew Estate']);
-  assert.deepStrictEqual(rows.map(r => r.name), ['Toro', 'Chateau Real', 'Liquid']);
+  assert.deepStrictEqual(
+    rows.map(r => r.brand),
+    ['Camacho', 'Drew Estate', 'Drew Estate']
+  );
+  assert.deepStrictEqual(
+    rows.map(r => r.name),
+    ['Toro', 'Chateau Real', 'Liquid']
+  );
 });
 
 test('unresolved products sort last instead of under U', () => {
@@ -625,7 +676,10 @@ test('unresolved products sort last instead of under U', () => {
     { brand: 'Alec Bradley', name: 'Prensado' },
   ];
   rows.sort(m.compareProductEntries);
-  assert.deepStrictEqual(rows.map(r => r.brand), ['Alec Bradley', 'Zino', 'Unknown']);
+  assert.deepStrictEqual(
+    rows.map(r => r.brand),
+    ['Alec Bradley', 'Zino', 'Unknown']
+  );
 });
 
 // --- line names ------------------------------------------------------------
@@ -634,8 +688,10 @@ test('the line is the name before its size qualifier', () => {
   assert.strictEqual(m.lineNameFor('Montecristo No. 3 (5.5"x44) - 5 Cigars'), 'Montecristo');
   assert.strictEqual(m.lineNameFor('Montecristo Robusto'), 'Montecristo');
   assert.strictEqual(m.lineNameFor('Oliva Serie V Melanio Figurado'), 'Oliva Serie V Melanio');
-  assert.strictEqual(m.lineNameFor('Drew Estate Chateau Real Maduro Toro [mazo/25]'),
-    'Drew Estate Chateau Real Maduro');
+  assert.strictEqual(
+    m.lineNameFor('Drew Estate Chateau Real Maduro Toro [mazo/25]'),
+    'Drew Estate Chateau Real Maduro'
+  );
   assert.strictEqual(m.lineNameFor('Nub Connecticut 460'), 'Nub Connecticut');
 });
 
@@ -645,14 +701,20 @@ test('a line purge is exact: the same house under another line survives', () => 
   const blocked = m.lineKey(m.lineNameFor('Montecristo No. 3 (5.5"x44) - 5 Cigars'));
   assert.strictEqual(m.lineKey(m.lineNameFor('Montecristo Robusto')), blocked);
   assert.notStrictEqual(
-    m.lineKey(m.lineNameFor('Montecristo Nicaragua by AJ Fernandez Robusto')), blocked);
+    m.lineKey(m.lineNameFor('Montecristo Nicaragua by AJ Fernandez Robusto')),
+    blocked
+  );
 
   // The same split on the live page: the White line must not be folded into the
   // plain Montecristo line. Its vitola is "Rothchilde", a spelled variant.
-  assert.strictEqual(m.lineNameFor('Montecristo White Rothchilde (5"x52) - 20 Cigars'),
-    'Montecristo White');
+  assert.strictEqual(
+    m.lineNameFor('Montecristo White Rothchilde (5"x52) - 20 Cigars'),
+    'Montecristo White'
+  );
   assert.notStrictEqual(
-    m.lineKey(m.lineNameFor('Montecristo White Rothchilde (5"x52) - 20 Cigars')), blocked);
+    m.lineKey(m.lineNameFor('Montecristo White Rothchilde (5"x52) - 20 Cigars')),
+    blocked
+  );
 });
 
 test('a name with no size qualifier yields no line', () => {
@@ -665,23 +727,29 @@ test('a name with no size qualifier yields no line', () => {
 });
 
 test('packaging and dimensions are stripped before the line is read', () => {
-  assert.strictEqual(m.stripNameDecorations('Graycliff Maduro Robusto (5.5"x52) - 20 Cigars'),
-    'Graycliff Maduro Robusto');
+  assert.strictEqual(
+    m.stripNameDecorations('Graycliff Maduro Robusto (5.5"x52) - 20 Cigars'),
+    'Graycliff Maduro Robusto'
+  );
   assert.strictEqual(m.stripNameDecorations('CAO Brazilia Gol! 5pk'), 'CAO Brazilia Gol!');
   assert.strictEqual(m.stripNameDecorations('Oliva Serie V 5 x 50'), 'Oliva Serie V');
 });
 
 test('a shape word is not mistaken for packaging', () => {
   // "Box-Pressed" describes the cigar; only a pack quantity makes a box a pack.
-  assert.strictEqual(m.stripNameDecorations('Graycliff Nicaragua Maduro Box-Pressed Robusto'),
-    'Graycliff Nicaragua Maduro Box-Pressed Robusto');
+  assert.strictEqual(
+    m.stripNameDecorations('Graycliff Nicaragua Maduro Box-Pressed Robusto'),
+    'Graycliff Nicaragua Maduro Box-Pressed Robusto'
+  );
 });
 
 test('a four-digit year stays part of the line', () => {
   // "Vintage 1990" is the line, not a size; three-digit codes like 660 are sizes.
   assert.strictEqual(m.lineNameFor('Rocky Patel Vintage 1990 Fifty-Five 5pk'), '');
-  assert.strictEqual(m.lineNameFor('Factory Direct San Andres Oscuro 660 [WHEEL/30]'),
-    'Factory Direct San Andres Oscuro');
+  assert.strictEqual(
+    m.lineNameFor('Factory Direct San Andres Oscuro 660 [WHEEL/30]'),
+    'Factory Direct San Andres Oscuro'
+  );
 });
 
 test('lines that begin with a vitola word are still readable', () => {
@@ -689,7 +757,10 @@ test('lines that begin with a vitola word are still readable', () => {
   // standalone sizes made the whole line unreadable, so a house whose name
   // begins with one could never have its line purged.
   assert.strictEqual(m.lineNameFor('Gran Habano Corojo No. 5 Robusto'), 'Gran Habano Corojo');
-  assert.strictEqual(m.lineNameFor('Gran Habano Connecticut Rothschild'), 'Gran Habano Connecticut');
+  assert.strictEqual(
+    m.lineNameFor('Gran Habano Connecticut Rothschild'),
+    'Gran Habano Connecticut'
+  );
   assert.strictEqual(m.lineNameFor('Camacho Double Corona'), 'Camacho');
   assert.strictEqual(m.lineNameFor('Oliva Short Robusto'), 'Oliva');
 });
@@ -763,13 +834,15 @@ test('every brand the storefront publishes resolves to itself or its declared ho
   for (const entry of directory) {
     const resolved = index.resolve(entry.name);
     if (resolved === entry.name) continue;
-    const declared = m.BRAND_FOLD[m.brandKey(entry.name)] || m.BRAND_CANONICAL[m.brandKey(entry.name)];
+    const declared =
+      m.BRAND_FOLD[m.brandKey(entry.name)] || m.BRAND_CANONICAL[m.brandKey(entry.name)];
     if (!declared) {
       broken.push(entry.name + ' -> ' + resolved + ' (undeclared fold)');
       continue;
     }
     const expected = m.BRAND_CANONICAL[m.brandKey(declared)] || index.resolve(declared) || declared;
-    if (resolved !== expected) broken.push(entry.name + ' -> ' + resolved + ' (expected ' + expected + ')');
+    if (resolved !== expected)
+      broken.push(entry.name + ' -> ' + resolved + ' (expected ' + expected + ')');
   }
   assert.deepStrictEqual(broken, []);
 });
@@ -782,7 +855,7 @@ test('every fold lands on a house the resolver already returns', () => {
   const index = m.createBrandIndex(directory);
   const canonical = new Set(index.names().map(name => m.houseKey(name)));
   const orphans = Object.entries(m.BRAND_FOLD)
-    .filter(([from, to]) => !canonical.has(m.houseKey(to)))
+    .filter(([, to]) => !canonical.has(m.houseKey(to)))
     .map(([from, to]) => from + ' -> ' + to);
   assert.deepStrictEqual(orphans, []);
 
@@ -792,7 +865,10 @@ test('every fold lands on a house the resolver already returns', () => {
     const seen = new Set();
     let current = m.houseKey(from);
     while (m.BRAND_FOLD[current]) {
-      if (seen.has(current)) { looping.push(from); break; }
+      if (seen.has(current)) {
+        looping.push(from);
+        break;
+      }
       seen.add(current);
       current = m.houseKey(m.BRAND_FOLD[current]);
     }

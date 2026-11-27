@@ -1,0 +1,127 @@
+// A fake row world for testing scanRows.
+//
+// scanRows decides the panel's whole view of the page: which products are tracked,
+// whether a repeat is a duplicate or a re-render, and what survives a re-render.
+// That makes it worth testing directly, and it only needs a list of nodes and an
+// adapter — no browser.
+'use strict';
+
+const noop = () => {};
+
+function node(sku, name) {
+  const parent = {
+    children: [],
+    appendChild(child) {
+      this.children.push(child);
+    },
+  };
+  const element = {
+    style: {},
+    dataset: {},
+    classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    appendChild: noop,
+    remove() {
+      const index = parent.children.indexOf(element);
+      if (index !== -1) parent.children.splice(index, 1);
+      element.parentNode = null;
+    },
+    addEventListener: noop,
+    setAttribute: noop,
+    removeAttribute: noop,
+    querySelector: selector =>
+      selector === '.information-data .product-name' ? { textContent: name } : null,
+    querySelectorAll: () => [],
+    contains: () => false,
+    getClientRects: () => [],
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    closest: () => null,
+    cloneNode: () => node(sku, name),
+    // A real tr.deals-card matches the combined selector the row key reads.
+    matches: selector => /(^|,\s*)tr\.deals-card\b/.test(String(selector)),
+    focus: noop,
+    click: noop,
+    textContent: name,
+    innerHTML: '',
+    parentNode: parent,
+    getAttribute(key) {
+      if (key === 'data-member-price-sku') return sku;
+      if (key === 'data-entity-id') return 'pid-' + sku;
+      if (key === 'data-name') return name;
+      return null;
+    },
+  };
+  parent.children.push(element);
+  return element;
+}
+
+function buildRows(rows) {
+  let current = rows.map(({ sku, name }) => node(sku, name || 'Product ' + sku));
+
+  return {
+    get current() {
+      return current;
+    },
+    append({ sku, name }) {
+      current.push(node(sku, name || 'Product ' + sku));
+    },
+    // The theme's re-render: old nodes are detached, new ones inserted.
+    replaceAll(rows) {
+      // Detach each old node from its own parent, the way removing markup does.
+      for (const row of current) {
+        const siblings = row.parentNode.children;
+        const index = siblings.indexOf(row);
+        if (index !== -1) siblings.splice(index, 1);
+        row.parentNode = null;
+      }
+      current = rows.map(({ sku, name }) => node(sku, name || 'Product ' + sku));
+    },
+  };
+}
+
+async function runScan(world) {
+  const { loadSources } = require('./bundle.cjs');
+  const api = await loadSources({ expose: ['scanRows'] });
+
+  api.setBrandIndex({
+    resolve: raw => String(raw || 'Unknown'),
+    resolveTitle: () => 'Unknown',
+    brandsInTitle: () => [],
+    names: () => [],
+  });
+  api.setAdapter({
+    layout: 'deal-list',
+    rows: () => world.current.slice(),
+    parse: row => ({
+      layout: 'deal-list',
+      productId: row.getAttribute('data-entity-id'),
+      sku: row.getAttribute('data-member-price-sku'),
+      name: row.textContent,
+      brand: 'Oliva',
+      price: 20,
+      soldOut: false,
+    }),
+    hideTargetFor: row => row,
+    wrapperFor: row => row,
+    expectedCount: () => world.current.length,
+  });
+
+  // The panel scans once at bootstrap, so the harness does too: a test that asks
+  // "is this row tracked" before scanning is asking about a state that never exists.
+  api.scanRows();
+
+  return {
+    scanned: () => api.scanRows(),
+    tracked: () => api.getRowData().size,
+    alive: () => world.current.filter(row => !!row.parentNode).length,
+    first: () => {
+      const [entry] = api.getRowData().values();
+      return entry || {};
+    },
+    markFirst(patch) {
+      const [entry] = api.getRowData().values();
+      if (entry) Object.assign(entry, patch);
+    },
+  };
+}
+
+module.exports = { buildRows, runScan };

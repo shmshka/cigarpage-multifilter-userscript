@@ -14,32 +14,50 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
-const SOURCES = [
-  'src/model/parse.js',
-  'src/model/brand.js',
-  'src/model/price.js',
-  'src/model/sort.js',
-  'src/model/index.js',
-];
+const SOURCES = require('./bundle.cjs').modelSources();
 
 const EXPORTS = [
-  'parseMoney', 'normalizePack', 'derivePackFromName', 'parseSize', 'parseStrength',
-  'readCustomFields', 'cleanBrand', 'stripHtml',
-  'parseVariant', 'parseVariants', 'parseSearchSpringHit', 'parseDealGroup',
-  'brandKey', 'brandSlug', 'houseKey', 'BRAND_FOLD', 'BRAND_CANONICAL', 'BRAND_RENAMES',
-  'MARCA_BY_TITLE', 'NON_HOUSE_BRANDS', 'createBrandIndex',
-  'toProperCase', 'isDeliberateCasing',
-  'parseTierFromTitle', 'tierUnitPrice', 'roundMoney', 'perStickPrice',
-  'findCartLine', 'cartProbeIsTrustworthy',
-  'createEnrichmentIndex', 'loadCatalogue',
-  'compareProductEntries', 'normalizeSku',
-  'lineNameFor', 'lineKey', 'stripNameDecorations', 'vitolaIndex',
+  'parseMoney',
+  'normalizePack',
+  'derivePackFromName',
+  'parseSize',
+  'parseStrength',
+  'readCustomFields',
+  'cleanBrand',
+  'stripHtml',
+  'parseVariant',
+  'parseVariants',
+  'parseSearchSpringHit',
+  'parseDealGroup',
+  'brandKey',
+  'brandSlug',
+  'houseKey',
+  'BRAND_FOLD',
+  'BRAND_CANONICAL',
+  'BRAND_RENAMES',
+  'MARCA_BY_TITLE',
+  'NON_HOUSE_BRANDS',
+  'createBrandIndex',
+  'toProperCase',
+  'isDeliberateCasing',
+  'parseTierFromTitle',
+  'tierUnitPrice',
+  'roundMoney',
+  'perStickPrice',
+  'findCartLine',
+  'cartProbeIsTrustworthy',
+  'createEnrichmentIndex',
+  'loadCatalogue',
+  'compareProductEntries',
+  'normalizeSku',
+  'lineNameFor',
+  'lineKey',
+  'stripNameDecorations',
+  'vitolaIndex',
 ];
 
 function loadModel(globals) {
-  const code = SOURCES
-    .map(file => fs.readFileSync(path.join(ROOT, file), 'utf8'))
-    .join('\n\n');
+  const code = SOURCES.map(file => fs.readFileSync(path.join(ROOT, file), 'utf8')).join('\n\n');
   const body = `${code}\nreturn { ${EXPORTS.join(', ')} };`;
   // Globals the model legitimately needs. fetch is injected by the caller when
   // a test exercises the catalogue loader.

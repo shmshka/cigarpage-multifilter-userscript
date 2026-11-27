@@ -44,26 +44,32 @@ let state = loadState();
 let rowData = new Map();
 let panel = null;
 let tabContents = {};
-let observer = null;
 let adapter = null;
 let brandIndex = null;
 let enrichment = null;
 let dealGroup = null;
 let previewBrand = null;
 let contextMenu = null;
-let contextTarget = null;
 let alphabeticalOrder = null;
 let detailsExpanded = false;
-let detailsTimer = null;
-let priceProbe = { status: 'idle', message: '', prices: new Map() };
+// One counter for both probes, so "who spoke last" is unambiguous. Two separate
+// counters both reach 1 after one report each, which is exactly the ambiguity the
+// shared status line cannot have.
+let probeClock = 0;
+let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 // Brand-level measurements: one pack measured, its percentage reduction applied
 // to every product of that brand. Kept apart from pack measurements so a direct
 // measurement always wins on its own row.
-let brandPriceProbe = { status: 'idle', message: '', prices: new Map() };
+let brandPriceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 // Set while the background listing fetch is running. A cart measurement waits for
 // it, because the storefront's own cart handlers run during that window and can
 // leave the cart empty between the probe's add and its read.
 let listingLoad = null;
+
+// How the last listing fill ended, published on window so the e2e suite can assert
+// on the walk rather than only on its row count. A count cannot distinguish a
+// complete listing from one truncated by a page cap and then padded by the feed.
+let lastListingFill = null;
 
 // Rows in the storefront's own listing are not always a complete record. The
 // panel never mutates page data, but it does need one place to remember what a
@@ -102,7 +108,9 @@ for (const brand of state.purgedBrands) {
   if (!stored) continue;
   // Own properties only: a purged brand called "constructor" must not pick up
   // Object.prototype.
-  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored) ? BRAND_RENAMES[stored] : stored;
+  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored)
+    ? BRAND_RENAMES[stored]
+    : stored;
   if (renamedBrands.indexOf(renamed) === -1) renamedBrands.push(renamed);
 }
 state.purgedBrands = renamedBrands;
@@ -114,7 +122,8 @@ state.purgedSkus = [...new Set(state.purgedSkus.map(normalizeSku).filter(Boolean
 for (const key of Object.keys(state.purgedSkuNames)) {
   const normalized = normalizeSku(key);
   if (normalized === key) continue;
-  if (!state.purgedSkuNames[normalized]) state.purgedSkuNames[normalized] = state.purgedSkuNames[key];
+  if (!state.purgedSkuNames[normalized])
+    state.purgedSkuNames[normalized] = state.purgedSkuNames[key];
   delete state.purgedSkuNames[key];
 }
 if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
@@ -123,10 +132,15 @@ state.gaugeRange = { min: null, max: null };
 state.lengthRange = { min: null, max: null };
 state.hideSoldOut = false;
 state.filtersEnabled = state.filtersEnabled !== false;
-if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200) state.fontSize = 100;
+if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200)
+  state.fontSize = 100;
 // A saved position from an older or damaged state must not break panel build.
-if (!state.pos || typeof state.pos !== 'object'
-  || !Number.isFinite(state.pos.x) || !Number.isFinite(state.pos.y)) {
+if (
+  !state.pos ||
+  typeof state.pos !== 'object' ||
+  !Number.isFinite(state.pos.x) ||
+  !Number.isFinite(state.pos.y)
+) {
   state.pos = { x: null, y: null };
 }
 if (TAB_CONFIG.find(t => t.id === state.activeTab) === undefined) state.activeTab = 'general';
@@ -144,14 +158,18 @@ function loadState() {
         unchecked: Object.assign({}, defaults.unchecked, parsed.unchecked || {}),
       });
     }
-  } catch (_) { /* corrupt state is discarded rather than breaking the page */ }
+  } catch (_) {
+    /* corrupt state is discarded rather than breaking the page */
+  }
   return JSON.parse(JSON.stringify(defaults));
 }
 
 function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (_) { /* storage full or blocked: the panel still works for this visit */ }
+  } catch (_) {
+    /* storage full or blocked: the panel still works for this visit */
+  }
 }
 
 // --- row scanning -----------------------------------------------------------
@@ -165,21 +183,55 @@ function scanRows() {
   // The storefront can append its own rows on scroll — for example after a
   // filter makes the page short enough to re-trigger its loader. Those arrive
   // as second copies of products the panel already manages, which read as
-  // duplicates and as rows that ignore the active filter. Any tracked key that
-  // reappears is dropped from the DOM instead of being tracked twice.
-  const trackedKeys = new Set();
-  for (const [, entry] of rowData) {
+  // duplicates and as rows that ignore the active filter.
+  //
+  // A repeated key means one of two very different things, and telling them apart
+  // is the difference between discarding a duplicate and deleting the listing:
+  //
+  //   - the tracked row is still in the document: this new node is the duplicate,
+  //     so it is removed;
+  //   - the tracked row is gone: the theme re-rendered the listing, so the *new*
+  //     node is the real row and has to be adopted, carrying the caches that
+  //     describe it (a purged SKU, a measured price) across.
+  //
+  // Treating the second case as a duplicate emptied the panel: the new node was
+  // removed, the old one was then dropped as stale, and the page kept rendering
+  // while the panel counted nothing.
+  const trackedByKey = new Map();
+  for (const [row, entry] of rowData) {
     const key = entry.key || (entry.key = rowKeyOf(entry.hideTarget || entry.row));
-    if (key) trackedKeys.add(key);
+    if (key) trackedByKey.set(key, row);
   }
+  const isAttached = row => !!(row && row.parentNode);
 
   const known = new Set(rowData.keys());
   for (const row of found) {
     if (known.has(row)) continue;
     const key = rowKeyOf(row);
-    if (key && trackedKeys.has(key)) {
-      const unit = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
-      if (unit && unit.parentNode) unit.remove();
+    if (key && trackedByKey.has(key)) {
+      const previous = trackedByKey.get(key);
+      const previousAttached =
+        isAttached(previous) ||
+        isAttached(adapter.wrapperFor ? adapter.wrapperFor(previous) : previous);
+      if (previousAttached) {
+        const unit = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
+        if (unit && unit.parentNode) unit.remove();
+        continue;
+      }
+      const carried = rowData.get(previous);
+      rowData.delete(previous);
+      const parsed = adapter.parse(row);
+      if (!parsed) continue;
+      rowData.set(
+        row,
+        Object.assign({}, carried, {
+          data: parsed,
+          hideTarget: adapter.hideTargetFor(row),
+          key,
+          row,
+        })
+      );
+      trackedByKey.set(key, row);
       continue;
     }
     const parsed = adapter.parse(row);
@@ -190,7 +242,7 @@ function scanRows() {
       hideTarget: adapter.hideTargetFor(row),
       key: key || rowKeyOf(wrapper),
     });
-    if (key) trackedKeys.add(key);
+    if (key) trackedByKey.set(key, row);
   }
 
   // Rows the storefront removed (a re-render) must not linger in counts.
@@ -216,17 +268,18 @@ function recomputeRanges() {
   }
   for (const config of RANGE_CONFIG) {
     const bucket = stats.get(config.id);
-    state[config.minKey] = bucket.min !== Infinity ? roundRangeValue(bucket.min, config.step, 'down') : null;
-    state[config.maxKey] = bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
+    state[config.minKey] =
+      bucket.min !== Infinity ? roundRangeValue(bucket.min, config.step, 'down') : null;
+    state[config.maxKey] =
+      bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
   }
 }
 
 function roundRangeValue(value, step, direction) {
   const quotient = value / step;
   const epsilon = 1e-9;
-  const rounded = direction === 'down'
-    ? Math.floor(quotient + epsilon)
-    : Math.ceil(quotient - epsilon);
+  const rounded =
+    direction === 'down' ? Math.floor(quotient + epsilon) : Math.ceil(quotient - epsilon);
   return Number((rounded * step).toFixed(10));
 }
 
@@ -247,7 +300,9 @@ function brandOf(entry) {
     : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
 
   const title = entry.data && entry.data.name ? entry.data.name : '';
-  let canonical = resolved.brand ? brandIndex.resolve(resolved.brand, title) : brandIndex.resolveTitle(title);
+  let canonical = resolved.brand
+    ? brandIndex.resolve(resolved.brand, title)
+    : brandIndex.resolveTitle(title);
   // "Unknown" is the sort sentinel and an honest label: it must be returned
   // when no source names a brand, never an empty string.
   if (!canonical) canonical = 'Unknown';
@@ -385,10 +440,13 @@ function ensureHiddenRule() {
   if (document.getElementById('cigarpage-filter-hide-rule')) return;
   const style = document.createElement('style');
   style.id = 'cigarpage-filter-hide-rule';
-  style.textContent = '.' + HIDDEN_CLASS + '{display:none !important;}'
+  style.textContent =
+    '.' +
+    HIDDEN_CLASS +
+    '{display:none !important;}' +
     // A row the site just added is hidden until the next filter pass judges it,
     // so it can never flash unfiltered while a filter is active.
-    + '.cp-row-pending{display:none !important;}';
+    '.cp-row-pending{display:none !important;}';
   (document.head || document.documentElement).appendChild(style);
 }
 
@@ -585,7 +643,9 @@ function backfillPurgedSkuNames() {
   return changed;
 }
 
-function isBrandPurged(brand) { return state.purgedBrands.includes(brand); }
+function isBrandPurged(brand) {
+  return state.purgedBrands.includes(brand);
+}
 
 // --- preview ----------------------------------------------------------------
 
@@ -636,7 +696,11 @@ async function probePriceFor(entry) {
 
   if (listingLoad) {
     setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
-    try { await listingLoad; } catch (_) { /* a failed load must not block a measurement */ }
+    try {
+      await listingLoad;
+    } catch (_) {
+      /* a failed load must not block a measurement */
+    }
   }
 
   setProbeStatus(priceProbe, 'loading', 'Measuring cart price…');
@@ -683,8 +747,11 @@ async function probePriceForBrand(brand) {
   }
 
   if (!candidates.length) {
-    setProbeStatus(brandPriceProbe, 'error',
-      'No ' + brand + ' product on this page can be measured');
+    setProbeStatus(
+      brandPriceProbe,
+      'error',
+      'No ' + brand + ' product on this page can be measured'
+    );
     return null;
   }
 
@@ -723,8 +790,11 @@ async function probePriceForBrand(brand) {
       sku: sample.data.sku || sample.data.productId,
       measuredAt: Date.now(),
     });
-    setProbeStatus(brandPriceProbe, 'ready',
-      brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price'));
+    setProbeStatus(
+      brandPriceProbe,
+      'ready',
+      brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price')
+    );
     applyDecodedPrices();
     return brandPriceProbe.prices.get(brand);
   } catch (err) {
@@ -738,6 +808,9 @@ async function probePriceForBrand(brand) {
 function setProbeStatus(probe, status, message) {
   probe.status = status;
   probe.message = message;
+  // Which probe spoke last decides what the shared status line says. The clock is
+  // shared: two independent counters tie after one report each.
+  probe.seq = ++probeClock;
   renderPriceStatus();
 }
 
@@ -792,6 +865,17 @@ function measuredPriceFor(entry) {
 }
 
 function percentOffFor(pagePrice, unitPrice) {
+  // Number(null) and Number('') are 0, so a missing price would read as a 100%
+  // discount rather than "unknown". Callers guard today; the arithmetic itself
+  // must not depend on that.
+  if (
+    pagePrice === null ||
+    pagePrice === undefined ||
+    unitPrice === null ||
+    unitPrice === undefined
+  ) {
+    return null;
+  }
   const page = Number(pagePrice);
   const unit = Number(unitPrice);
   if (!Number.isFinite(page) || !Number.isFinite(unit) || page <= 0) return null;
@@ -801,9 +885,14 @@ function percentOffFor(pagePrice, unitPrice) {
 function priceNodeOf(entry) {
   const row = entry.data;
   if (row.layout === 'deal-list') {
-    return entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'));
+    return (
+      entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'))
+    );
   }
-  return entry.elPrice || (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'));
+  return (
+    entry.elPrice ||
+    (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'))
+  );
 }
 
 function findPriceNode(entry, selector) {
@@ -832,21 +921,31 @@ function showMeasuredPrice(entry, result) {
     entry.originalLabel = rewritePriceLabel(entry, 'Cart');
   }
   const originalText = node.textContent.trim();
-  const label = result.source === 'brand'
-    ? 'Brand cart price: ' + result.percentOff.toFixed(1) + '% off, measured on ' + result.sampleSku
-    : 'cart @ ' + result.qty + '×';
+  const label =
+    result.source === 'brand'
+      ? 'Brand cart price: ' +
+        result.percentOff.toFixed(1) +
+        '% off, measured on ' +
+        result.sampleSku
+      : 'cart @ ' + result.qty + '×';
   const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
   const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
   const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
   if (changed) {
-    node.innerHTML = '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">'
-      + escapeHtml(originalText) + '</span> '
-      + '<strong style="color:#6A1B9A" title="' + escapeHtml(label + ' — measured in cart') + '">'
-      + measured + '</strong>';
+    node.innerHTML =
+      '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
+      escapeHtml(originalText) +
+      '</span> ' +
+      '<strong style="color:#6A1B9A" title="' +
+      escapeHtml(label + ' — measured in cart') +
+      '">' +
+      measured +
+      '</strong>';
   } else {
     // Striking through an identical number reads as a discount that is not there.
     const title = escapeHtml(label + ' — cart price matches the page');
-    node.innerHTML = '<strong style="color:#6A1B9A" title="' + title + '">' + measured + '</strong>';
+    node.innerHTML =
+      '<strong style="color:#6A1B9A" title="' + title + '">' + measured + '</strong>';
     node.title = 'Cart price matches the page price';
   }
   node.classList.add('cp-price-patched');
@@ -868,7 +967,10 @@ function rewritePriceLabel(entry, text) {
   if (!nodes.length) return '';
   let target = null;
   for (const node of nodes) {
-    if (node.getClientRects().length > 0) { target = node; break; }
+    if (node.getClientRects().length > 0) {
+      target = node;
+      break;
+    }
   }
   if (!target) target = nodes[0];
   entry.labelNode = target;
@@ -1117,15 +1219,35 @@ function renderPriceStatus() {
   if (!panel) return;
   const status = panel.querySelector('#cp-price-status');
   if (!status) return;
-  const loading = priceProbe.status === 'loading' || brandPriceProbe.status === 'loading';
-  const failed = priceProbe.status === 'error' || brandPriceProbe.status === 'error';
-  status.classList.toggle('cp-price-error', failed);
-  const message = (priceProbe.status === 'error' ? priceProbe.message : '')
-    || (brandPriceProbe.status === 'error' ? brandPriceProbe.message : '')
-    || (loading ? (priceProbe.message || brandPriceProbe.message || 'Measuring…') : '')
-    || (brandPriceProbe.status === 'ready' ? brandPriceProbe.message : '');
+
+  // Two probes share one line, so it must describe the most recent thing that
+  // happened rather than report both. A stale failure from an earlier attempt used
+  // to mask a later success: a brand measurement that re-priced 50 rows still
+  // showed "line-vanished-after-adjust" from the row measured before it, which
+  // reads as the brand measurement having failed.
+  const latest = latestProbe();
+  const loading = latest ? latest.probe.status === 'loading' : false;
+  status.classList.toggle('cp-price-error', latest ? latest.probe.status === 'error' : false);
+
+  let message = '';
+  if (latest && latest.probe.status === 'error') message = latest.probe.message;
+  else if (loading) message = latest.probe.message || 'Measuring…';
+  // A success is shown too: a measurement that merely matched the page price
+  // would otherwise leave no evidence that it ran.
+  else if (latest && latest.probe.status === 'ready') message = latest.probe.message;
+
   status.textContent = message;
   status.style.display = message ? '' : 'none';
+}
+
+// Which probe reported last. `seq` is stamped by setProbeStatus.
+function latestProbe() {
+  const packAt = Number(priceProbe.seq) || 0;
+  const brandAt = Number(brandPriceProbe.seq) || 0;
+  if (!packAt && !brandAt) return null;
+  return brandAt > packAt
+    ? { name: 'brand', probe: brandPriceProbe }
+    : { name: 'pack', probe: priceProbe };
 }
 
 function buildFooterLinks() {
@@ -1170,8 +1292,9 @@ function renderTab(tabId) {
 
   // A hidden brand is managed on the Purged tab, so it must not also appear as a
   // checkbox here where unchecking it would do nothing visible.
-  const values = getUniqueValues(tabId)
-    .filter(v => tabId !== 'brand' || state.purgedBrands.indexOf(v) === -1);
+  const values = getUniqueValues(tabId).filter(
+    v => tabId !== 'brand' || state.purgedBrands.indexOf(v) === -1
+  );
 
   if (values.length === 0) {
     const msg = document.createElement('div');
@@ -1187,9 +1310,12 @@ function renderTab(tabId) {
 
 // Everything the user has hidden, grouped by the kind of purge.
 function renderPurgedTab(body) {
-  const brands = [...new Set([...state.purgedBrands, ...state.ignoredBrands])]
-    .sort((a, b) => a.localeCompare(b));
-  const lines = [...state.purgedLines].sort((a, b) => lineLabelFor(a).localeCompare(lineLabelFor(b)));
+  const brands = [...new Set([...state.purgedBrands, ...state.ignoredBrands])].sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const lines = [...state.purgedLines].sort((a, b) =>
+    lineLabelFor(a).localeCompare(lineLabelFor(b))
+  );
   const skus = [...state.purgedSkus].sort((a, b) => {
     const left = skuLabelFor(a);
     const right = skuLabelFor(b);
@@ -1215,7 +1341,9 @@ function renderPurgedTab(body) {
   if (brands.length) {
     section('Hidden brands (' + brands.length + ')', () => {
       for (const brand of brands) {
-        body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.'));
+        body.appendChild(
+          buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.')
+        );
       }
     });
   }
@@ -1260,7 +1388,9 @@ function buildManagedLineRow(lineKeyValue) {
   const label = document.createElement('span');
   label.className = 'cp-value-label';
   label.textContent = lineLabelFor(lineKeyValue);
-  label.title = lineLabelFor(lineKeyValue) + ' — every product in this line is hidden. Click Restore to show again.';
+  label.title =
+    lineLabelFor(lineKeyValue) +
+    ' — every product in this line is hidden. Click Restore to show again.';
   const restoreBtn = document.createElement('button');
   restoreBtn.className = 'cp-restore-btn';
   restoreBtn.textContent = 'Restore';
@@ -1426,9 +1556,14 @@ function handleRangeInput(config, which, value, rangeMin, rangeMax, valuesElemen
   const range = state[config.stateKey];
   const defaultMin = state[config.minKey];
   const defaultMax = state[config.maxKey];
-  const otherValue = which === 'min'
-    ? (range.max !== null ? range.max : defaultMax)
-    : (range.min !== null ? range.min : defaultMin);
+  const otherValue =
+    which === 'min'
+      ? range.max !== null
+        ? range.max
+        : defaultMax
+      : range.min !== null
+        ? range.min
+        : defaultMin;
 
   value = roundRangeValue(value, config.step, which === 'min' ? 'down' : 'up');
   if (which === 'min') {
@@ -1572,29 +1707,40 @@ function copyVisibleList() {
   const lines = [];
   for (const [, entry] of rowData) {
     const target = entry.hideTarget || entry.row;
-    if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none')) continue;
+    if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none'))
+      continue;
     const name = entry.data.name;
     if (!name) continue;
-    const size = Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
-      ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
-      : '';
+    const size =
+      Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
+        ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
+        : '';
     lines.push(name + '\t' + size);
   }
   if (lines.length) copyTextToClipboard(lines.join('\n'));
 }
 
+// Safari rejects the async Clipboard API outside a user gesture. The copy button
+// is not a user gesture by the time the write resolves, so Safari takes the
+// synchronous selection fallback. The other engines prefer the async API.
 const IS_SAFARI_LIKE = (() => {
   const ua = navigator.userAgent || '';
   return /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR/i.test(ua);
 })();
 
 function copyTextToClipboard(text) {
+  if (IS_SAFARI_LIKE) {
+    fallbackCopyText(text);
+    return;
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
       return;
     }
-  } catch (_) { /* fall through to the selection fallback */ }
+  } catch (_) {
+    /* fall through to the selection fallback */
+  }
   fallbackCopyText(text);
 }
 
@@ -1607,7 +1753,9 @@ function fallbackCopyText(text) {
     ta.select();
     document.execCommand('copy');
     ta.remove();
-  } catch (_) { /* nothing else to try; the caller never depends on this */ }
+  } catch (_) {
+    /* nothing else to try; the caller never depends on this */
+  }
 }
 
 // --- font size --------------------------------------------------------------
@@ -1656,7 +1804,6 @@ function adjustFontSize(factor) {
 function showAllDetails() {
   const btn = panel ? panel.querySelector('#cp-details-btn') : null;
   if (detailsExpanded) {
-    if (detailsTimer !== null) { clearTimeout(detailsTimer); detailsTimer = null; }
     removeInjectedDetails();
     if (btn) btn.classList.remove('cp-active');
     detailsExpanded = false;
@@ -1707,9 +1854,13 @@ function detailsFor(entry) {
   if (box) {
     for (const field of box.querySelectorAll('.product-custom-field')) {
       const labelEl = field.querySelector('strong');
-      const label = labelEl ? labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '') : '';
+      const label = labelEl
+        ? labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '')
+        : '';
       const text = labelEl
-        ? field.textContent.slice(field.textContent.indexOf(labelEl.textContent) + labelEl.textContent.length)
+        ? field.textContent.slice(
+            field.textContent.indexOf(labelEl.textContent) + labelEl.textContent.length
+          )
         : field.textContent;
       const value = String(text).replace(/\s+/g, ' ').trim();
       // An unlabelled custom field is the product name; it is redundant here.
@@ -1733,8 +1884,9 @@ function detailsFor(entry) {
     fields.push({ label, value });
   }
 
-  const descriptionNode = target.querySelector('.information-show-details-box .description')
-    || target.querySelector('.description');
+  const descriptionNode =
+    target.querySelector('.information-show-details-box .description') ||
+    target.querySelector('.description');
   const description = descriptionNode
     ? descriptionNode.textContent.replace(/\s+/g, ' ').trim()
     : '';
@@ -1779,9 +1931,8 @@ function injectAllDetails() {
 
     // Sit the block directly under the product's own info so it reads as part of
     // the row, not as a floating panel.
-    const anchor = target.querySelector('.information-data')
-      || target.querySelector('.card-body')
-      || target;
+    const anchor =
+      target.querySelector('.information-data') || target.querySelector('.card-body') || target;
     anchor.appendChild(block);
     injected++;
   }
@@ -1880,20 +2031,26 @@ function onPanelContextMenu(e) {
 // where a right-click on a brand checkbox opens the brand menu.
 function onPageContextMenu(e) {
   if (!e.target || !e.target.closest || !adapter) return;
-  const row = e.target.closest('tr.deals-card, article.card[data-product-id], article.card[data-member-price-sku]');
+  const row = e.target.closest(
+    'tr.deals-card, article.card[data-product-id], article.card[data-member-price-sku]'
+  );
   if (!row) return;
   const entry = rowData.get(row);
   if (!entry) return;
 
   e.preventDefault();
-  openMenu({
-    kind: 'sku',
-    sku: skuOf(entry) || null,
-    brand: brandOf(entry),
-    name: entry.data.name,
-    productId: entry.data.productId,
-    entry,
-  }, e.clientX, e.clientY);
+  openMenu(
+    {
+      kind: 'sku',
+      sku: skuOf(entry) || null,
+      brand: brandOf(entry),
+      name: entry.data.name,
+      productId: entry.data.productId,
+      entry,
+    },
+    e.clientX,
+    e.clientY
+  );
 }
 
 function ensureContextMenu() {
@@ -1936,7 +2093,6 @@ function clampMenu(menu, x, y) {
 }
 
 function openMenu(target, x, y) {
-  contextTarget = target;
   const menu = ensureContextMenu();
   menu.innerHTML = '';
 
@@ -1949,48 +2105,55 @@ function openMenu(target, x, y) {
     let actions = 0;
 
     if (canMeasureEntry(entry)) {
-      menu.appendChild(menuItem('\u{1F4B0} Measure cart price', () => {
-        closeMenu();
-        probePriceFor(entry);
-      }));
+      menu.appendChild(
+        menuItem('\u{1F4B0} Measure cart price', () => {
+          closeMenu();
+          probePriceFor(entry);
+        })
+      );
       actions++;
     }
 
     const purgeKey = normalizeSku(target.sku);
     if (purgeKey) {
       const skuHidden = state.purgedSkus.indexOf(purgeKey) !== -1;
-      menu.appendChild(menuItem(
-        skuHidden ? '\u21A9 Restore this SKU' : '\u{1F6AB} Hide This SKU',
-        () => {
-          closeMenu();
-          if (skuHidden) restoreSku(purgeKey);
-          else purgeSku(target.sku, target.name);
-        },
-        'cp-context-danger'
-      ));
+      menu.appendChild(
+        menuItem(
+          skuHidden ? '\u21A9 Restore this SKU' : '\u{1F6AB} Hide This SKU',
+          () => {
+            closeMenu();
+            if (skuHidden) restoreSku(purgeKey);
+            else purgeSku(target.sku, target.name);
+          },
+          'cp-context-danger'
+        )
+      );
       actions++;
     }
 
     const lineKeyValue = entry ? lineOf(entry) : '';
     if (lineKeyValue) {
       const lineHidden = state.purgedLines.indexOf(lineKeyValue) !== -1;
-      menu.appendChild(menuItem(
-        lineHidden
-          ? '\u21A9 Restore this line'
-          : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
-        () => {
-          closeMenu();
-          if (lineHidden) restoreLine(lineKeyValue);
-          else purgeLine(lineKeyValue, entry.lineName);
-        },
-        'cp-context-danger'
-      ));
+      menu.appendChild(
+        menuItem(
+          lineHidden
+            ? '\u21A9 Restore this line'
+            : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
+          () => {
+            closeMenu();
+            if (lineHidden) restoreLine(lineKeyValue);
+            else purgeLine(lineKeyValue, entry.lineName);
+          },
+          'cp-context-danger'
+        )
+      );
       actions++;
     }
 
     if (!actions) {
-      menu.appendChild(menuItem('Nothing can be done with this row yet', () => closeMenu(),
-        'cp-context-disabled'));
+      menu.appendChild(
+        menuItem('Nothing can be done with this row yet', () => closeMenu(), 'cp-context-disabled')
+      );
     }
 
     clampMenu(menu, x, y);
@@ -2001,27 +2164,36 @@ function openMenu(target, x, y) {
   const brand = target.brand;
   const hiddenBrand = isBrandPurged(brand);
 
-  menu.appendChild(menuItem('\u{1F4B0} Measure brand cart price', () => {
-    closeMenu();
-    probePriceForBrand(brand);
-  }));
+  menu.appendChild(
+    menuItem('\u{1F4B0} Measure brand cart price', () => {
+      closeMenu();
+      probePriceForBrand(brand);
+    })
+  );
 
-  menu.appendChild(menuItem('\u{1F50D} Focus', () => {
-    closeMenu();
-    startPreview(brand);
-  }));
+  menu.appendChild(
+    menuItem('\u{1F50D} Focus', () => {
+      closeMenu();
+      startPreview(brand);
+    })
+  );
 
-  menu.appendChild(menuItem(hiddenBrand ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand', () => {
-    closeMenu();
-    if (hiddenBrand) restoreBrand(brand);
-    else purgeBrand(brand);
-  }, 'cp-context-danger'));
+  menu.appendChild(
+    menuItem(
+      hiddenBrand ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand',
+      () => {
+        closeMenu();
+        if (hiddenBrand) restoreBrand(brand);
+        else purgeBrand(brand);
+      },
+      'cp-context-danger'
+    )
+  );
 
   clampMenu(menu, x, y);
 }
 
 function closeMenu() {
-  contextTarget = null;
   if (contextMenu) contextMenu.style.display = 'none';
 }
 

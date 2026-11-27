@@ -163,8 +163,8 @@ const BRAND_FOLD = {
   // comparator cannot split without guessing at capitalisation.
   epcarrillo: 'e p carrillo',
   'ace prime': 'ace prime cigars',
-  'dunbarton': 'dunbarton tobacco and trust',
-  'jcnewman': 'j c newman',
+  dunbarton: 'dunbarton tobacco and trust',
+  jcnewman: 'j c newman',
   'el viejo': 'el viejo continente',
   emilio: 'emilio cigars',
   lofb: 'league of fat bastards',
@@ -179,7 +179,7 @@ const BRAND_FOLD = {
   // under the parent: 601 has 5 distinct SKUs against 67 Espinosa rows, and
   // Lost & Found has 4 against 361 Caldwell rows. Keeping them separate split
   // one line across two Brand-tab entries.
-  '601': 'espinosa',
+  601: 'espinosa',
   'caldwell lost found': 'caldwell',
 
   // Lines the directory publishes as brands but that never carry rows of their
@@ -259,13 +259,38 @@ const BRAND_CANONICAL = {
 const MARCA_BY_TITLE = [
   // The site files Undercrown under Liga Privada, so Liga Privada is a parent
   // here as well as a marque of its own.
-  { key: 'undercrown', display: 'Undercrown', parents: ['drew estate', 'liga privada'], pattern: /\bundercrown\b/i },
-  { key: 'tabak especial', display: 'Tabak Especial', parents: ['drew estate'], pattern: /\btabak\b/i },
+  {
+    key: 'undercrown',
+    display: 'Undercrown',
+    parents: ['drew estate', 'liga privada'],
+    pattern: /\bundercrown\b/i,
+  },
+  {
+    key: 'tabak especial',
+    display: 'Tabak Especial',
+    parents: ['drew estate'],
+    pattern: /\btabak\b/i,
+  },
   { key: 'java', display: 'Java', parents: ['drew estate'], pattern: /\bjava\b/i },
   { key: 'blackened', display: 'Blackened', parents: ['drew estate'], pattern: /\bblackened\b/i },
-  { key: 'herrera esteli', display: 'Herrera Esteli', parents: ['drew estate'], pattern: /\bherrera esteli\b/i },
-  { key: 'nica rustica', display: 'Nica Rustica', parents: ['drew estate'], pattern: /\bnica rustica\b/i },
-  { key: 'liga privada', display: 'Liga Privada', parents: ['drew estate'], pattern: /\bliga privada\b/i },
+  {
+    key: 'herrera esteli',
+    display: 'Herrera Esteli',
+    parents: ['drew estate'],
+    pattern: /\bherrera esteli\b/i,
+  },
+  {
+    key: 'nica rustica',
+    display: 'Nica Rustica',
+    parents: ['drew estate'],
+    pattern: /\bnica rustica\b/i,
+  },
+  {
+    key: 'liga privada',
+    display: 'Liga Privada',
+    parents: ['drew estate'],
+    pattern: /\bliga privada\b/i,
+  },
 ];
 
 // A brand that is its own label but still belongs to a parent house. Used only
@@ -285,7 +310,8 @@ const BRAND_PARENT = {
 // An accessory title is not a bundle of cigars, whatever brands it names. The
 // storefront sells lighters and cutters "with Punch" or "w/ Punch Cutter", and
 // the cutter word is not the Punch cigar house.
-const ACCESSORY_PATTERN = /\b(?:lighter|torch|flame|cutter|punch\s+cutter|guillotine|ashtray|spittoon|humidor|case|pouch|holster|knife)\b/i;
+const ACCESSORY_PATTERN =
+  /\b(?:lighter|torch|flame|cutter|punch\s+cutter|guillotine|ashtray|spittoon|humidor|case|pouch|holster|knife)\b/i;
 
 // Labels the site uses for mixed or non-cigar listings. They are real directory
 // entries, but they describe the packaging rather than a house, so they are
@@ -328,7 +354,7 @@ const BRAND_RENAMES = {
   'Romeo y Julieta Reserva': 'Romeo y Julieta',
   'Don Pepin Garcia': 'My Father',
   'Dime Bank': 'Preemption Cigar Co.',
-  '601': 'Espinosa',
+  601: 'Espinosa',
   'Caldwell Lost & Found': 'Caldwell',
   'Kristoff Original Maduro': 'Kristoff',
   'Ace Prime': 'Ace Prime Cigars',
@@ -357,8 +383,29 @@ const BRAND_RENAMES = {
 //   - a word inside the name mixes case on purpose (ADVentura, AyC), or runs an
 //     initialism into a word (E.P.Carrillo)
 const PROPERCASE_SMALL_WORDS = new Set([
-  'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'of', 'the', 'and', 'a',
-  'an', 'in', 'on', 'at', 'to', 'for', 'by', 'van', 'von', 'da', 'di',
+  'de',
+  'del',
+  'la',
+  'las',
+  'el',
+  'los',
+  'y',
+  'e',
+  'of',
+  'the',
+  'and',
+  'a',
+  'an',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'by',
+  'van',
+  'von',
+  'da',
+  'di',
 ]);
 
 // How one whitespace-delimited word is capitalised.
@@ -382,19 +429,26 @@ function isDeliberateCasing(value) {
 }
 
 function toProperCase(value) {
-  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  const text = String(value == null ? '' : value)
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return '';
   if (isDeliberateCasing(text)) return text;
 
   const words = text.toLowerCase().split(' ');
-  return words.map((word, index) => {
-    if (!word) return word;
-    // Capitalise at the start and after internal punctuation, so "o'neil" and
-    // "h.upmann" read correctly.
-    const rebuilt = word.replace(/(^|['\-./])([a-z0-9])/g, (match, sep, ch) => sep + ch.toUpperCase());
-    if (index > 0 && PROPERCASE_SMALL_WORDS.has(word) && !/[\d]/.test(word)) return word;
-    return rebuilt;
-  }).join(' ');
+  return words
+    .map((word, index) => {
+      if (!word) return word;
+      // Capitalise at the start and after internal punctuation, so "o'neil" and
+      // "h.upmann" read correctly.
+      const rebuilt = word.replace(
+        /(^|['\-./])([a-z0-9])/g,
+        (match, sep, ch) => sep + ch.toUpperCase()
+      );
+      if (index > 0 && PROPERCASE_SMALL_WORDS.has(word) && !/[\d]/.test(word)) return word;
+      return rebuilt;
+    })
+    .join(' ');
 }
 
 // The house that owns a label, or the label itself when nothing owns it. A
@@ -507,7 +561,9 @@ function createBrandIndex(entries) {
   // Resolves one brand string, optionally with the product title that carried
   // it. The title is what promotes a marque out of its parent house.
   function resolve(raw, title) {
-    const cleaned = String(raw == null ? '' : raw).replace(/&amp;/g, '&').trim();
+    const cleaned = String(raw == null ? '' : raw)
+      .replace(/&amp;/g, '&')
+      .trim();
     if (!cleaned) return 'Unknown';
 
     const key = brandKey(cleaned);
@@ -553,11 +609,13 @@ function createBrandIndex(entries) {
   // Two characters is the floor: "QI" is a real label, and the padded
   // word-boundary test below is what prevents a short name matching inside
   // ordinary prose.
-  const canonicalIndex = canonicalNames.map(name => ({
-    name,
-    key: brandKey(name),
-    house: houseKeyOf(brandKey(name)),
-  })).filter(entry => entry.key.length >= 2);
+  const canonicalIndex = canonicalNames
+    .map(name => ({
+      name,
+      key: brandKey(name),
+      house: houseKeyOf(brandKey(name)),
+    }))
+    .filter(entry => entry.key.length >= 2);
 
   // The brand a title names, when no source supplied one. Longest canonical
   // name wins, word-bounded, so "Rocky Patel" beats a shorter brand contained

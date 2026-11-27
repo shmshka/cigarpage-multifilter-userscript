@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.0.0
+// @version      4.0.1
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -35,20 +35,53 @@ const TAB_CONFIG = [
 ];
 
 const RANGE_CONFIG = [
-  { id: 'price', label: 'Price', dataKey: 'price', minKey: 'priceMin', maxKey: 'priceMax', stateKey: 'priceRange', step: 0.25, format: value => '$' + value.toFixed(2) },
-  { id: 'gauge', label: 'Gauge', dataKey: 'sizeGauge', minKey: 'gaugeMin', maxKey: 'gaugeMax', stateKey: 'gaugeRange', step: 1, format: value => String(value) },
-  { id: 'length', label: 'Length', dataKey: 'sizeLength', minKey: 'lengthMin', maxKey: 'lengthMax', stateKey: 'lengthRange', step: 0.05, format: value => Number(value.toFixed(2)).toString() + '"' },
+  {
+    id: 'price',
+    label: 'Price',
+    dataKey: 'price',
+    minKey: 'priceMin',
+    maxKey: 'priceMax',
+    stateKey: 'priceRange',
+    step: 0.25,
+    format: value => '$' + value.toFixed(2),
+  },
+  {
+    id: 'gauge',
+    label: 'Gauge',
+    dataKey: 'sizeGauge',
+    minKey: 'gaugeMin',
+    maxKey: 'gaugeMax',
+    stateKey: 'gaugeRange',
+    step: 1,
+    format: value => String(value),
+  },
+  {
+    id: 'length',
+    label: 'Length',
+    dataKey: 'sizeLength',
+    minKey: 'lengthMin',
+    maxKey: 'lengthMax',
+    stateKey: 'lengthRange',
+    step: 0.05,
+    format: value => Number(value.toFixed(2)).toString() + '"',
+  },
 ];
 
 // Money as displayed, with the site's own whitespace and currency symbol noise
 // removed. Returns NaN rather than 0 so "no price" never looks like "free".
 function parseMoney(text) {
-  const match = String(text == null ? '' : text).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  const match = String(text == null ? '' : text)
+    .replace(/,/g, '')
+    .match(/-?\d+(?:\.\d+)?/);
   return match ? parseFloat(match[0]) : NaN;
 }
 
 function textOf(el) {
-  return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
+  return el
+    ? String(el.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
 }
 
 // Packaging descriptors collapse so equivalent packagings share one filter
@@ -72,7 +105,9 @@ function derivePackFromName(name) {
   if (!name) return '';
   const lower = String(name).toLowerCase();
   const isBox = /\bbox\b/.test(lower);
-  const m = lower.match(/(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/);
+  const m = lower.match(
+    /(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/
+  );
   const count = m ? parseInt(m[1] || m[2] || m[3], 10) : null;
   if (isBox) return count !== null ? 'Box of ' + count : 'Box';
   if (count !== null) return count + ' Cigars';
@@ -95,7 +130,11 @@ function parseSize(raw) {
 function parseStrength(el) {
   if (!el) return { strength: '', strengthScore: null };
   const raw = String(el.getAttribute('data-strength') || el.className || '');
-  const tokens = raw.toLowerCase().split(',').map(t => t.trim()).filter(Boolean)
+  const tokens = raw
+    .toLowerCase()
+    .split(',')
+    .map(t => t.trim())
+    .filter(Boolean)
     .filter(t => /^(mild|medium|full)$/.test(t));
   if (!tokens.length) return { strength: '', strengthScore: null };
   const rank = { mild: 0, medium: 1, full: 2 };
@@ -162,46 +201,114 @@ function normalizeSku(value) {
 // "Gran", "Double" or "Short" are not sizes by themselves — "Gran Habano" is a
 // line, not a size — so they live in VITOLA_PHRASES as part of a full vitola.
 const VITOLA_WORDS = [
-  'robusto', 'toro', 'gordo', 'churchill', 'corona', 'panatela', 'lonsdale',
-  'torpedo', 'belicoso', 'perfecto', 'salomon', 'presidente', 'piramide', 'pyramid',
-  'figurado', 'diadema', 'culebra', 'lancero', 'lanceros', 'rothschild', 'rothchilde',
-  'sublime', 'canonazo', 'campana', 'dalia', 'exquisito', 'ninfa', 'laguito',
-  'celestial', 'wingman', 'majestic', 'regalia', 'gigante', 'hermoso', 'coronas',
-  'perlas', 'montesco', 'nacionales', 'especial', 'especiales', 'conquistador',
-  'vikingo', 'titan', 'brindis', 'armadas', 'gigantor', 'salamone',
+  'robusto',
+  'toro',
+  'gordo',
+  'churchill',
+  'corona',
+  'panatela',
+  'lonsdale',
+  'torpedo',
+  'belicoso',
+  'perfecto',
+  'salomon',
+  'presidente',
+  'piramide',
+  'pyramid',
+  'figurado',
+  'diadema',
+  'culebra',
+  'lancero',
+  'lanceros',
+  'rothschild',
+  'rothchilde',
+  'sublime',
+  'canonazo',
+  'campana',
+  'dalia',
+  'exquisito',
+  'ninfa',
+  'laguito',
+  'celestial',
+  'wingman',
+  'majestic',
+  'regalia',
+  'gigante',
+  'hermoso',
+  'coronas',
+  'perlas',
+  'montesco',
+  'nacionales',
+  'especial',
+  'especiales',
+  'conquistador',
+  'vikingo',
+  'titan',
+  'brindis',
+  'armadas',
+  'gigantor',
+  'salamone',
 ];
 
 // A multi-word vitola is matched before its parts, so "Double Corona" does not
 // leave a dangling "Double". These also rescue the modifier-only words.
 const VITOLA_PHRASES = [
-  'double corona', 'gran toro', 'gran robusto', 'gran churchill', 'gran corona',
-  'corona gorda', 'petite corona', 'petit corona', 'short corona', 'short robusto',
-  'short churchill', 'double robusto', 'double churchill', 'double toro',
-  'doble robusto', 'doble corona', 'doble toro',
-  'double perfecto', 'super toro', 'petite robusto', 'petit robusto', 'mini robusto',
-  'wide churchill', 'fat robusto', 'slim panatela', 'long corona',
+  'double corona',
+  'gran toro',
+  'gran robusto',
+  'gran churchill',
+  'gran corona',
+  'corona gorda',
+  'petite corona',
+  'petit corona',
+  'short corona',
+  'short robusto',
+  'short churchill',
+  'double robusto',
+  'double churchill',
+  'double toro',
+  'doble robusto',
+  'doble corona',
+  'doble toro',
+  'double perfecto',
+  'super toro',
+  'petite robusto',
+  'petit robusto',
+  'mini robusto',
+  'wide churchill',
+  'fat robusto',
+  'slim panatela',
+  'long corona',
 ];
 
 // Packaging and size decorations that sit after the line and must not become part
 // of it: '(5.5"x44)', '[Mazo/25]', '- 5 Cigars', '5pk', 'Box of 10'.
 function stripNameDecorations(text) {
-  return String(text == null ? '' : text)
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
-    .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
-    // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
-    // word only counts when a quantity follows or it ends the name: "Box-Pressed"
-    // is a shape, not a pack.
-    .replace(/\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi, ' ')
-    .replace(/\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi, ' ')
-    // "5pk", "10-pack", "20ct" put the quantity first.
-    .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
-    .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
-    .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
-    .replace(/\s*[-–—]\s*$/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return (
+    String(text == null ? '' : text)
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
+      .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
+      // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
+      // word only counts when a quantity follows or it ends the name: "Box-Pressed"
+      // is a shape, not a pack.
+      .replace(
+        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
+        ' '
+      )
+      .replace(
+        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi,
+        ' '
+      )
+      // "5pk", "10-pack", "20ct" put the quantity first.
+      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
+      .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
+      .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+      .replace(/\s*[-–—]\s*$/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 }
 
 // Where the vitola starts in a cleaned name, or -1 when none is recognised.
@@ -218,7 +325,10 @@ function vitolaIndex(text) {
   };
 
   for (const phrase of VITOLA_PHRASES) {
-    const pattern = new RegExp('(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])', 'i');
+    const pattern = new RegExp(
+      '(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])',
+      'i'
+    );
     consider(pattern.exec(lower));
   }
 
@@ -242,11 +352,16 @@ function vitolaIndex(text) {
 // Returns '' when the title names no recognisable vitola, because a line purge
 // built on a guess would hide products the user never pointed at.
 function lineNameFor(rawName) {
-  const cleaned = stripNameDecorations(String(rawName == null ? '' : rawName).replace(/\s+/g, ' ').trim());
+  const cleaned = stripNameDecorations(
+    String(rawName == null ? '' : rawName)
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
   if (!cleaned) return '';
   const index = vitolaIndex(cleaned);
   if (index <= 0) return '';
-  return cleaned.slice(0, index)
+  return cleaned
+    .slice(0, index)
     .replace(/[\s\-–—,;:/]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -261,24 +376,29 @@ function lineKey(value) {
 function parseDealRow(row) {
   if (!row) return null;
   const fields = readCustomFields(row);
-  const name = textOf(row.querySelector('.information-data .product-name'))
-    || cleanBrand(row.getAttribute('data-name'));
+  const name =
+    textOf(row.querySelector('.information-data .product-name')) ||
+    cleanBrand(row.getAttribute('data-name'));
   const button = row.querySelector('button.add-to-cart-button');
   const size = parseSize(fields.Size || name);
   const strength = parseStrength(row.querySelector('.strength-bar-content'));
   const sku = cleanBrand(
-    row.getAttribute('data-member-price-sku')
-    || (button && button.getAttribute('data-product-sku'))
-    || (fields.SKU || '').replace(/^SKU:\s*/i, '')
+    row.getAttribute('data-member-price-sku') ||
+      (button && button.getAttribute('data-product-sku')) ||
+      (fields.SKU || '').replace(/^SKU:\s*/i, '')
   );
   const stockText = textOf(row.querySelector('.stock'));
-  const priceEl = row.querySelector('td [data-product-price-without-tax]')
-    || row.querySelector('[data-product-price-without-tax]');
-  const msrpEl = row.querySelector('td [data-product-rrp-price-without-tax]')
-    || row.querySelector('[data-product-rrp-price-without-tax]');
+  const priceEl =
+    row.querySelector('td [data-product-price-without-tax]') ||
+    row.querySelector('[data-product-price-without-tax]');
+  const msrpEl =
+    row.querySelector('td [data-product-rrp-price-without-tax]') ||
+    row.querySelector('[data-product-rrp-price-without-tax]');
   return {
     layout: 'deal-list',
-    productId: cleanBrand(row.getAttribute('data-entity-id') || (button && button.getAttribute('data-product-id'))),
+    productId: cleanBrand(
+      row.getAttribute('data-entity-id') || (button && button.getAttribute('data-product-id'))
+    ),
     sku,
     name,
     brand: cleanBrand(row.getAttribute('data-product-brand')),
@@ -304,8 +424,8 @@ function parseDealRow(row) {
 // Deal page, grid layout: article.card[data-member-price-sku].
 function parseDealCard(card) {
   if (!card) return null;
-  const name = cleanBrand(card.getAttribute('data-name'))
-    || textOf(card.querySelector('.card-title'));
+  const name =
+    cleanBrand(card.getAttribute('data-name')) || textOf(card.querySelector('.card-title'));
   const size = parseSize(name);
   const priceEl = card.querySelector('.price-section--primary');
   const msrpEl = card.querySelector('.live-price__msrp, .price--rrp');
@@ -314,17 +434,21 @@ function parseDealCard(card) {
   // The old parser hard-coded soldOut:false, so the Stock toggle never hid one.
   const hasBuyButton = !!card.querySelector('.add-to-cart-button');
   const soldOut = !hasBuyButton && /out of stock|sold out/i.test(textOf(card));
-  const inStock = soldOut ? false : (hasBuyButton ? true : null);
+  const inStock = soldOut ? false : hasBuyButton ? true : null;
   return {
     layout: 'deal-grid',
-    productId: cleanBrand(card.getAttribute('data-entity-id') || card.getAttribute('data-product-id')),
+    productId: cleanBrand(
+      card.getAttribute('data-entity-id') || card.getAttribute('data-product-id')
+    ),
     sku: cleanBrand(card.getAttribute('data-member-price-sku')),
     name,
     brand: cleanBrand(card.getAttribute('data-product-brand')),
     pack: derivePackFromName(name),
     packRaw: '',
     // data-product-price is the authoritative number; the text is a fallback.
-    price: parseMoney(card.getAttribute('data-product-price')) || parseMoney(priceEl && priceEl.textContent),
+    price:
+      parseMoney(card.getAttribute('data-product-price')) ||
+      parseMoney(priceEl && priceEl.textContent),
     msrp: parseMoney(msrpEl && msrpEl.textContent),
     sizeLength: size.sizeLength,
     sizeGauge: size.sizeGauge,
@@ -359,10 +483,14 @@ function parseCategoryCard(card) {
     brand: null,
     pack: derivePackFromName(name),
     packRaw: '',
-    price: liveAmount ? parseFloat(liveAmount.getAttribute('data-live-amount')) : parseMoney(priceEl && priceEl.textContent),
-    msrp: msrpEl ? parseMoney(msrpEl.textContent) : (card.querySelector('[data-live-msrp]')
-      ? parseFloat(card.querySelector('[data-live-msrp]').getAttribute('data-live-msrp'))
-      : NaN),
+    price: liveAmount
+      ? parseFloat(liveAmount.getAttribute('data-live-amount'))
+      : parseMoney(priceEl && priceEl.textContent),
+    msrp: msrpEl
+      ? parseMoney(msrpEl.textContent)
+      : card.querySelector('[data-live-msrp]')
+        ? parseFloat(card.querySelector('[data-live-msrp]').getAttribute('data-live-msrp'))
+        : NaN,
     sizeLength: size.sizeLength,
     sizeGauge: size.sizeGauge,
     strength: '',
@@ -400,7 +528,9 @@ function parseVariant(rawVariant) {
 
 function parseVariants(raw) {
   if (raw == null || raw === '') return [];
-  const decoded = String(raw).replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const decoded = String(raw)
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
   let list;
   try {
     list = JSON.parse(decoded);
@@ -467,11 +597,11 @@ function parseDealGroup(entry) {
     description: stripHtml(entry.description),
     products: Array.isArray(entry.products)
       ? entry.products.map(p => ({
-        productId: p.id == null ? '' : String(p.id),
-        sku: cleanBrand(p.sku),
-        price: Number(p.price),
-        sortOrder: Number(p.productSortOrder) || 0,
-      }))
+          productId: p.id == null ? '' : String(p.id),
+          sku: cleanBrand(p.sku),
+          price: Number(p.price),
+          sortOrder: Number(p.productSortOrder) || 0,
+        }))
       : [],
   };
 }
@@ -642,8 +772,8 @@ const BRAND_FOLD = {
   // comparator cannot split without guessing at capitalisation.
   epcarrillo: 'e p carrillo',
   'ace prime': 'ace prime cigars',
-  'dunbarton': 'dunbarton tobacco and trust',
-  'jcnewman': 'j c newman',
+  dunbarton: 'dunbarton tobacco and trust',
+  jcnewman: 'j c newman',
   'el viejo': 'el viejo continente',
   emilio: 'emilio cigars',
   lofb: 'league of fat bastards',
@@ -658,7 +788,7 @@ const BRAND_FOLD = {
   // under the parent: 601 has 5 distinct SKUs against 67 Espinosa rows, and
   // Lost & Found has 4 against 361 Caldwell rows. Keeping them separate split
   // one line across two Brand-tab entries.
-  '601': 'espinosa',
+  601: 'espinosa',
   'caldwell lost found': 'caldwell',
 
   // Lines the directory publishes as brands but that never carry rows of their
@@ -738,13 +868,38 @@ const BRAND_CANONICAL = {
 const MARCA_BY_TITLE = [
   // The site files Undercrown under Liga Privada, so Liga Privada is a parent
   // here as well as a marque of its own.
-  { key: 'undercrown', display: 'Undercrown', parents: ['drew estate', 'liga privada'], pattern: /\bundercrown\b/i },
-  { key: 'tabak especial', display: 'Tabak Especial', parents: ['drew estate'], pattern: /\btabak\b/i },
+  {
+    key: 'undercrown',
+    display: 'Undercrown',
+    parents: ['drew estate', 'liga privada'],
+    pattern: /\bundercrown\b/i,
+  },
+  {
+    key: 'tabak especial',
+    display: 'Tabak Especial',
+    parents: ['drew estate'],
+    pattern: /\btabak\b/i,
+  },
   { key: 'java', display: 'Java', parents: ['drew estate'], pattern: /\bjava\b/i },
   { key: 'blackened', display: 'Blackened', parents: ['drew estate'], pattern: /\bblackened\b/i },
-  { key: 'herrera esteli', display: 'Herrera Esteli', parents: ['drew estate'], pattern: /\bherrera esteli\b/i },
-  { key: 'nica rustica', display: 'Nica Rustica', parents: ['drew estate'], pattern: /\bnica rustica\b/i },
-  { key: 'liga privada', display: 'Liga Privada', parents: ['drew estate'], pattern: /\bliga privada\b/i },
+  {
+    key: 'herrera esteli',
+    display: 'Herrera Esteli',
+    parents: ['drew estate'],
+    pattern: /\bherrera esteli\b/i,
+  },
+  {
+    key: 'nica rustica',
+    display: 'Nica Rustica',
+    parents: ['drew estate'],
+    pattern: /\bnica rustica\b/i,
+  },
+  {
+    key: 'liga privada',
+    display: 'Liga Privada',
+    parents: ['drew estate'],
+    pattern: /\bliga privada\b/i,
+  },
 ];
 
 // A brand that is its own label but still belongs to a parent house. Used only
@@ -764,7 +919,8 @@ const BRAND_PARENT = {
 // An accessory title is not a bundle of cigars, whatever brands it names. The
 // storefront sells lighters and cutters "with Punch" or "w/ Punch Cutter", and
 // the cutter word is not the Punch cigar house.
-const ACCESSORY_PATTERN = /\b(?:lighter|torch|flame|cutter|punch\s+cutter|guillotine|ashtray|spittoon|humidor|case|pouch|holster|knife)\b/i;
+const ACCESSORY_PATTERN =
+  /\b(?:lighter|torch|flame|cutter|punch\s+cutter|guillotine|ashtray|spittoon|humidor|case|pouch|holster|knife)\b/i;
 
 // Labels the site uses for mixed or non-cigar listings. They are real directory
 // entries, but they describe the packaging rather than a house, so they are
@@ -807,7 +963,7 @@ const BRAND_RENAMES = {
   'Romeo y Julieta Reserva': 'Romeo y Julieta',
   'Don Pepin Garcia': 'My Father',
   'Dime Bank': 'Preemption Cigar Co.',
-  '601': 'Espinosa',
+  601: 'Espinosa',
   'Caldwell Lost & Found': 'Caldwell',
   'Kristoff Original Maduro': 'Kristoff',
   'Ace Prime': 'Ace Prime Cigars',
@@ -836,8 +992,29 @@ const BRAND_RENAMES = {
 //   - a word inside the name mixes case on purpose (ADVentura, AyC), or runs an
 //     initialism into a word (E.P.Carrillo)
 const PROPERCASE_SMALL_WORDS = new Set([
-  'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'of', 'the', 'and', 'a',
-  'an', 'in', 'on', 'at', 'to', 'for', 'by', 'van', 'von', 'da', 'di',
+  'de',
+  'del',
+  'la',
+  'las',
+  'el',
+  'los',
+  'y',
+  'e',
+  'of',
+  'the',
+  'and',
+  'a',
+  'an',
+  'in',
+  'on',
+  'at',
+  'to',
+  'for',
+  'by',
+  'van',
+  'von',
+  'da',
+  'di',
 ]);
 
 // How one whitespace-delimited word is capitalised.
@@ -861,19 +1038,26 @@ function isDeliberateCasing(value) {
 }
 
 function toProperCase(value) {
-  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  const text = String(value == null ? '' : value)
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return '';
   if (isDeliberateCasing(text)) return text;
 
   const words = text.toLowerCase().split(' ');
-  return words.map((word, index) => {
-    if (!word) return word;
-    // Capitalise at the start and after internal punctuation, so "o'neil" and
-    // "h.upmann" read correctly.
-    const rebuilt = word.replace(/(^|['\-./])([a-z0-9])/g, (match, sep, ch) => sep + ch.toUpperCase());
-    if (index > 0 && PROPERCASE_SMALL_WORDS.has(word) && !/[\d]/.test(word)) return word;
-    return rebuilt;
-  }).join(' ');
+  return words
+    .map((word, index) => {
+      if (!word) return word;
+      // Capitalise at the start and after internal punctuation, so "o'neil" and
+      // "h.upmann" read correctly.
+      const rebuilt = word.replace(
+        /(^|['\-./])([a-z0-9])/g,
+        (match, sep, ch) => sep + ch.toUpperCase()
+      );
+      if (index > 0 && PROPERCASE_SMALL_WORDS.has(word) && !/[\d]/.test(word)) return word;
+      return rebuilt;
+    })
+    .join(' ');
 }
 
 // The house that owns a label, or the label itself when nothing owns it. A
@@ -986,7 +1170,9 @@ function createBrandIndex(entries) {
   // Resolves one brand string, optionally with the product title that carried
   // it. The title is what promotes a marque out of its parent house.
   function resolve(raw, title) {
-    const cleaned = String(raw == null ? '' : raw).replace(/&amp;/g, '&').trim();
+    const cleaned = String(raw == null ? '' : raw)
+      .replace(/&amp;/g, '&')
+      .trim();
     if (!cleaned) return 'Unknown';
 
     const key = brandKey(cleaned);
@@ -1032,11 +1218,13 @@ function createBrandIndex(entries) {
   // Two characters is the floor: "QI" is a real label, and the padded
   // word-boundary test below is what prevents a short name matching inside
   // ordinary prose.
-  const canonicalIndex = canonicalNames.map(name => ({
-    name,
-    key: brandKey(name),
-    house: houseKeyOf(brandKey(name)),
-  })).filter(entry => entry.key.length >= 2);
+  const canonicalIndex = canonicalNames
+    .map(name => ({
+      name,
+      key: brandKey(name),
+      house: houseKeyOf(brandKey(name)),
+    }))
+    .filter(entry => entry.key.length >= 2);
 
   // The brand a title names, when no source supplied one. Longest canonical
   // name wins, word-bounded, so "Rocky Patel" beats a shorter brand contained
@@ -1126,14 +1314,21 @@ function createBrandIndex(entries) {
 // groups ("...price drops to $19.99 on 4+", "$15 each on 5+"). Flat prices and
 // "from $X" ranges are not tiers, and returning null for them is correct.
 function parseTierFromTitle(title) {
-  const text = String(title == null ? '' : title).replace(/\s+/g, ' ').trim();
+  const text = String(title == null ? '' : title)
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return null;
 
   const money = '(\\$\\s?\\d+(?:[.,]\\d+)?)';
   const qty = '(\\d+)';
 
-  const fixed = text.match(new RegExp(money + '\\s*(?:each|apiece|per)\\s*(?:on|at|for)?\\s*' + qty + '\\+', 'i'))
-    || text.match(new RegExp(money + '\\s*(?:each|apiece|per)?\\s*(?:on|at|for)\\s*' + qty + '\\s*\\+', 'i'));
+  const fixed =
+    text.match(
+      new RegExp(money + '\\s*(?:each|apiece|per)\\s*(?:on|at|for)?\\s*' + qty + '\\+', 'i')
+    ) ||
+    text.match(
+      new RegExp(money + '\\s*(?:each|apiece|per)?\\s*(?:on|at|for)\\s*' + qty + '\\s*\\+', 'i')
+    );
   if (fixed) {
     return {
       kind: 'fixed',
@@ -1143,7 +1338,9 @@ function parseTierFromTitle(title) {
     };
   }
 
-  const percent = text.match(new RegExp('(\\d+(?:\\.\\d+)?)\\s*%\\s*off[^0-9]{0,20}' + qty + '\\s*\\+', 'i'));
+  const percent = text.match(
+    new RegExp('(\\d+(?:\\.\\d+)?)\\s*%\\s*off[^0-9]{0,20}' + qty + '\\s*\\+', 'i')
+  );
   if (percent) {
     return {
       kind: 'percent',
@@ -1252,9 +1449,14 @@ function createEnrichmentIndex() {
   // Accepts either a raw SearchSpring hit or an already-normalised product, so
   // a cached index round-trips without being parsed twice.
   function addHit(hit) {
-    const product = hit && hit.variants && hit.layout === undefined && hit.productId !== undefined && hit.categories
-      ? hit
-      : parseSearchSpringHit(hit);
+    const product =
+      hit &&
+      hit.variants &&
+      hit.layout === undefined &&
+      hit.productId !== undefined &&
+      hit.categories
+        ? hit
+        : parseSearchSpringHit(hit);
     if (!product || !product.productId) return false;
     productsById.set(product.productId, product);
     const parentSku = normalizeSku(product.sku);
@@ -1325,13 +1527,27 @@ function createEnrichmentIndex() {
     resolve,
     variantsFor,
     productFor,
-    get size() { return productsById.size; },
-    get variantSize() { return variantsBySku.size; },
-    get unresolved() { return [...unresolved]; },
-    get complete() { return complete; },
-    get expected() { return expected; },
-    markStarted(count) { expected = Number(count) || 0; },
-    markComplete() { complete = true; },
+    get size() {
+      return productsById.size;
+    },
+    get variantSize() {
+      return variantsBySku.size;
+    },
+    get unresolved() {
+      return [...unresolved];
+    },
+    get complete() {
+      return complete;
+    },
+    get expected() {
+      return expected;
+    },
+    markStarted(count) {
+      expected = Number(count) || 0;
+    },
+    markComplete() {
+      complete = true;
+    },
   };
 }
 
@@ -1346,8 +1562,14 @@ async function loadCatalogue(index, options) {
   const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
   const pause = Number(opts.pauseMs) >= 0 ? Number(opts.pauseMs) : 120;
 
-  const url = page => origin + '/api/search/search.json?siteId=' + encodeURIComponent(siteId)
-    + '&resultsFormat=native&resultsPerPage=' + perPage + '&page=' + page;
+  const url = page =>
+    origin +
+    '/api/search/search.json?siteId=' +
+    encodeURIComponent(siteId) +
+    '&resultsFormat=native&resultsPerPage=' +
+    perPage +
+    '&page=' +
+    page;
 
   const first = await fetchJson(url(1));
   if (!first || !first.pagination) throw new Error('catalogue: unexpected response');
@@ -1378,7 +1600,9 @@ async function loadCatalogue(index, options) {
       payload = await fetchJson(url(page));
     } catch (err) {
       // One failed page leaves a hole; stop rather than pretend the rest covers.
-      throw new Error('catalogue: page ' + page + ' failed: ' + (err && err.message ? err.message : err));
+      throw new Error(
+        'catalogue: page ' + page + ' failed: ' + (err && err.message ? err.message : err)
+      );
     }
     pageSize = consume(payload);
     if (onProgress) onProgress(fetched, first.pagination.totalResults);
@@ -1386,11 +1610,19 @@ async function loadCatalogue(index, options) {
   }
 
   index.markComplete();
-  return { fetched, expected: Number(first.pagination.totalResults), complete: fetched >= Number(first.pagination.totalResults) };
+  return {
+    fetched,
+    expected: Number(first.pagination.totalResults),
+    complete: fetched >= Number(first.pagination.totalResults),
+  };
 }
 
 async function fetchJson(url) {
-  const response = await fetch(url, { credentials: 'omit', headers: { Accept: 'application/json' }, cache: 'no-store' });
+  const response = await fetch(url, {
+    credentials: 'omit',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+  });
   if (!response.ok) throw new Error('HTTP ' + response.status);
   return response.json();
 }
@@ -1468,7 +1700,8 @@ function createDealGridAdapter() {
 // recommendation carousels on the cart, 404 and home pages, and those are not
 // listings: treating one as a category page made the panel append the whole
 // 2,587-product catalogue to a 404. Only the site's real results containers count.
-const CATEGORY_LISTING_SCOPE = '#searchspring-content, #product-listing-container, ul.productGrid.ss__results';
+const CATEGORY_LISTING_SCOPE =
+  '#searchspring-content, #product-listing-container, ul.productGrid.ss__results';
 
 function categoryListingRoot(doc) {
   const d = doc || document;
@@ -1552,9 +1785,7 @@ function observeNewRows(adapter, isTracked, onNewRows) {
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
         if (node.nodeType !== 1) continue;
-        const matchesRow = node.matches
-          ? node.matches('tr.deals-card, article.card')
-          : false;
+        const matchesRow = node.matches ? node.matches('tr.deals-card, article.card') : false;
         const wrapsRow = node.querySelector
           ? !!node.querySelector('tr.deals-card, article.card')
           : false;
@@ -1575,46 +1806,18 @@ function observeNewRows(adapter, isTracked, onNewRows) {
   observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
   return {
     disconnect() {
-      if (scheduled !== null) { clearTimeout(scheduled); scheduled = null; }
+      if (scheduled !== null) {
+        clearTimeout(scheduled);
+        scheduled = null;
+      }
       observer.disconnect();
     },
   };
 }
 
-// Scroll until the page stops producing new rows.
-//
-// Retired as the loading mechanism: driving a scroll listener meant moving the
-// viewport, which the user sees. src/load.js fetches each page instead. Kept
-// only because the e2e suites use it to fill a page for assertions.
-async function scrollUntilComplete(adapter, expectedCount, options) {
-  const opts = options || {};
-  const maxScrolls = Number(opts.maxScrolls) > 0 ? Number(opts.maxScrolls) : 60;
-  const quiet = Number(opts.quietScrolls) > 0 ? Number(opts.quietScrolls) : 2;
-  const pause = Number(opts.pauseMs) > 0 ? Number(opts.pauseMs) : 700;
-  let lastCount = adapter.rows().length;
-  let quietRuns = 0;
-
-  for (let i = 0; i < maxScrolls; i++) {
-    if (expectedCount != null && adapter.rows().length >= expectedCount) break;
-    window.scrollTo(0, document.documentElement.scrollHeight);
-    await new Promise(resolve => setTimeout(resolve, pause));
-    const count = adapter.rows().length;
-    if (count === lastCount) {
-      quietRuns++;
-      if (quietRuns >= quiet) break;
-    } else {
-      quietRuns = 0;
-      lastCount = count;
-    }
-  }
-
-  const total = adapter.rows().length;
-  return {
-    total,
-    expected: expectedCount,
-    complete: expectedCount == null ? null : total >= expectedCount,
-  };
-}
+// Scroll-free loading has replaced every caller of this. It is not kept for the
+// e2e suites either: they fetch, and a dead function with a comment claiming
+// otherwise is a trap for the next reader.
 
   // ---- src/load.js ----
 // Loading the rest of a listing without moving the page.
@@ -1638,8 +1841,10 @@ async function scrollUntilComplete(adapter, expectedCount, options) {
 // from the controller is what makes the filter set exact; guessing a slug is not.
 function currentSearchParams() {
   try {
-    const controller = window.searchspring && window.searchspring.controller
-      && window.searchspring.controller.search;
+    const controller =
+      window.searchspring &&
+      window.searchspring.controller &&
+      window.searchspring.controller.search;
     const params = controller && controller.params;
     if (!params || !Array.isArray(params.filters)) return null;
     return params.filters
@@ -1652,11 +1857,19 @@ function currentSearchParams() {
 
 function searchSpringUrl(filters, page, perPage) {
   const query = filters
-    .map(filter => '&filter.' + encodeURIComponent(filter.field) + '=' + encodeURIComponent(filter.value))
+    .map(
+      filter =>
+        '&filter.' + encodeURIComponent(filter.field) + '=' + encodeURIComponent(filter.value)
+    )
     .join('');
-  return 'https://h6158n.a.searchspring.io/api/search/search.json?siteId=h6158n'
-    + '&resultsFormat=native&resultsPerPage=' + (perPage || 100)
-    + '&page=' + page + query;
+  return (
+    'https://h6158n.a.searchspring.io/api/search/search.json?siteId=h6158n' +
+    '&resultsFormat=native&resultsPerPage=' +
+    (perPage || 100) +
+    '&page=' +
+    page +
+    query
+  );
 }
 
 // Where new items belong: the parent of an item already on the page.
@@ -1714,9 +1927,10 @@ async function appendDealPage(pageNumber) {
   const html = await response.text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
 
-  const selector = adapter.layout === 'deal-list'
-    ? '#grouped-list tr.deals-card'
-    : 'article.card[data-member-price-sku]';
+  const selector =
+    adapter.layout === 'deal-list'
+      ? '#grouped-list tr.deals-card'
+      : 'article.card[data-member-price-sku]';
 
   const container = appendContainerFor();
   const incoming = doc.querySelectorAll(selector);
@@ -1736,10 +1950,14 @@ function rowKeyOf(node) {
   const product = productNodeIn(node);
   if (!product) return '';
   if (adapter.layout === 'deal-list') {
-    return product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || '';
+    return (
+      product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || ''
+    );
   }
   if (adapter.layout === 'deal-grid') {
-    return product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || '';
+    return (
+      product.getAttribute('data-member-price-sku') || product.getAttribute('data-entity-id') || ''
+    );
   }
   return product.getAttribute('data-product-id') || '';
 }
@@ -1779,9 +1997,10 @@ function appendUniqueRows(container, nodes) {
 // `article.card`, so the adapter hides and sorts it like any other.
 function buildCategoryCard(hit, wrapperTemplate) {
   const wrapper = wrapperTemplate.cloneNode(true);
-  const card = wrapper.matches && wrapper.matches('article.card')
-    ? wrapper
-    : (wrapper.querySelector('article.card') || wrapper);
+  const card =
+    wrapper.matches && wrapper.matches('article.card')
+      ? wrapper
+      : wrapper.querySelector('article.card') || wrapper;
 
   card.setAttribute('data-product-id', String(hit.uid));
   // A clone inherits the template's identity attributes, which would make every
@@ -1798,10 +2017,14 @@ function buildCategoryCard(hit, wrapperTemplate) {
   // Every nested identity reference follows the new card. Leaving one behind
   // makes the card's own controls act on the template product: the image link
   // opens it, and "Compare" selects it.
-  for (const el of card.querySelectorAll('[data-entity-id]')) el.setAttribute('data-entity-id', String(hit.uid));
-  for (const el of card.querySelectorAll('[data-product-id]')) el.setAttribute('data-product-id', String(hit.uid));
-  for (const el of card.querySelectorAll('[data-live-for]')) el.setAttribute('data-live-for', String(hit.uid));
-  for (const compare of card.querySelectorAll('input[name="products[]"]')) compare.value = String(hit.uid);
+  for (const el of card.querySelectorAll('[data-entity-id]'))
+    el.setAttribute('data-entity-id', String(hit.uid));
+  for (const el of card.querySelectorAll('[data-product-id]'))
+    el.setAttribute('data-product-id', String(hit.uid));
+  for (const el of card.querySelectorAll('[data-live-for]'))
+    el.setAttribute('data-live-for', String(hit.uid));
+  for (const compare of card.querySelectorAll('input[name="products[]"]'))
+    compare.value = String(hit.uid);
   for (const label of card.querySelectorAll('label[for^="compare-"]')) {
     label.setAttribute('for', 'compare-' + hit.uid);
     const input = label.querySelector('input');
@@ -1811,10 +2034,13 @@ function buildCategoryCard(hit, wrapperTemplate) {
   // The hidden details block belongs to the template product. Category cards
   // publish no trustworthy blend data for another product, so remove it rather
   // than let Details show the wrong cigar.
-  for (const node of card.querySelectorAll('.information-show-details-box, .blend-info')) node.remove();
+  for (const node of card.querySelectorAll('.information-show-details-box, .blend-info'))
+    node.remove();
 
   // One product URL for every link on the card: image, title, and CTA.
-  for (const anchor of card.querySelectorAll('.card-figure__link, .card-title a, .card-actions a, a[data-event-type="product-click"]')) {
+  for (const anchor of card.querySelectorAll(
+    '.card-figure__link, .card-title a, .card-actions a, a[data-event-type="product-click"]'
+  )) {
     if (hit.url) anchor.setAttribute('href', hit.url);
     else anchor.removeAttribute('href');
   }
@@ -1930,7 +2156,10 @@ function isBlockedPaginationRequest(url, method, init) {
   if (init && init.headers && init.headers[PANEL_REQUEST_HEADER] === '1') return false;
   try {
     const parsed = new URL(url, location.href);
-    const page = parseInt(parsed.searchParams.get('page') || parsed.searchParams.get('p') || '1', 10);
+    const page = parseInt(
+      parsed.searchParams.get('page') || parsed.searchParams.get('p') || '1',
+      10
+    );
     if (!Number.isFinite(page) || page <= 1) return false;
 
     // SearchSpring paginates category listings through search.json.
@@ -2005,7 +2234,10 @@ function installScrollBlockers(doc) {
   if (!w.__cpScrollBlocked) {
     w.__cpScrollBlocked = { removed: 0 };
 
-    for (const proto of [w.EventTarget && w.EventTarget.prototype, w.Window && w.Window.prototype].filter(Boolean)) {
+    for (const proto of [
+      w.EventTarget && w.EventTarget.prototype,
+      w.Window && w.Window.prototype,
+    ].filter(Boolean)) {
       const original = proto.addEventListener;
       if (!original || original.__cpWrapped) continue;
       const wrapped = function (type, listener, options) {
@@ -2018,7 +2250,11 @@ function installScrollBlockers(doc) {
         return original.call(this, type, listener, options);
       };
       wrapped.__cpWrapped = true;
-      try { proto.addEventListener = wrapped; } catch (_) { /* frozen prototype */ }
+      try {
+        proto.addEventListener = wrapped;
+      } catch (_) {
+        /* frozen prototype */
+      }
     }
   }
 
@@ -2027,14 +2263,16 @@ function installScrollBlockers(doc) {
     style.id = 'cigarpage-filter-no-scroll-load';
     // Remove the sentinel from layout, and stop the theme's own loading spinner
     // from reserving space that would keep the page scrollable.
-    style.textContent = '[data-infinite-scroll-status]{display:none !important;}'
-      + '.infinite-scroll-status{display:none !important;}';
+    style.textContent =
+      '[data-infinite-scroll-status]{display:none !important;}' +
+      '.infinite-scroll-status{display:none !important;}';
     (doc.head || doc.documentElement).appendChild(style);
   }
 
   // Tell the search controller there is nothing after the current page.
   try {
-    const controller = w.searchspring && w.searchspring.controller && w.searchspring.controller.search;
+    const controller =
+      w.searchspring && w.searchspring.controller && w.searchspring.controller.search;
     const pagination = controller && controller.store && controller.store.pagination;
     if (pagination && pagination.totalPages != null) {
       pagination.currentPage = pagination.totalPages;
@@ -2043,7 +2281,9 @@ function installScrollBlockers(doc) {
     if (controller && controller.page && typeof controller.page === 'object') {
       controller.page.next = null;
     }
-  } catch (_) { /* the listener block above is the primary mechanism */ }
+  } catch (_) {
+    /* the listener block above is the primary mechanism */
+  }
 }
 
 // The theme re-renders the listing (and its sentinel) when results change, which
@@ -2081,7 +2321,9 @@ function guardAgainstRerender() {
 // the storefront reads it, including the Add to Cart button and quantity input,
 // so buying a backfilled row cannot add the template's product.
 function feedRowFor(groupEntry) {
-  const template = document.querySelector('#grouped-list tr.deals-card, article.card[data-member-price-sku]');
+  const template = document.querySelector(
+    '#grouped-list tr.deals-card, article.card[data-member-price-sku]'
+  );
   if (!template) return null;
   const row = template.cloneNode(true);
 
@@ -2102,10 +2344,10 @@ function feedRowFor(groupEntry) {
 // Remove the template product's own facts from a cloned row.
 function stripTemplateContent(row) {
   for (const node of row.querySelectorAll(
-    '.blend-info, .information-show-details-box, .card-text.brand, sv-product-loyalty-points,'
-    + ' .product-status-message, .card-figcaption label, .card-figcaption input,'
-    + ' .rrp-price--withoutTax, .live-price__msrp, [data-product-rrp-price-without-tax],'
-    + ' .information-blend-info, .information-show-details'
+    '.blend-info, .information-show-details-box, .card-text.brand, sv-product-loyalty-points,' +
+      ' .product-status-message, .card-figcaption label, .card-figcaption input,' +
+      ' .rrp-price--withoutTax, .live-price__msrp, [data-product-rrp-price-without-tax],' +
+      ' .information-blend-info, .information-show-details'
   )) {
     node.remove();
   }
@@ -2120,7 +2362,9 @@ function stripTemplateContent(row) {
   // record either.
   for (const cell of row.querySelectorAll('td')) {
     if (cell.querySelector('button, input, [data-product-price-without-tax]')) continue;
-    const text = String(cell.textContent || '').replace(/\s+/g, ' ').trim();
+    const text = String(cell.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (/\d/.test(text) && /\b(cigars?|packs?|box|tins?|mazo|bundle|wheel)\b/i.test(text)) {
       cell.textContent = '';
     }
@@ -2140,11 +2384,16 @@ function rewriteRowIdentity(row, identity) {
   row.removeAttribute('data-position');
   row.removeAttribute('data-test');
 
-  for (const el of row.querySelectorAll('[data-entity-id]')) el.setAttribute('data-entity-id', productId);
-  for (const el of row.querySelectorAll('[data-product-id]')) el.setAttribute('data-product-id', productId);
-  for (const el of row.querySelectorAll('[data-live-for]')) el.setAttribute('data-live-for', productId);
-  for (const el of row.querySelectorAll('[data-product-sku]')) el.setAttribute('data-product-sku', sku);
-  for (const el of row.querySelectorAll('[data-product-url]')) el.removeAttribute('data-product-url');
+  for (const el of row.querySelectorAll('[data-entity-id]'))
+    el.setAttribute('data-entity-id', productId);
+  for (const el of row.querySelectorAll('[data-product-id]'))
+    el.setAttribute('data-product-id', productId);
+  for (const el of row.querySelectorAll('[data-live-for]'))
+    el.setAttribute('data-live-for', productId);
+  for (const el of row.querySelectorAll('[data-product-sku]'))
+    el.setAttribute('data-product-sku', sku);
+  for (const el of row.querySelectorAll('[data-product-url]'))
+    el.removeAttribute('data-product-url');
 
   const suffixFor = id => {
     const match = String(id || '').match(/-(mobile|desktop|grid)$/);
@@ -2200,7 +2449,8 @@ function rewriteRowIdentity(row, identity) {
     for (const cell of row.querySelectorAll(
       '[data-product-price-without-tax], .price-section--primary, [data-live-amount]'
     )) {
-      if (cell.hasAttribute('data-live-amount')) cell.setAttribute('data-live-amount', String(price));
+      if (cell.hasAttribute('data-live-amount'))
+        cell.setAttribute('data-live-amount', String(price));
       else cell.textContent = '$' + price.toFixed(2);
     }
   } else {
@@ -2307,20 +2557,41 @@ async function loadWholeListing(options) {
     // site renders per page cannot truncate the walk.
     const expected = adapter.expectedCount(dealGroup);
     const startPage = currentPageNumber() > 1 ? 1 : 2;
+    // How the walk ended, so a caller can tell a complete listing from one that
+    // stopped for another reason. "Added rows" is not enough: the feed backfill
+    // below can supply a row a page never rendered, which is legitimate, while a
+    // walk that hit a page cap left real pages unfetched, which is not.
+    let pagesWalked = 0;
+    let finish = 'cap';
+    // Rows already in the document when the walk began. A second fill on the same
+    // page starts at the total and finishes in one page; that is complete, and the
+    // starting count is what makes the report say so rather than look truncated.
+    const startRows = adapter.rows().length;
 
     for (let page = startPage; page <= maxPages; page++) {
       let result;
       try {
         result = await appendDealPage(page);
       } catch (err) {
-        console.log('[CigarPage Filter] page ' + page + ' failed:', err && err.message ? err.message : err);
+        console.log(
+          '[CigarPage Filter] page ' + page + ' failed:',
+          err && err.message ? err.message : err
+        );
+        finish = 'page-failed';
         break;
       }
+      pagesWalked++;
       added += result.added;
       // A page with rows but nothing new is the current page or a repeat; a page
       // with no rows at all is beyond the end of the listing.
-      if (result.total === 0) break;
-      if (expected && adapter.rows().length >= expected) break;
+      if (result.total === 0) {
+        finish = 'end-of-listing';
+        break;
+      }
+      if (expected && adapter.rows().length >= expected) {
+        finish = 'feed-complete';
+        break;
+      }
     }
 
     // The pager is not always complete: a group can list products that none of
@@ -2332,7 +2603,19 @@ async function loadWholeListing(options) {
       console.log('[CigarPage Filter] fed ' + backfilled + ' row(s) the pages did not render');
     }
 
-    return { added };
+    return {
+      added,
+      expected,
+      startRows,
+      pagesWalked,
+      backfilled,
+      finish,
+      rows: adapter.rows().length,
+      // A cap or a failed page means real pages were left unfetched. That is the
+      // condition a completeness test must be able to see; the backfill cannot
+      // hide it because it only adds what the feed names.
+      complete: finish === 'end-of-listing' || finish === 'feed-complete',
+    };
   } finally {
     // Whatever the outcome, the listing is now ours to manage: the site must not
     // keep appending on scroll, because a filter that shortens the page would
@@ -2376,7 +2659,7 @@ async function readCart() {
   if (!response.ok) throw new Error('cart read failed: HTTP ' + response.status);
   const body = await response.json();
   // The endpoint returns [] when the session has no cart yet.
-  return Array.isArray(body) ? (body[0] || null) : (body || null);
+  return Array.isArray(body) ? body[0] || null : body || null;
 }
 
 // A fresh session has no cart at all. `POST /carts` is unreliable here (the
@@ -2390,11 +2673,16 @@ async function ensureCartFor(productId, qty) {
   const existing = await readCart();
   if (existing) return { cart: existing, primed: false };
 
-  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId)
-    + '&qty=' + encodeURIComponent(qty || 1), {
-    credentials: 'same-origin',
-    redirect: 'follow',
-  });
+  const response = await fetch(
+    '/cart.php?action=add&product_id=' +
+      encodeURIComponent(productId) +
+      '&qty=' +
+      encodeURIComponent(qty || 1),
+    {
+      credentials: 'same-origin',
+      redirect: 'follow',
+    }
+  );
   if (!response.ok) throw new Error('cart prime failed: HTTP ' + response.status);
 
   const primed = await readCart();
@@ -2415,17 +2703,21 @@ async function addLine(cartId, line) {
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
     throw new Error(detail);
   }
   return body;
 }
 
 async function removeLine(cartId, itemId) {
-  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
-    method: 'DELETE',
-    headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
-  });
+  const response = await fetch(
+    CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId),
+    {
+      method: 'DELETE',
+      headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
+    }
+  );
   if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
   return true;
 }
@@ -2437,14 +2729,18 @@ async function updateLine(cartId, itemId, quantity, productId, variantId) {
   const lineItem = { quantity: Number(quantity) };
   if (productId != null && productId !== '') lineItem.productId = Number(productId);
   if (variantId != null && variantId !== '') lineItem.variantId = Number(variantId);
-  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
-    method: 'PUT',
-    headers: cartHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ lineItem }),
-  });
+  const response = await fetch(
+    CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId),
+    {
+      method: 'PUT',
+      headers: cartHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ lineItem }),
+    }
+  );
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
     throw new Error('cart update failed: ' + detail);
   }
   return true;
@@ -2524,7 +2820,9 @@ async function probeCartPrice(request) {
   // ours alone, so its line is removed rather than restored.
   const existingLine = primed ? null : findCartLine(cart, result.sku, result.productId);
   const restoreQuantity = existingLine
-    ? (Number.isFinite(Number(existingLine.quantity)) ? Number(existingLine.quantity) : 1)
+    ? Number.isFinite(Number(existingLine.quantity))
+      ? Number(existingLine.quantity)
+      : 1
     : null;
 
   const line = { quantity: result.qty, productId: Number(request.productId) };
@@ -2544,13 +2842,25 @@ async function probeCartPrice(request) {
       if (primingLine) {
         added = primingLine;
         if (Number(primingLine.quantity) !== result.qty) {
-          await updateLine(cartId, primingLine.id, result.qty, primingLine.productId, primingLine.variantId);
+          await updateLine(
+            cartId,
+            primingLine.id,
+            result.qty,
+            primingLine.productId,
+            primingLine.variantId
+          );
         }
       }
     } else if (existingLine) {
       added = existingLine;
       if (Number(existingLine.quantity) !== result.qty) {
-        await updateLine(cartId, existingLine.id, result.qty, existingLine.productId, existingLine.variantId);
+        await updateLine(
+          cartId,
+          existingLine.id,
+          result.qty,
+          existingLine.productId,
+          existingLine.variantId
+        );
       }
     }
 
@@ -2578,7 +2888,9 @@ async function probeCartPrice(request) {
     cart = await readCart();
     const priced = findCartLine(cart, result.sku, result.productId);
     if (!priced) {
-      const held = cartLines(cart).map(line => (line.sku || '?') + '@' + line.productId).join(', ');
+      const held = cartLines(cart)
+        .map(line => (line.sku || '?') + '@' + line.productId)
+        .join(', ');
       result.error = 'line-vanished-after-adjust: cart holds [' + held + ']';
       return result;
     }
@@ -2599,26 +2911,26 @@ async function probeCartPrice(request) {
           const current = await readCart();
           const currentLine = findCartLine(current, result.sku, result.productId);
           if (currentLine && Number(currentLine.quantity) !== restoreQuantity) {
-            await updateLine(cartId, currentLine.id, restoreQuantity, currentLine.productId, currentLine.variantId);
+            await updateLine(
+              cartId,
+              currentLine.id,
+              restoreQuantity,
+              currentLine.productId,
+              currentLine.variantId
+            );
           }
         } else {
           await removeLine(cartId, added.id);
         }
       } catch (err) {
-        result.error = result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
+        result.error =
+          result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
         result.ok = false;
       }
     }
   }
 
   return result;
-}
-
-// A completeness check for the probe path: callers must not present a price
-// from a cart that still holds someone else's lines.
-async function cartLineCount() {
-  const cart = await readCart();
-  return cartLines(cart).length;
 }
 
   // ---- src/styles.js ----
@@ -3055,26 +3367,32 @@ let state = loadState();
 let rowData = new Map();
 let panel = null;
 let tabContents = {};
-let observer = null;
 let adapter = null;
 let brandIndex = null;
 let enrichment = null;
 let dealGroup = null;
 let previewBrand = null;
 let contextMenu = null;
-let contextTarget = null;
 let alphabeticalOrder = null;
 let detailsExpanded = false;
-let detailsTimer = null;
-let priceProbe = { status: 'idle', message: '', prices: new Map() };
+// One counter for both probes, so "who spoke last" is unambiguous. Two separate
+// counters both reach 1 after one report each, which is exactly the ambiguity the
+// shared status line cannot have.
+let probeClock = 0;
+let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 // Brand-level measurements: one pack measured, its percentage reduction applied
 // to every product of that brand. Kept apart from pack measurements so a direct
 // measurement always wins on its own row.
-let brandPriceProbe = { status: 'idle', message: '', prices: new Map() };
+let brandPriceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 // Set while the background listing fetch is running. A cart measurement waits for
 // it, because the storefront's own cart handlers run during that window and can
 // leave the cart empty between the probe's add and its read.
 let listingLoad = null;
+
+// How the last listing fill ended, published on window so the e2e suite can assert
+// on the walk rather than only on its row count. A count cannot distinguish a
+// complete listing from one truncated by a page cap and then padded by the feed.
+let lastListingFill = null;
 
 // Rows in the storefront's own listing are not always a complete record. The
 // panel never mutates page data, but it does need one place to remember what a
@@ -3113,7 +3431,9 @@ for (const brand of state.purgedBrands) {
   if (!stored) continue;
   // Own properties only: a purged brand called "constructor" must not pick up
   // Object.prototype.
-  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored) ? BRAND_RENAMES[stored] : stored;
+  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored)
+    ? BRAND_RENAMES[stored]
+    : stored;
   if (renamedBrands.indexOf(renamed) === -1) renamedBrands.push(renamed);
 }
 state.purgedBrands = renamedBrands;
@@ -3125,7 +3445,8 @@ state.purgedSkus = [...new Set(state.purgedSkus.map(normalizeSku).filter(Boolean
 for (const key of Object.keys(state.purgedSkuNames)) {
   const normalized = normalizeSku(key);
   if (normalized === key) continue;
-  if (!state.purgedSkuNames[normalized]) state.purgedSkuNames[normalized] = state.purgedSkuNames[key];
+  if (!state.purgedSkuNames[normalized])
+    state.purgedSkuNames[normalized] = state.purgedSkuNames[key];
   delete state.purgedSkuNames[key];
 }
 if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
@@ -3134,10 +3455,15 @@ state.gaugeRange = { min: null, max: null };
 state.lengthRange = { min: null, max: null };
 state.hideSoldOut = false;
 state.filtersEnabled = state.filtersEnabled !== false;
-if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200) state.fontSize = 100;
+if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200)
+  state.fontSize = 100;
 // A saved position from an older or damaged state must not break panel build.
-if (!state.pos || typeof state.pos !== 'object'
-  || !Number.isFinite(state.pos.x) || !Number.isFinite(state.pos.y)) {
+if (
+  !state.pos ||
+  typeof state.pos !== 'object' ||
+  !Number.isFinite(state.pos.x) ||
+  !Number.isFinite(state.pos.y)
+) {
   state.pos = { x: null, y: null };
 }
 if (TAB_CONFIG.find(t => t.id === state.activeTab) === undefined) state.activeTab = 'general';
@@ -3155,14 +3481,18 @@ function loadState() {
         unchecked: Object.assign({}, defaults.unchecked, parsed.unchecked || {}),
       });
     }
-  } catch (_) { /* corrupt state is discarded rather than breaking the page */ }
+  } catch (_) {
+    /* corrupt state is discarded rather than breaking the page */
+  }
   return JSON.parse(JSON.stringify(defaults));
 }
 
 function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (_) { /* storage full or blocked: the panel still works for this visit */ }
+  } catch (_) {
+    /* storage full or blocked: the panel still works for this visit */
+  }
 }
 
 // --- row scanning -----------------------------------------------------------
@@ -3176,21 +3506,55 @@ function scanRows() {
   // The storefront can append its own rows on scroll — for example after a
   // filter makes the page short enough to re-trigger its loader. Those arrive
   // as second copies of products the panel already manages, which read as
-  // duplicates and as rows that ignore the active filter. Any tracked key that
-  // reappears is dropped from the DOM instead of being tracked twice.
-  const trackedKeys = new Set();
-  for (const [, entry] of rowData) {
+  // duplicates and as rows that ignore the active filter.
+  //
+  // A repeated key means one of two very different things, and telling them apart
+  // is the difference between discarding a duplicate and deleting the listing:
+  //
+  //   - the tracked row is still in the document: this new node is the duplicate,
+  //     so it is removed;
+  //   - the tracked row is gone: the theme re-rendered the listing, so the *new*
+  //     node is the real row and has to be adopted, carrying the caches that
+  //     describe it (a purged SKU, a measured price) across.
+  //
+  // Treating the second case as a duplicate emptied the panel: the new node was
+  // removed, the old one was then dropped as stale, and the page kept rendering
+  // while the panel counted nothing.
+  const trackedByKey = new Map();
+  for (const [row, entry] of rowData) {
     const key = entry.key || (entry.key = rowKeyOf(entry.hideTarget || entry.row));
-    if (key) trackedKeys.add(key);
+    if (key) trackedByKey.set(key, row);
   }
+  const isAttached = row => !!(row && row.parentNode);
 
   const known = new Set(rowData.keys());
   for (const row of found) {
     if (known.has(row)) continue;
     const key = rowKeyOf(row);
-    if (key && trackedKeys.has(key)) {
-      const unit = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
-      if (unit && unit.parentNode) unit.remove();
+    if (key && trackedByKey.has(key)) {
+      const previous = trackedByKey.get(key);
+      const previousAttached =
+        isAttached(previous) ||
+        isAttached(adapter.wrapperFor ? adapter.wrapperFor(previous) : previous);
+      if (previousAttached) {
+        const unit = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
+        if (unit && unit.parentNode) unit.remove();
+        continue;
+      }
+      const carried = rowData.get(previous);
+      rowData.delete(previous);
+      const parsed = adapter.parse(row);
+      if (!parsed) continue;
+      rowData.set(
+        row,
+        Object.assign({}, carried, {
+          data: parsed,
+          hideTarget: adapter.hideTargetFor(row),
+          key,
+          row,
+        })
+      );
+      trackedByKey.set(key, row);
       continue;
     }
     const parsed = adapter.parse(row);
@@ -3201,7 +3565,7 @@ function scanRows() {
       hideTarget: adapter.hideTargetFor(row),
       key: key || rowKeyOf(wrapper),
     });
-    if (key) trackedKeys.add(key);
+    if (key) trackedByKey.set(key, row);
   }
 
   // Rows the storefront removed (a re-render) must not linger in counts.
@@ -3227,17 +3591,18 @@ function recomputeRanges() {
   }
   for (const config of RANGE_CONFIG) {
     const bucket = stats.get(config.id);
-    state[config.minKey] = bucket.min !== Infinity ? roundRangeValue(bucket.min, config.step, 'down') : null;
-    state[config.maxKey] = bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
+    state[config.minKey] =
+      bucket.min !== Infinity ? roundRangeValue(bucket.min, config.step, 'down') : null;
+    state[config.maxKey] =
+      bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
   }
 }
 
 function roundRangeValue(value, step, direction) {
   const quotient = value / step;
   const epsilon = 1e-9;
-  const rounded = direction === 'down'
-    ? Math.floor(quotient + epsilon)
-    : Math.ceil(quotient - epsilon);
+  const rounded =
+    direction === 'down' ? Math.floor(quotient + epsilon) : Math.ceil(quotient - epsilon);
   return Number((rounded * step).toFixed(10));
 }
 
@@ -3258,7 +3623,9 @@ function brandOf(entry) {
     : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
 
   const title = entry.data && entry.data.name ? entry.data.name : '';
-  let canonical = resolved.brand ? brandIndex.resolve(resolved.brand, title) : brandIndex.resolveTitle(title);
+  let canonical = resolved.brand
+    ? brandIndex.resolve(resolved.brand, title)
+    : brandIndex.resolveTitle(title);
   // "Unknown" is the sort sentinel and an honest label: it must be returned
   // when no source names a brand, never an empty string.
   if (!canonical) canonical = 'Unknown';
@@ -3396,10 +3763,13 @@ function ensureHiddenRule() {
   if (document.getElementById('cigarpage-filter-hide-rule')) return;
   const style = document.createElement('style');
   style.id = 'cigarpage-filter-hide-rule';
-  style.textContent = '.' + HIDDEN_CLASS + '{display:none !important;}'
+  style.textContent =
+    '.' +
+    HIDDEN_CLASS +
+    '{display:none !important;}' +
     // A row the site just added is hidden until the next filter pass judges it,
     // so it can never flash unfiltered while a filter is active.
-    + '.cp-row-pending{display:none !important;}';
+    '.cp-row-pending{display:none !important;}';
   (document.head || document.documentElement).appendChild(style);
 }
 
@@ -3596,7 +3966,9 @@ function backfillPurgedSkuNames() {
   return changed;
 }
 
-function isBrandPurged(brand) { return state.purgedBrands.includes(brand); }
+function isBrandPurged(brand) {
+  return state.purgedBrands.includes(brand);
+}
 
 // --- preview ----------------------------------------------------------------
 
@@ -3647,7 +4019,11 @@ async function probePriceFor(entry) {
 
   if (listingLoad) {
     setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
-    try { await listingLoad; } catch (_) { /* a failed load must not block a measurement */ }
+    try {
+      await listingLoad;
+    } catch (_) {
+      /* a failed load must not block a measurement */
+    }
   }
 
   setProbeStatus(priceProbe, 'loading', 'Measuring cart price…');
@@ -3694,8 +4070,11 @@ async function probePriceForBrand(brand) {
   }
 
   if (!candidates.length) {
-    setProbeStatus(brandPriceProbe, 'error',
-      'No ' + brand + ' product on this page can be measured');
+    setProbeStatus(
+      brandPriceProbe,
+      'error',
+      'No ' + brand + ' product on this page can be measured'
+    );
     return null;
   }
 
@@ -3734,8 +4113,11 @@ async function probePriceForBrand(brand) {
       sku: sample.data.sku || sample.data.productId,
       measuredAt: Date.now(),
     });
-    setProbeStatus(brandPriceProbe, 'ready',
-      brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price'));
+    setProbeStatus(
+      brandPriceProbe,
+      'ready',
+      brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price')
+    );
     applyDecodedPrices();
     return brandPriceProbe.prices.get(brand);
   } catch (err) {
@@ -3749,6 +4131,9 @@ async function probePriceForBrand(brand) {
 function setProbeStatus(probe, status, message) {
   probe.status = status;
   probe.message = message;
+  // Which probe spoke last decides what the shared status line says. The clock is
+  // shared: two independent counters tie after one report each.
+  probe.seq = ++probeClock;
   renderPriceStatus();
 }
 
@@ -3803,6 +4188,17 @@ function measuredPriceFor(entry) {
 }
 
 function percentOffFor(pagePrice, unitPrice) {
+  // Number(null) and Number('') are 0, so a missing price would read as a 100%
+  // discount rather than "unknown". Callers guard today; the arithmetic itself
+  // must not depend on that.
+  if (
+    pagePrice === null ||
+    pagePrice === undefined ||
+    unitPrice === null ||
+    unitPrice === undefined
+  ) {
+    return null;
+  }
   const page = Number(pagePrice);
   const unit = Number(unitPrice);
   if (!Number.isFinite(page) || !Number.isFinite(unit) || page <= 0) return null;
@@ -3812,9 +4208,14 @@ function percentOffFor(pagePrice, unitPrice) {
 function priceNodeOf(entry) {
   const row = entry.data;
   if (row.layout === 'deal-list') {
-    return entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'));
+    return (
+      entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'))
+    );
   }
-  return entry.elPrice || (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'));
+  return (
+    entry.elPrice ||
+    (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'))
+  );
 }
 
 function findPriceNode(entry, selector) {
@@ -3843,21 +4244,31 @@ function showMeasuredPrice(entry, result) {
     entry.originalLabel = rewritePriceLabel(entry, 'Cart');
   }
   const originalText = node.textContent.trim();
-  const label = result.source === 'brand'
-    ? 'Brand cart price: ' + result.percentOff.toFixed(1) + '% off, measured on ' + result.sampleSku
-    : 'cart @ ' + result.qty + '×';
+  const label =
+    result.source === 'brand'
+      ? 'Brand cart price: ' +
+        result.percentOff.toFixed(1) +
+        '% off, measured on ' +
+        result.sampleSku
+      : 'cart @ ' + result.qty + '×';
   const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
   const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
   const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
   if (changed) {
-    node.innerHTML = '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">'
-      + escapeHtml(originalText) + '</span> '
-      + '<strong style="color:#6A1B9A" title="' + escapeHtml(label + ' — measured in cart') + '">'
-      + measured + '</strong>';
+    node.innerHTML =
+      '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
+      escapeHtml(originalText) +
+      '</span> ' +
+      '<strong style="color:#6A1B9A" title="' +
+      escapeHtml(label + ' — measured in cart') +
+      '">' +
+      measured +
+      '</strong>';
   } else {
     // Striking through an identical number reads as a discount that is not there.
     const title = escapeHtml(label + ' — cart price matches the page');
-    node.innerHTML = '<strong style="color:#6A1B9A" title="' + title + '">' + measured + '</strong>';
+    node.innerHTML =
+      '<strong style="color:#6A1B9A" title="' + title + '">' + measured + '</strong>';
     node.title = 'Cart price matches the page price';
   }
   node.classList.add('cp-price-patched');
@@ -3879,7 +4290,10 @@ function rewritePriceLabel(entry, text) {
   if (!nodes.length) return '';
   let target = null;
   for (const node of nodes) {
-    if (node.getClientRects().length > 0) { target = node; break; }
+    if (node.getClientRects().length > 0) {
+      target = node;
+      break;
+    }
   }
   if (!target) target = nodes[0];
   entry.labelNode = target;
@@ -4128,15 +4542,35 @@ function renderPriceStatus() {
   if (!panel) return;
   const status = panel.querySelector('#cp-price-status');
   if (!status) return;
-  const loading = priceProbe.status === 'loading' || brandPriceProbe.status === 'loading';
-  const failed = priceProbe.status === 'error' || brandPriceProbe.status === 'error';
-  status.classList.toggle('cp-price-error', failed);
-  const message = (priceProbe.status === 'error' ? priceProbe.message : '')
-    || (brandPriceProbe.status === 'error' ? brandPriceProbe.message : '')
-    || (loading ? (priceProbe.message || brandPriceProbe.message || 'Measuring…') : '')
-    || (brandPriceProbe.status === 'ready' ? brandPriceProbe.message : '');
+
+  // Two probes share one line, so it must describe the most recent thing that
+  // happened rather than report both. A stale failure from an earlier attempt used
+  // to mask a later success: a brand measurement that re-priced 50 rows still
+  // showed "line-vanished-after-adjust" from the row measured before it, which
+  // reads as the brand measurement having failed.
+  const latest = latestProbe();
+  const loading = latest ? latest.probe.status === 'loading' : false;
+  status.classList.toggle('cp-price-error', latest ? latest.probe.status === 'error' : false);
+
+  let message = '';
+  if (latest && latest.probe.status === 'error') message = latest.probe.message;
+  else if (loading) message = latest.probe.message || 'Measuring…';
+  // A success is shown too: a measurement that merely matched the page price
+  // would otherwise leave no evidence that it ran.
+  else if (latest && latest.probe.status === 'ready') message = latest.probe.message;
+
   status.textContent = message;
   status.style.display = message ? '' : 'none';
+}
+
+// Which probe reported last. `seq` is stamped by setProbeStatus.
+function latestProbe() {
+  const packAt = Number(priceProbe.seq) || 0;
+  const brandAt = Number(brandPriceProbe.seq) || 0;
+  if (!packAt && !brandAt) return null;
+  return brandAt > packAt
+    ? { name: 'brand', probe: brandPriceProbe }
+    : { name: 'pack', probe: priceProbe };
 }
 
 function buildFooterLinks() {
@@ -4181,8 +4615,9 @@ function renderTab(tabId) {
 
   // A hidden brand is managed on the Purged tab, so it must not also appear as a
   // checkbox here where unchecking it would do nothing visible.
-  const values = getUniqueValues(tabId)
-    .filter(v => tabId !== 'brand' || state.purgedBrands.indexOf(v) === -1);
+  const values = getUniqueValues(tabId).filter(
+    v => tabId !== 'brand' || state.purgedBrands.indexOf(v) === -1
+  );
 
   if (values.length === 0) {
     const msg = document.createElement('div');
@@ -4198,9 +4633,12 @@ function renderTab(tabId) {
 
 // Everything the user has hidden, grouped by the kind of purge.
 function renderPurgedTab(body) {
-  const brands = [...new Set([...state.purgedBrands, ...state.ignoredBrands])]
-    .sort((a, b) => a.localeCompare(b));
-  const lines = [...state.purgedLines].sort((a, b) => lineLabelFor(a).localeCompare(lineLabelFor(b)));
+  const brands = [...new Set([...state.purgedBrands, ...state.ignoredBrands])].sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const lines = [...state.purgedLines].sort((a, b) =>
+    lineLabelFor(a).localeCompare(lineLabelFor(b))
+  );
   const skus = [...state.purgedSkus].sort((a, b) => {
     const left = skuLabelFor(a);
     const right = skuLabelFor(b);
@@ -4226,7 +4664,9 @@ function renderPurgedTab(body) {
   if (brands.length) {
     section('Hidden brands (' + brands.length + ')', () => {
       for (const brand of brands) {
-        body.appendChild(buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.'));
+        body.appendChild(
+          buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.')
+        );
       }
     });
   }
@@ -4271,7 +4711,9 @@ function buildManagedLineRow(lineKeyValue) {
   const label = document.createElement('span');
   label.className = 'cp-value-label';
   label.textContent = lineLabelFor(lineKeyValue);
-  label.title = lineLabelFor(lineKeyValue) + ' — every product in this line is hidden. Click Restore to show again.';
+  label.title =
+    lineLabelFor(lineKeyValue) +
+    ' — every product in this line is hidden. Click Restore to show again.';
   const restoreBtn = document.createElement('button');
   restoreBtn.className = 'cp-restore-btn';
   restoreBtn.textContent = 'Restore';
@@ -4437,9 +4879,14 @@ function handleRangeInput(config, which, value, rangeMin, rangeMax, valuesElemen
   const range = state[config.stateKey];
   const defaultMin = state[config.minKey];
   const defaultMax = state[config.maxKey];
-  const otherValue = which === 'min'
-    ? (range.max !== null ? range.max : defaultMax)
-    : (range.min !== null ? range.min : defaultMin);
+  const otherValue =
+    which === 'min'
+      ? range.max !== null
+        ? range.max
+        : defaultMax
+      : range.min !== null
+        ? range.min
+        : defaultMin;
 
   value = roundRangeValue(value, config.step, which === 'min' ? 'down' : 'up');
   if (which === 'min') {
@@ -4583,29 +5030,40 @@ function copyVisibleList() {
   const lines = [];
   for (const [, entry] of rowData) {
     const target = entry.hideTarget || entry.row;
-    if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none')) continue;
+    if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none'))
+      continue;
     const name = entry.data.name;
     if (!name) continue;
-    const size = Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
-      ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
-      : '';
+    const size =
+      Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
+        ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
+        : '';
     lines.push(name + '\t' + size);
   }
   if (lines.length) copyTextToClipboard(lines.join('\n'));
 }
 
+// Safari rejects the async Clipboard API outside a user gesture. The copy button
+// is not a user gesture by the time the write resolves, so Safari takes the
+// synchronous selection fallback. The other engines prefer the async API.
 const IS_SAFARI_LIKE = (() => {
   const ua = navigator.userAgent || '';
   return /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR/i.test(ua);
 })();
 
 function copyTextToClipboard(text) {
+  if (IS_SAFARI_LIKE) {
+    fallbackCopyText(text);
+    return;
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
       return;
     }
-  } catch (_) { /* fall through to the selection fallback */ }
+  } catch (_) {
+    /* fall through to the selection fallback */
+  }
   fallbackCopyText(text);
 }
 
@@ -4618,7 +5076,9 @@ function fallbackCopyText(text) {
     ta.select();
     document.execCommand('copy');
     ta.remove();
-  } catch (_) { /* nothing else to try; the caller never depends on this */ }
+  } catch (_) {
+    /* nothing else to try; the caller never depends on this */
+  }
 }
 
 // --- font size --------------------------------------------------------------
@@ -4667,7 +5127,6 @@ function adjustFontSize(factor) {
 function showAllDetails() {
   const btn = panel ? panel.querySelector('#cp-details-btn') : null;
   if (detailsExpanded) {
-    if (detailsTimer !== null) { clearTimeout(detailsTimer); detailsTimer = null; }
     removeInjectedDetails();
     if (btn) btn.classList.remove('cp-active');
     detailsExpanded = false;
@@ -4718,9 +5177,13 @@ function detailsFor(entry) {
   if (box) {
     for (const field of box.querySelectorAll('.product-custom-field')) {
       const labelEl = field.querySelector('strong');
-      const label = labelEl ? labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '') : '';
+      const label = labelEl
+        ? labelEl.textContent.replace(/\s+/g, ' ').trim().replace(/:$/, '')
+        : '';
       const text = labelEl
-        ? field.textContent.slice(field.textContent.indexOf(labelEl.textContent) + labelEl.textContent.length)
+        ? field.textContent.slice(
+            field.textContent.indexOf(labelEl.textContent) + labelEl.textContent.length
+          )
         : field.textContent;
       const value = String(text).replace(/\s+/g, ' ').trim();
       // An unlabelled custom field is the product name; it is redundant here.
@@ -4744,8 +5207,9 @@ function detailsFor(entry) {
     fields.push({ label, value });
   }
 
-  const descriptionNode = target.querySelector('.information-show-details-box .description')
-    || target.querySelector('.description');
+  const descriptionNode =
+    target.querySelector('.information-show-details-box .description') ||
+    target.querySelector('.description');
   const description = descriptionNode
     ? descriptionNode.textContent.replace(/\s+/g, ' ').trim()
     : '';
@@ -4790,9 +5254,8 @@ function injectAllDetails() {
 
     // Sit the block directly under the product's own info so it reads as part of
     // the row, not as a floating panel.
-    const anchor = target.querySelector('.information-data')
-      || target.querySelector('.card-body')
-      || target;
+    const anchor =
+      target.querySelector('.information-data') || target.querySelector('.card-body') || target;
     anchor.appendChild(block);
     injected++;
   }
@@ -4891,20 +5354,26 @@ function onPanelContextMenu(e) {
 // where a right-click on a brand checkbox opens the brand menu.
 function onPageContextMenu(e) {
   if (!e.target || !e.target.closest || !adapter) return;
-  const row = e.target.closest('tr.deals-card, article.card[data-product-id], article.card[data-member-price-sku]');
+  const row = e.target.closest(
+    'tr.deals-card, article.card[data-product-id], article.card[data-member-price-sku]'
+  );
   if (!row) return;
   const entry = rowData.get(row);
   if (!entry) return;
 
   e.preventDefault();
-  openMenu({
-    kind: 'sku',
-    sku: skuOf(entry) || null,
-    brand: brandOf(entry),
-    name: entry.data.name,
-    productId: entry.data.productId,
-    entry,
-  }, e.clientX, e.clientY);
+  openMenu(
+    {
+      kind: 'sku',
+      sku: skuOf(entry) || null,
+      brand: brandOf(entry),
+      name: entry.data.name,
+      productId: entry.data.productId,
+      entry,
+    },
+    e.clientX,
+    e.clientY
+  );
 }
 
 function ensureContextMenu() {
@@ -4947,7 +5416,6 @@ function clampMenu(menu, x, y) {
 }
 
 function openMenu(target, x, y) {
-  contextTarget = target;
   const menu = ensureContextMenu();
   menu.innerHTML = '';
 
@@ -4960,48 +5428,55 @@ function openMenu(target, x, y) {
     let actions = 0;
 
     if (canMeasureEntry(entry)) {
-      menu.appendChild(menuItem('\u{1F4B0} Measure cart price', () => {
-        closeMenu();
-        probePriceFor(entry);
-      }));
+      menu.appendChild(
+        menuItem('\u{1F4B0} Measure cart price', () => {
+          closeMenu();
+          probePriceFor(entry);
+        })
+      );
       actions++;
     }
 
     const purgeKey = normalizeSku(target.sku);
     if (purgeKey) {
       const skuHidden = state.purgedSkus.indexOf(purgeKey) !== -1;
-      menu.appendChild(menuItem(
-        skuHidden ? '\u21A9 Restore this SKU' : '\u{1F6AB} Hide This SKU',
-        () => {
-          closeMenu();
-          if (skuHidden) restoreSku(purgeKey);
-          else purgeSku(target.sku, target.name);
-        },
-        'cp-context-danger'
-      ));
+      menu.appendChild(
+        menuItem(
+          skuHidden ? '\u21A9 Restore this SKU' : '\u{1F6AB} Hide This SKU',
+          () => {
+            closeMenu();
+            if (skuHidden) restoreSku(purgeKey);
+            else purgeSku(target.sku, target.name);
+          },
+          'cp-context-danger'
+        )
+      );
       actions++;
     }
 
     const lineKeyValue = entry ? lineOf(entry) : '';
     if (lineKeyValue) {
       const lineHidden = state.purgedLines.indexOf(lineKeyValue) !== -1;
-      menu.appendChild(menuItem(
-        lineHidden
-          ? '\u21A9 Restore this line'
-          : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
-        () => {
-          closeMenu();
-          if (lineHidden) restoreLine(lineKeyValue);
-          else purgeLine(lineKeyValue, entry.lineName);
-        },
-        'cp-context-danger'
-      ));
+      menu.appendChild(
+        menuItem(
+          lineHidden
+            ? '\u21A9 Restore this line'
+            : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
+          () => {
+            closeMenu();
+            if (lineHidden) restoreLine(lineKeyValue);
+            else purgeLine(lineKeyValue, entry.lineName);
+          },
+          'cp-context-danger'
+        )
+      );
       actions++;
     }
 
     if (!actions) {
-      menu.appendChild(menuItem('Nothing can be done with this row yet', () => closeMenu(),
-        'cp-context-disabled'));
+      menu.appendChild(
+        menuItem('Nothing can be done with this row yet', () => closeMenu(), 'cp-context-disabled')
+      );
     }
 
     clampMenu(menu, x, y);
@@ -5012,27 +5487,36 @@ function openMenu(target, x, y) {
   const brand = target.brand;
   const hiddenBrand = isBrandPurged(brand);
 
-  menu.appendChild(menuItem('\u{1F4B0} Measure brand cart price', () => {
-    closeMenu();
-    probePriceForBrand(brand);
-  }));
+  menu.appendChild(
+    menuItem('\u{1F4B0} Measure brand cart price', () => {
+      closeMenu();
+      probePriceForBrand(brand);
+    })
+  );
 
-  menu.appendChild(menuItem('\u{1F50D} Focus', () => {
-    closeMenu();
-    startPreview(brand);
-  }));
+  menu.appendChild(
+    menuItem('\u{1F50D} Focus', () => {
+      closeMenu();
+      startPreview(brand);
+    })
+  );
 
-  menu.appendChild(menuItem(hiddenBrand ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand', () => {
-    closeMenu();
-    if (hiddenBrand) restoreBrand(brand);
-    else purgeBrand(brand);
-  }, 'cp-context-danger'));
+  menu.appendChild(
+    menuItem(
+      hiddenBrand ? '\u21A9 Un-hide' : '\u{1F6AB} Hide Brand',
+      () => {
+        closeMenu();
+        if (hiddenBrand) restoreBrand(brand);
+        else purgeBrand(brand);
+      },
+      'cp-context-danger'
+    )
+  );
 
   clampMenu(menu, x, y);
 }
 
 function closeMenu() {
-  contextTarget = null;
   if (contextMenu) contextMenu.style.display = 'none';
 }
 
@@ -5073,7 +5557,9 @@ function readBrandCache() {
 function writeBrandCache(entries) {
   try {
     localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({ at: Date.now(), entries }));
-  } catch (_) { /* cache is best effort; the directory refetches next visit */ }
+  } catch (_) {
+    /* cache is best effort; the directory refetches next visit */
+  }
 }
 
 // The storefront's brand directory. Reading the rendered links is more reliable
@@ -5096,7 +5582,9 @@ async function loadBrandDirectory() {
     for (const anchor of doc.querySelectorAll('a[href]')) {
       const match = String(anchor.getAttribute('href')).match(/\/brands\/([a-z0-9-]+)\/?$/);
       if (!match) continue;
-      const name = String(anchor.textContent || '').replace(/\s+/g, ' ').trim();
+      const name = String(anchor.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim();
       if (!name) continue;
       if (entries.some(entry => entry.slug === match[1])) continue;
       entries.push({ name, slug: match[1] });
@@ -5110,7 +5598,10 @@ async function loadBrandDirectory() {
     // A missing directory must not disable the panel: the site's own brand
     // strings still resolve, only without canonical spelling.
     if (!brandIndex) brandIndex = createBrandIndex([]);
-    console.log('[CigarPage Filter] brand directory unavailable:', err && err.message ? err.message : err);
+    console.log(
+      '[CigarPage Filter] brand directory unavailable:',
+      err && err.message ? err.message : err
+    );
     return brandIndex;
   }
 }
@@ -5131,7 +5622,9 @@ function readIndexCache() {
 function writeIndexCache(hits) {
   try {
     sessionStorage.setItem(INDEX_CACHE_KEY, JSON.stringify({ at: Date.now(), hits }));
-  } catch (_) { /* quota is small for this; a miss only costs one refetch */ }
+  } catch (_) {
+    /* quota is small for this; a miss only costs one refetch */
+  }
 }
 
 // Category listings cannot filter or purge without brand and SKU, so the index
@@ -5164,9 +5657,16 @@ async function loadEnrichmentIndex() {
       onHit: hit => hits.push(hit),
     });
     if (summary.complete) writeIndexCache(hits);
-    else console.log('[CigarPage Filter] catalog index incomplete:', summary.fetched + '/' + summary.expected);
+    else
+      console.log(
+        '[CigarPage Filter] catalog index incomplete:',
+        summary.fetched + '/' + summary.expected
+      );
   } catch (err) {
-    console.log('[CigarPage Filter] catalog index unavailable:', err && err.message ? err.message : err);
+    console.log(
+      '[CigarPage Filter] catalog index unavailable:',
+      err && err.message ? err.message : err
+    );
   }
 
   // Indexing is progress, not a result: it must not outlive the work it describes.
@@ -5248,6 +5748,18 @@ async function autoLoadAll() {
     return;
   }
 
+  // Published for the e2e suite: a completeness test needs to know how the walk
+  // ended, not only how many rows it produced. Rows alone cannot distinguish a
+  // complete listing from a truncated one hidden by the feed backfill.
+  lastListingFill = Object.assign({ layout: adapter.layout }, summary);
+  // A test cannot read a closure variable, so the fill report is exposed. It holds
+  // no product data: layout, counts and how the walk ended.
+  try {
+    window.__cpListingFill = lastListingFill;
+  } catch (_) {
+    /* frozen window */
+  }
+
   if (!summary.added) {
     if (summary.skipped) console.log('[CigarPage Filter] listing load skipped:', summary.skipped);
     return;
@@ -5291,11 +5803,17 @@ async function init() {
       const groups = await readDealGroups();
       dealGroup = currentDealGroup(groups);
     } catch (err) {
-      console.log('[CigarPage Filter] deal feed unavailable:', err && err.message ? err.message : err);
+      console.log(
+        '[CigarPage Filter] deal feed unavailable:',
+        err && err.message ? err.message : err
+      );
     }
   }
 
-  observer = observeNewRows(adapter, row => rowData.has(row), onNewRows);
+  // The observer owns new rows for the life of the page: it is the only thing
+  // that adopts rows the storefront appends, so its handle is intentionally kept
+  // for the page's lifetime rather than stored and never read.
+  observeNewRows(adapter, row => rowData.has(row), onNewRows);
 
   waitForRows(120, 250, found => {
     if (!found) {
@@ -5365,5 +5883,7 @@ try {
   } else {
     init();
   }
-} catch (_) { /* cross-origin subframe: nothing to do */ }
+} catch (_) {
+  /* cross-origin subframe: nothing to do */
+}
 })();

@@ -40,9 +40,11 @@ Works on all three of the site's product layouts:
 
 | Layout | Example |
 |---|---|
-| Deal page, list rows | `/welcome-to-value-town` |
-| Deal page, grid cards | `/lay-the-hammersmith` |
+| Deal page, list rows | a current sale, e.g. `/welcome-to-value-town` |
+| Deal page, grid cards | a current sale, e.g. `/pre-black-friday-stock-up` |
 | Category listing | `/cigars.html`, `/brands/<name>/` |
+
+Sale slugs rotate daily, so those two examples are only that.
 
 ## Install
 
@@ -106,7 +108,9 @@ description. It does not drive the storefront's own Show Details toggle: that
 control runs a jQuery animation queue that cannot absorb 134 clicks and ends in
 the wrong state. Removing the details and clicking again is immediate and exact.
 
-The clipboard button copies the visible list as name and size.
+The clipboard button copies the visible list as name and size. Safari is routed
+through the synchronous selection fallback rather than the async Clipboard API,
+which Safari rejects outside a user gesture.
 
 ## How it works
 
@@ -171,7 +175,10 @@ The clipboard button copies the visible list as name and size.
   catalog. A product the catalog does not list is labelled by its SKU, with no
   invented blend data and a disabled buy control, because the page never
   rendered a purchasable product for it. Once the fetch is done the site's own scroll loader is disabled, and
-  any row it still manages to add is discarded as a duplicate.
+  any row it still manages to add is discarded as a duplicate. The fill reports
+  how it ended — feed-complete, end-of-listing, page cap or a failed page — so a
+  truncated walk is visible even when the feed backfill pads the row count to the
+  advertised total.
 - **Sorting** is by brand, then product name, using the canonical brand the panel
   displays. Folding a sub-brand into its house therefore keeps it in the right
   place rather than filing "ACID" under A while the panel lists it under Drew
@@ -196,15 +203,25 @@ The version lives in `src/header.js` and follows semantic versioning:
 | **minor** | a new feature, or support for a site layout that did not work before |
 | **patch** | a fix with no new behaviour |
 
-`scripts/build.mjs` refuses to build a version that is not `major.minor.patch`,
-and `tests/unit/build.test.cjs` fails if the built file disagrees with the
-source. Userscript managers compare `@version`, so this is what makes an update
-actually reach people.
+`scripts/build.mjs` refuses to build a version that is not valid semantic
+versioning. Three checks keep that honest, all in `tests/unit/`:
+
+- `build.test.cjs` rebuilds the bundle from `src/` and fails unless the shipped
+  file matches it byte for byte, so an edit that was never rebuilt cannot ship;
+- `build.test.cjs` also evaluates the bundle, because `node --test` used to load
+  only `src/model/` — a load-order mistake in the other three quarters of the
+  source was found only by the browser suite;
+- `release.test.cjs` fails when `src/` has uncommitted changes and `@version` is
+  still the one on `HEAD`, which is how two features shipped at an already-seen
+  version and reached nobody.
+
+Userscript managers compare `@version`, so this is what makes an update actually
+reach people.
 
 ```bash
 # edit src/header.js @version, then:
 node scripts/build.mjs
-git tag -a v2.1.0 -m "…"
+git tag -a v4.0.0 -m "…"
 ```
 
 ## Development
@@ -213,12 +230,27 @@ The installable file is generated, not hand-edited:
 
 ```bash
 node scripts/build.mjs        # src/ -> cigarpage-filter.user.js
-node --test tests/unit/       # pure model functions, no browser
+node --test tests/unit/       # model, panel decisions and build integrity, no browser
 node tests/e2e/fixtures.cjs   # DOM parsers against captured fixtures
 node tests/e2e/live.cjs       # the three real layouts
 node tests/e2e/probe.cjs      # real cart-price measurement and cleanup
 node tests/site/probe.cjs     # re-capture fixtures after a site change
 ```
+
+The unit suite runs in about 250 ms and covers more than the model layer. The
+userscript's reader-facing decisions — which rows a filter hides, how a brand
+measurement is applied, how a line is named, how the page walk knows it finished —
+are evaluated from the shipped source with a stubbed browser, so they are tested
+without a network or a browser:
+
+| File | Covers |
+|---|---|
+| `model.test.cjs` | parsers, brand identity, tier arithmetic, sorting, line naming |
+| `panel.test.cjs` | the hide rule, brand-price inference, measurement quantity, saved-state migration, the Safari clipboard path |
+| `load.test.cjs` | pager URL construction, the network pagination block, the fill report |
+| `targets.test.cjs` | which live sale page a suite may choose |
+| `build.test.cjs` | the shipped file is exactly the concatenation of `src/` and evaluates |
+| `release.test.cjs` | a `src/` change carries a version bump |
 
 Source layout:
 

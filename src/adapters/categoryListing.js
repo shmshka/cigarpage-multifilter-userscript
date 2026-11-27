@@ -9,7 +9,8 @@
 // recommendation carousels on the cart, 404 and home pages, and those are not
 // listings: treating one as a category page made the panel append the whole
 // 2,587-product catalogue to a 404. Only the site's real results containers count.
-const CATEGORY_LISTING_SCOPE = '#searchspring-content, #product-listing-container, ul.productGrid.ss__results';
+const CATEGORY_LISTING_SCOPE =
+  '#searchspring-content, #product-listing-container, ul.productGrid.ss__results';
 
 function categoryListingRoot(doc) {
   const d = doc || document;

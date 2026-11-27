@@ -25,7 +25,11 @@ class BladebroClient {
       this.buf = this.buf.slice(idx + 1);
       if (!line) continue;
       let msg;
-      try { msg = JSON.parse(line); } catch { continue; }
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
       if (msg && msg.id && this.pending.has(msg.id)) {
         const { resolve, timer } = this.pending.get(msg.id);
         clearTimeout(timer);
@@ -42,17 +46,23 @@ class BladebroClient {
     const binJs = npmDir + '\\node_modules\\bladebro\\bin.js';
     const nodeBin = process.execPath;
     this.proc = spawn(nodeBin, [binJs, 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
-    this.proc.stdout.on('data', (d) => this._onData(d));
-    this.proc.stderr.on('data', (d) => { this.stderr += d.toString(); });
+    this.proc.stdout.on('data', d => this._onData(d));
+    this.proc.stderr.on('data', d => {
+      this.stderr += d.toString();
+    });
     this.ready = this._rpc('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
       clientInfo: { name: 'cigarpage-e2e', version: '1.0.0' },
     }).then(() => {
       // Notification: no id, no response.
-      this.proc.stdin.write(JSON.stringify({
-        jsonrpc: '2.0', method: 'notifications/initialized', params: {},
-      }) + '\n');
+      this.proc.stdin.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'notifications/initialized',
+          params: {},
+        }) + '\n'
+      );
     });
     return this;
   }
@@ -61,7 +71,10 @@ class BladebroClient {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {
-        if (this.pending.has(id)) { this.pending.delete(id); reject(new Error(`bladebro ${method} timed out`)); }
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`bladebro ${method} timed out`));
+        }
       }, timeout);
       this.pending.set(id, { resolve, timer });
       this.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
@@ -74,7 +87,9 @@ class BladebroClient {
     const r = await this._rpc('tools/call', { name, arguments: args });
     if (r.error) throw new Error(`bladebro tool ${name} error: ${JSON.stringify(r.error)}`);
     if (r.result && r.result.isError) {
-      throw new Error(`bladebro tool ${name} reported isError: ${JSON.stringify(r.result.content)}`);
+      throw new Error(
+        `bladebro tool ${name} reported isError: ${JSON.stringify(r.result.content)}`
+      );
     }
     if (r.result && r.result.content) {
       return r.result.content.map(c => c.text || '').join('\n');
@@ -164,16 +179,32 @@ class BladebroClient {
       if (trimmed === '') break;
       const first = trimmed[0];
       // Only try to peel if it's clearly a quoted JSON container or string.
-      if (first === '{' || first === '[' || first === '"' || first === 't' || first === 'f' || first === '-' || (first >= '0' && first <= '9') || first === 'n') {
+      if (
+        first === '{' ||
+        first === '[' ||
+        first === '"' ||
+        first === 't' ||
+        first === 'f' ||
+        first === '-' ||
+        (first >= '0' && first <= '9') ||
+        first === 'n'
+      ) {
         try {
           const parsed = JSON.parse(trimmed);
           // If we just peeled a string that is itself JSON, keep going.
-          if (typeof parsed === 'string') { s = parsed.trim(); continue; }
+          if (typeof parsed === 'string') {
+            s = parsed.trim();
+            continue;
+          }
           return parsed;
         } catch {
           // Not valid JSON overall — if it's a bare quoted string, unwrap once.
           if (first === '"') {
-            try { return JSON.parse(trimmed); } catch { return trimmed; }
+            try {
+              return JSON.parse(trimmed);
+            } catch {
+              return trimmed;
+            }
           }
           return trimmed;
         }
@@ -191,7 +222,6 @@ class BladebroClient {
     await new Promise(r => setTimeout(r, ms));
   }
 
-
   // Reset any persisted userscript state so each scenario starts clean.
   async resetStorageAndReload(url) {
     await this.nav(url);
@@ -203,15 +233,24 @@ class BladebroClient {
 
   stop() {
     const p = this.proc;
-    if (!p || !p.pid) { this.proc = null; return; }
+    if (!p || !p.pid) {
+      this.proc = null;
+      return;
+    }
     // Kill the whole tree: bladebro spawns a Chrome child that keeps the
     // stdio pipe open, which otherwise leaves the parent shell command hanging
     // (killed later as a timeout). taskkill /T /F nukes child processes too.
     try {
-      require('child_process').spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true });
+      require('child_process').spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], {
+        windowsHide: true,
+      });
     } catch {}
-    try { p.stdin.end(); } catch {}
-    try { p.kill('SIGKILL'); } catch {}
+    try {
+      p.stdin.end();
+    } catch {}
+    try {
+      p.kill('SIGKILL');
+    } catch {}
     this.proc = null;
   }
 }

@@ -56,9 +56,10 @@ test('loader stops and reports a failed page instead of pretending', async () =>
     if (call === 2) return { ok: false, status: 503, json: async () => ({}) };
     return {
       ok: true,
-      json: async () => makePage(250, call, 100, [
-        { uid: String(call), sku: 'K' + call, name: 'n', brand: 'b', ss_variants: '[]' },
-      ]),
+      json: async () =>
+        makePage(250, call, 100, [
+          { uid: String(call), sku: 'K' + call, name: 'n', brand: 'b', ss_variants: '[]' },
+        ]),
     };
   };
 
@@ -74,9 +75,10 @@ test('loader reports a shortfall when the site returns fewer rows than promised'
     // Claims 500 total but only ever returns one row per page.
     return {
       ok: true,
-      json: async () => makePage(500, page, 100, [
-        { uid: String(page), sku: 'K' + page, name: 'n', brand: 'b', ss_variants: '[]' },
-      ]),
+      json: async () =>
+        makePage(500, page, 100, [
+          { uid: String(page), sku: 'K' + page, name: 'n', brand: 'b', ss_variants: '[]' },
+        ]),
     };
   };
 

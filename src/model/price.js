@@ -11,14 +11,21 @@
 // groups ("...price drops to $19.99 on 4+", "$15 each on 5+"). Flat prices and
 // "from $X" ranges are not tiers, and returning null for them is correct.
 function parseTierFromTitle(title) {
-  const text = String(title == null ? '' : title).replace(/\s+/g, ' ').trim();
+  const text = String(title == null ? '' : title)
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!text) return null;
 
   const money = '(\\$\\s?\\d+(?:[.,]\\d+)?)';
   const qty = '(\\d+)';
 
-  const fixed = text.match(new RegExp(money + '\\s*(?:each|apiece|per)\\s*(?:on|at|for)?\\s*' + qty + '\\+', 'i'))
-    || text.match(new RegExp(money + '\\s*(?:each|apiece|per)?\\s*(?:on|at|for)\\s*' + qty + '\\s*\\+', 'i'));
+  const fixed =
+    text.match(
+      new RegExp(money + '\\s*(?:each|apiece|per)\\s*(?:on|at|for)?\\s*' + qty + '\\+', 'i')
+    ) ||
+    text.match(
+      new RegExp(money + '\\s*(?:each|apiece|per)?\\s*(?:on|at|for)\\s*' + qty + '\\s*\\+', 'i')
+    );
   if (fixed) {
     return {
       kind: 'fixed',
@@ -28,7 +35,9 @@ function parseTierFromTitle(title) {
     };
   }
 
-  const percent = text.match(new RegExp('(\\d+(?:\\.\\d+)?)\\s*%\\s*off[^0-9]{0,20}' + qty + '\\s*\\+', 'i'));
+  const percent = text.match(
+    new RegExp('(\\d+(?:\\.\\d+)?)\\s*%\\s*off[^0-9]{0,20}' + qty + '\\s*\\+', 'i')
+  );
   if (percent) {
     return {
       kind: 'percent',

@@ -25,7 +25,7 @@ async function readCart() {
   if (!response.ok) throw new Error('cart read failed: HTTP ' + response.status);
   const body = await response.json();
   // The endpoint returns [] when the session has no cart yet.
-  return Array.isArray(body) ? (body[0] || null) : (body || null);
+  return Array.isArray(body) ? body[0] || null : body || null;
 }
 
 // A fresh session has no cart at all. `POST /carts` is unreliable here (the
@@ -39,11 +39,16 @@ async function ensureCartFor(productId, qty) {
   const existing = await readCart();
   if (existing) return { cart: existing, primed: false };
 
-  const response = await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId)
-    + '&qty=' + encodeURIComponent(qty || 1), {
-    credentials: 'same-origin',
-    redirect: 'follow',
-  });
+  const response = await fetch(
+    '/cart.php?action=add&product_id=' +
+      encodeURIComponent(productId) +
+      '&qty=' +
+      encodeURIComponent(qty || 1),
+    {
+      credentials: 'same-origin',
+      redirect: 'follow',
+    }
+  );
   if (!response.ok) throw new Error('cart prime failed: HTTP ' + response.status);
 
   const primed = await readCart();
@@ -64,17 +69,21 @@ async function addLine(cartId, line) {
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
     throw new Error(detail);
   }
   return body;
 }
 
 async function removeLine(cartId, itemId) {
-  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
-    method: 'DELETE',
-    headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
-  });
+  const response = await fetch(
+    CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId),
+    {
+      method: 'DELETE',
+      headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
+    }
+  );
   if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
   return true;
 }
@@ -86,14 +95,18 @@ async function updateLine(cartId, itemId, quantity, productId, variantId) {
   const lineItem = { quantity: Number(quantity) };
   if (productId != null && productId !== '') lineItem.productId = Number(productId);
   if (variantId != null && variantId !== '') lineItem.variantId = Number(variantId);
-  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId), {
-    method: 'PUT',
-    headers: cartHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ lineItem }),
-  });
+  const response = await fetch(
+    CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId),
+    {
+      method: 'PUT',
+      headers: cartHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ lineItem }),
+    }
+  );
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const detail = body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
     throw new Error('cart update failed: ' + detail);
   }
   return true;
@@ -173,7 +186,9 @@ async function probeCartPrice(request) {
   // ours alone, so its line is removed rather than restored.
   const existingLine = primed ? null : findCartLine(cart, result.sku, result.productId);
   const restoreQuantity = existingLine
-    ? (Number.isFinite(Number(existingLine.quantity)) ? Number(existingLine.quantity) : 1)
+    ? Number.isFinite(Number(existingLine.quantity))
+      ? Number(existingLine.quantity)
+      : 1
     : null;
 
   const line = { quantity: result.qty, productId: Number(request.productId) };
@@ -193,13 +208,25 @@ async function probeCartPrice(request) {
       if (primingLine) {
         added = primingLine;
         if (Number(primingLine.quantity) !== result.qty) {
-          await updateLine(cartId, primingLine.id, result.qty, primingLine.productId, primingLine.variantId);
+          await updateLine(
+            cartId,
+            primingLine.id,
+            result.qty,
+            primingLine.productId,
+            primingLine.variantId
+          );
         }
       }
     } else if (existingLine) {
       added = existingLine;
       if (Number(existingLine.quantity) !== result.qty) {
-        await updateLine(cartId, existingLine.id, result.qty, existingLine.productId, existingLine.variantId);
+        await updateLine(
+          cartId,
+          existingLine.id,
+          result.qty,
+          existingLine.productId,
+          existingLine.variantId
+        );
       }
     }
 
@@ -227,7 +254,9 @@ async function probeCartPrice(request) {
     cart = await readCart();
     const priced = findCartLine(cart, result.sku, result.productId);
     if (!priced) {
-      const held = cartLines(cart).map(line => (line.sku || '?') + '@' + line.productId).join(', ');
+      const held = cartLines(cart)
+        .map(line => (line.sku || '?') + '@' + line.productId)
+        .join(', ');
       result.error = 'line-vanished-after-adjust: cart holds [' + held + ']';
       return result;
     }
@@ -248,24 +277,24 @@ async function probeCartPrice(request) {
           const current = await readCart();
           const currentLine = findCartLine(current, result.sku, result.productId);
           if (currentLine && Number(currentLine.quantity) !== restoreQuantity) {
-            await updateLine(cartId, currentLine.id, restoreQuantity, currentLine.productId, currentLine.variantId);
+            await updateLine(
+              cartId,
+              currentLine.id,
+              restoreQuantity,
+              currentLine.productId,
+              currentLine.variantId
+            );
           }
         } else {
           await removeLine(cartId, added.id);
         }
       } catch (err) {
-        result.error = result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
+        result.error =
+          result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
         result.ok = false;
       }
     }
   }
 
   return result;
-}
-
-// A completeness check for the probe path: callers must not present a price
-// from a cart that still holds someone else's lines.
-async function cartLineCount() {
-  const cart = await readCart();
-  return cartLines(cart).length;
 }

@@ -1,0 +1,19 @@
+{
+  "name": "cigarpage-filter",
+  "version": "4.0.1",
+  "private": true,
+  "description": "Userscript for cigarpage.com. Development tooling only: the shipped file has no runtime dependencies.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/unit/",
+    "lint": "eslint cigarpage-filter.user.js",
+    "format": "prettier --write \"src/**/*.js\" \"tests/**/*.cjs\" \"scripts/**/*.mjs\"",
+    "format:check": "prettier --check \"src/**/*.js\" \"tests/**/*.cjs\" \"scripts/**/*.mjs\""
+  },
+  "devDependencies": {
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1"
+  }
+}
