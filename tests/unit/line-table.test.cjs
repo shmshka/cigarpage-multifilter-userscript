@@ -23,6 +23,12 @@ test('the reviewed line cases are present', () => {
   assert.ok(CASES.passthrough.length > 50, 'passthrough samples: ' + CASES.passthrough.length);
 });
 
+test('the override table contains no identity entries', () => {
+  for (const [parent, line] of Object.entries(m.LINE_OVERRIDES)) {
+    assert.notStrictEqual(m.brandKey(parent), m.brandKey(line), parent);
+  }
+});
+
 test('every reviewed parent resolves to its line', () => {
   const broken = [];
   for (const entry of CASES.overrides) {
@@ -164,6 +170,17 @@ test('a one-off Ministry of Cigars product has no line', () => {
   assert.strictEqual(m.lineForParentName('Ministry of Cigars: The Natural Prime Grip'), '');
 });
 
+test('seconds and mixed parents keep the line the storefront actually sells', () => {
+  assert.strictEqual(m.lineForParentName('Oliva 2nds Habano 2HAB'), 'Oliva 2nds Habano');
+  assert.strictEqual(m.lineForParentName('Cain Nub Box-Pressed'), 'Cain Nub Box-Pressed');
+  assert.strictEqual(m.lineForParentName('Kristoff Ligero Criollo'), 'Kristoff Ligero Criollo');
+  assert.strictEqual(m.lineForParentName('Kristoff Ligero Maduro'), 'Kristoff Ligero Maduro');
+  assert.strictEqual(m.lineForParentName('Kristoff Original Criollo'), 'Kristoff Original Criollo');
+  assert.strictEqual(m.lineForParentName('Kristoff Original Maduro'), 'Kristoff Original Maduro');
+  assert.strictEqual(m.lineForParentName('Asylum 13 Connecticut'), 'Asylum 13 Connecticut');
+  assert.strictEqual(m.lineForParentName('Asylum 13 Corojo'), 'Asylum 13 Corojo');
+});
+
 test('storefront wording is corrected without dropping series words', () => {
   assert.strictEqual(
     m.lineForParentName('Montecristo 1935 Anniversary Edición Doble Diamante Red'),
@@ -174,6 +191,14 @@ test('storefront wording is corrected without dropping series words', () => {
     'Arturo Fuente Rosado Sungrown Magnum R'
   );
   assert.strictEqual(m.lineForParentName('Illusione Classic Cruzado'), 'Illusione Cruzado');
+  assert.strictEqual(
+    m.lineForParentName('La Flor Dominicana Tins'),
+    'La Flor Dominicana El Carajos'
+  );
+  assert.strictEqual(
+    m.lineForParentName('La Flor Dominicana El Carajon'),
+    'La Flor Dominicana El Carajos'
+  );
 });
 
 test('storefront typos are corrected', () => {

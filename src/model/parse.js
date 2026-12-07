@@ -56,9 +56,16 @@ function parseMoney(text) {
 function textOf(el) {
   return el
     ? String(el.textContent || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
         .replace(/\s+/g, ' ')
         .trim()
     : '';
+}
+
+// "Box-Pressed" names a shape, not a box. Reading its "Box" as packaging gave
+// Cain Daytona and Nub parents a phantom "Box" entry.
+function isBoxPackaging(lower) {
+  return /\bbox\b/.test(lower.replace(/\bbox[\s-]*pressed\b/g, ' '));
 }
 
 // Packaging descriptors collapse so equivalent packagings share one filter
@@ -68,7 +75,7 @@ function normalizePack(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s) return '';
   const lower = s.toLowerCase();
-  const isBox = /\bbox\b/.test(lower);
+  const isBox = isBoxPackaging(lower);
   const countMatch = lower.match(/(\d+)/);
   const count = countMatch ? parseInt(countMatch[1], 10) : null;
   if (isBox) return count !== null ? 'Box of ' + count : 'Box';
@@ -81,7 +88,7 @@ function normalizePack(raw) {
 function derivePackFromName(name) {
   if (!name) return '';
   const lower = String(name).toLowerCase();
-  const isBox = /\bbox\b/.test(lower);
+  const isBox = isBoxPackaging(lower);
   const m = lower.match(
     /(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/
   );
@@ -91,9 +98,18 @@ function derivePackFromName(name) {
   return '';
 }
 
-// "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge.
+// "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge. A mixed
+// fraction ("5 1/2x54") is one length, so it is converted before matching;
+// otherwise the length regex reads the "2" before the x.
 function parseSize(raw) {
-  const text = String(raw == null ? '' : raw);
+  const text = String(raw == null ? '' : raw).replace(
+    /\b(\d+)(?:\s+|-\s*)(\d+)\s*\/\s*(\d+)/g,
+    (match, whole, numerator, denominator) => {
+      const divisor = Number(denominator);
+      if (!divisor) return match;
+      return String(Number(whole) + Number(numerator) / divisor);
+    }
+  );
   const lenMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:"|”|x|X)/);
   const gaugeMatch = text.match(/[xX]\s*(\d+)/);
   return {
@@ -140,6 +156,7 @@ function cleanBrand(raw) {
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -238,8 +255,6 @@ const VITOLA_WORDS = [
   'perlas',
   'montesco',
   'nacionales',
-  'especial',
-  'especiales',
   'conquistador',
   'vikingo',
   'titan',
@@ -338,6 +353,10 @@ function stripNameDecorations(text) {
     String(text == null ? '' : text)
       .replace(/\([^)]*\)/g, ' ')
       .replace(/\[[^\]]*\]/g, ' ')
+      // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
+      // to go before the plain NxN rule, which would otherwise consume the
+      // "2x54" tail and leave "5 1/" behind.
+      .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|”|''|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
       // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
@@ -347,13 +366,16 @@ function stripNameDecorations(text) {
         /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
         ' '
       )
+      // "5pk", "10-pack", "20ct" and "12-Cigar" put the quantity first. This
+      // runs before the trailing-word rule, or "5-Pack" loses only "Pack".
+      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
+      .replace(/\b\d+\s*[- ]?\s*(?:cigars?)\b/gi, ' ')
+      // "Fresh Packs" describes the packaging, not the line.
+      .replace(/\bfresh\s*packs?\b/gi, ' ')
       .replace(
         /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi,
         ' '
       )
-      // "5pk", "10-pack", "20ct" put the quantity first.
-      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
-      .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
       .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
       .replace(/\s*[-–—]\s*$/g, ' ')
       .replace(/\s+/g, ' ')

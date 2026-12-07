@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-07T15:34:00.580Z",
+  "capturedAt": "2026-12-07T17:00:20.032Z",
   "source": "SearchSpring catalogue; wrapper lines kept distinct unless reviewed as one family",
   "overrides": [
     {
@@ -178,16 +178,6 @@
       "why": "rename"
     },
     {
-      "parent": "Asylum 13 Connecticut",
-      "line": "Asylum 13",
-      "why": "merge"
-    },
-    {
-      "parent": "Asylum 13 Corojo",
-      "line": "Asylum 13",
-      "why": "merge"
-    },
-    {
       "parent": "Asylum 13 Medulla Maduro",
       "line": "Asylum 13 Medulla",
       "why": "merge"
@@ -265,11 +255,6 @@
     {
       "parent": "Cain Daytona Box-Pressed",
       "line": "Cain Daytona",
-      "why": "merge"
-    },
-    {
-      "parent": "Cain Nub Box-Pressed",
-      "line": "Cain Nub",
       "why": "merge"
     },
     {
@@ -883,26 +868,6 @@
       "why": "merge"
     },
     {
-      "parent": "Kristoff Ligero Criollo",
-      "line": "Kristoff Ligero",
-      "why": "merge"
-    },
-    {
-      "parent": "Kristoff Ligero Maduro",
-      "line": "Kristoff Ligero",
-      "why": "merge"
-    },
-    {
-      "parent": "Kristoff Original Criollo",
-      "line": "Kristoff Original",
-      "why": "merge"
-    },
-    {
-      "parent": "Kristoff Original Maduro",
-      "line": "Kristoff Original",
-      "why": "merge"
-    },
-    {
       "parent": "Kristoff Premium Selection Maduro",
       "line": "Kristoff Premium Selection",
       "why": "merge"
@@ -964,7 +929,7 @@
     },
     {
       "parent": "La Flor Dominicana Tins",
-      "line": "La Flor Dominicana El Carajon",
+      "line": "La Flor Dominicana El Carajos",
       "why": "rename"
     },
     {
@@ -1144,7 +1109,7 @@
     },
     {
       "parent": "Oliva 2nds Habano 2HAB",
-      "line": "Oliva 2nds",
+      "line": "Oliva 2nds Habano",
       "why": "rename"
     },
     {
@@ -1736,9 +1701,49 @@
       "parent": "Penn Standard LE Stars &amp; Stripes Salamone",
       "line": "Penn Standard LE Stars & Stripes",
       "why": "reviewed correction"
+    },
+    {
+      "parent": "La Flor Dominicana El Carajon",
+      "line": "La Flor Dominicana El Carajos",
+      "why": "parent"
     }
   ],
   "passthrough": [
+    {
+      "parent": "Asylum 13 Connecticut",
+      "line": "Asylum 13 Connecticut",
+      "why": "parent"
+    },
+    {
+      "parent": "Asylum 13 Corojo",
+      "line": "Asylum 13 Corojo",
+      "why": "parent"
+    },
+    {
+      "parent": "Cain Nub Box-Pressed",
+      "line": "Cain Nub Box-Pressed",
+      "why": "parent"
+    },
+    {
+      "parent": "Kristoff Ligero Criollo",
+      "line": "Kristoff Ligero Criollo",
+      "why": "parent"
+    },
+    {
+      "parent": "Kristoff Ligero Maduro",
+      "line": "Kristoff Ligero Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Kristoff Original Criollo",
+      "line": "Kristoff Original Criollo",
+      "why": "parent"
+    },
+    {
+      "parent": "Kristoff Original Maduro",
+      "line": "Kristoff Original Maduro",
+      "why": "parent"
+    },
     {
       "parent": "Arturo Fuente Maduro",
       "line": "Arturo Fuente Maduro",
@@ -2362,11 +2367,6 @@
     {
       "parent": "Punch Golden Era",
       "line": "Punch Golden Era",
-      "why": "parent"
-    },
-    {
-      "parent": "La Flor Dominicana El Carajon",
-      "line": "La Flor Dominicana El Carajon",
       "why": "parent"
     },
     {

@@ -17,6 +17,10 @@
 
 // The SearchSpring query the current category page was built from. Reading it
 // from the controller is what makes the filter set exact; guessing a slug is not.
+//
+// `query`, `sorts` and `background` are part of that query too: a search-results
+// page or a sorted listing has no facet filters of its own, so dropping them
+// rebuilt the wrong request (with the guard then treating the page as unscoped).
 function currentSearchParams() {
   try {
     const controller =
@@ -25,29 +29,89 @@ function currentSearchParams() {
       window.searchspring.controller.search;
     const params = controller && controller.params;
     if (!params || !Array.isArray(params.filters)) return null;
-    return params.filters
+    const filters = params.filters
       .filter(filter => filter && filter.field && filter.value != null)
-      .map(filter => ({ field: String(filter.field), value: String(filter.value) }));
+      .map(filter => ({
+        field: String(filter.field),
+        value: filter.value,
+        type: filter.type == null ? '' : String(filter.type),
+        background: filter.background === true,
+      }));
+    const query = params.query != null ? params.query : params.q;
+    // Verified against the site's own urlManager: the controller stores sort in
+    // `sorts`, and an older `sort` token is kept as a fallback.
+    const sorts = Array.isArray(params.sorts)
+      ? params.sorts
+      : params.sort == null
+        ? []
+        : Array.isArray(params.sort)
+          ? params.sort
+          : [params.sort];
+    return {
+      filters,
+      query: query == null ? '' : String(query),
+      sorts,
+    };
   } catch (_) {
     return null;
   }
 }
 
-function searchSpringUrl(filters, page, perPage) {
-  const query = filters
-    .map(
-      filter =>
-        '&filter.' + encodeURIComponent(filter.field) + '=' + encodeURIComponent(filter.value)
-    )
-    .join('');
-  return (
-    'https://h6158n.a.searchspring.io/api/search/search.json?siteId=h6158n' +
-    '&resultsFormat=native&resultsPerPage=' +
-    (perPage || 100) +
-    '&page=' +
-    page +
-    query
-  );
+// One filter as the site's own urlManager writes it:
+//   - a range is two keys: `filter.price.low=5&filter.price.high=20`
+//   - multiple values repeat the key: `filter.brand=Oliva&filter.brand=AJ`
+//   - a background filter (categories, hidden flags) uses `bgfilter.`
+// Each was verified live; the comma/`low-high` forms answer HTTP 400 or the
+// wrong listing.
+function filterWireParams(filter) {
+  const prefix = filter.background ? 'bgfilter.' : 'filter.';
+  const key = prefix + encodeURIComponent(filter.field);
+  const value = filter.value;
+  const params = [];
+
+  if (filter.type === 'range' || (value && typeof value === 'object' && !Array.isArray(value))) {
+    const pick = (object, first, second) =>
+      object[first] != null ? object[first] : object[second];
+    const low = Array.isArray(value) ? value[0] : value ? pick(value, 'low', 'min') : null;
+    const high = Array.isArray(value) ? value[1] : value ? pick(value, 'high', 'max') : null;
+    if (low != null) params.push(key + '.low=' + encodeURIComponent(String(low)));
+    if (high != null) params.push(key + '.high=' + encodeURIComponent(String(high)));
+    return params;
+  }
+
+  const values = Array.isArray(value) ? value : [value];
+  for (const part of values) {
+    if (part == null || part === '') continue;
+    params.push(key + '=' + encodeURIComponent(String(part)));
+  }
+  return params;
+}
+
+function searchSpringUrl(params, page, perPage) {
+  const parts = [
+    'siteId=h6158n',
+    'resultsFormat=native',
+    'resultsPerPage=' + (perPage || 100),
+    'page=' + page,
+  ];
+  if (params.query) parts.push('q=' + encodeURIComponent(params.query));
+
+  // `sort.<field>=<direction>`, from the controller's `sorts` array.
+  for (const sort of params.sorts) {
+    if (!sort) continue;
+    if (typeof sort === 'string') {
+      parts.push('sort=' + encodeURIComponent(sort));
+      continue;
+    }
+    if (sort.field && sort.direction) {
+      parts.push(
+        'sort.' + encodeURIComponent(sort.field) + '=' + encodeURIComponent(sort.direction)
+      );
+    }
+  }
+
+  for (const filter of params.filters) parts.push(...filterWireParams(filter));
+  return 'https://h6158n.a.searchspring.io/api/search/search.json?' + parts.join('&');
 }
 
 // Where new items belong: the parent of an item already on the page.
@@ -111,7 +175,11 @@ async function appendDealPage(pageNumber) {
       : 'article.card[data-member-price-sku]';
 
   const container = appendContainerFor();
-  const incoming = doc.querySelectorAll(selector);
+  // The fetched document can carry recommendation cards that use the same shape;
+  // only real listing cards belong in the listing container.
+  const incoming = Array.from(doc.querySelectorAll(selector)).filter(
+    node => !recommendationWrapperFor(node)
+  );
   if (!container) return { added: 0, total: incoming.length };
 
   return { added: appendUniqueRows(container, incoming), total: incoming.length };
@@ -251,9 +319,19 @@ function buildCategoryCard(hit, wrapperTemplate) {
 
   const image = card.querySelector('img');
   if (image) {
-    if (hit.imageUrl) image.setAttribute('src', hit.imageUrl);
+    if (hit.imageUrl) {
+      image.setAttribute('src', hit.imageUrl);
+    } else {
+      // The template's image is a different cigar. With no image for this hit,
+      // showing the template's is worse than showing none.
+      image.removeAttribute('src');
+      const figure = card.querySelector('.card-figure');
+      if (figure) figure.style.display = 'none';
+    }
     image.setAttribute('alt', hit.custom_name_alternative || hit.name || '');
     image.setAttribute('title', hit.custom_name_alternative || hit.name || '');
+    // A lazy loader would restore the template's image from these.
+    image.removeAttribute('data-src');
     image.removeAttribute('srcset');
     image.removeAttribute('data-srcset');
   }
@@ -271,16 +349,19 @@ function buildCategoryCard(hit, wrapperTemplate) {
 //
 // `startPage` follows the same rule as the deal walk: when the document opened on
 // a later page, the earlier pages are not in the DOM and must be fetched too.
-async function appendCategoryPage(filters, page, wrapperTemplate) {
-  const response = await fetch(searchSpringUrl(filters, page, 100), {
+async function appendCategoryPage(params, page, wrapperTemplate) {
+  const response = await fetch(searchSpringUrl(params, page, 100), {
     credentials: 'omit',
-    headers: { Accept: 'application/json' },
+    // The marker keeps this fetch working after the site's pager is blocked:
+    // a re-render triggers a refill, and without it the block would refuse the
+    // panel's own pagination request and stall the walk forever.
+    headers: { Accept: 'application/json', 'X-CP-Panel': '1' },
     cache: 'no-store',
   });
   if (!response.ok) throw new Error('search page ' + page + ': HTTP ' + response.status);
   const payload = await response.json();
   const results = Array.isArray(payload.results) ? payload.results : [];
-  if (!results.length) return { added: 0, exhausted: true };
+  if (!results.length) return { added: 0, exhausted: true, received: 0 };
 
   // Append into the list that already holds the site's own items, so the new
   // ones join the same grid rather than landing beside it.
@@ -291,7 +372,7 @@ async function appendCategoryPage(filters, page, wrapperTemplate) {
 
   const pagination = payload.pagination || {};
   const atEnd = Number(pagination.currentPage) >= Number(pagination.totalPages);
-  return { added, exhausted: atEnd };
+  return { added, exhausted: atEnd, received: results.length };
 }
 
 // Stop the storefront's own scroll-to-load, at the source.
@@ -305,15 +386,16 @@ async function appendCategoryPage(filters, page, wrapperTemplate) {
 // tick and can call the controller directly, so each practical layer is closed:
 //
 //   1. the sentinel is removed from layout, so lenient threshold checks never fire
-//   2. the page's scroll and resize listeners are detached wholesale, which is the
-//      only reliable way to stop a handler whose identity we do not know
+//   2. the page's scroll listener is detached wholesale, which is the only
+//      reliable way to stop a handler whose identity we do not know; unrelated
+//      event types are left alone
 //   3. the SearchSpring controller is told the listing is exhausted and its page
 //      setter is pinned to the last page
 //   4. paginated network requests are refused: SearchSpring `search.json` on
 //      category pages and the same-path `?page=N` HTML on deal pages
 //   5. a guard re-runs on every mutation, because the theme rebuilds this markup
 //      when it re-renders results
-const SCROLL_EVENTS = ['scroll', 'wheel', 'touchmove', 'resize'];
+const SCROLL_EVENTS = ['scroll'];
 
 // Paginated fetches come in two shapes. Category listings ask SearchSpring for
 // search.json?page=N; deal pages are server-rendered and ask for the same path
@@ -382,8 +464,13 @@ function installNetworkBlock() {
     const originalOpen = window.XMLHttpRequest.prototype.open;
     window.XMLHttpRequest.prototype.open = function (method, url) {
       if (isBlockedPaginationRequest(String(url), String(method))) {
-        // Point at a URL that cannot answer, and record the block.
-        return originalOpen.call(this, method, 'about:blank');
+        // Point at a URL that cannot answer, and record the block. Every other
+        // `open` argument (async, user, password) has to survive: dropping
+        // `async` turns a synchronous caller asynchronous and it reads an empty
+        // response.
+        const args = Array.prototype.slice.call(arguments);
+        args[1] = 'about:blank';
+        return originalOpen.apply(this, args);
       }
       return originalOpen.apply(this, arguments);
     };
@@ -397,14 +484,16 @@ function disableSiteInfiniteScroll() {
   guardAgainstRerender();
 }
 
-// Detach every scroll/resize listener the page registered.
+// Detach the scroll listener the page registers.
 //
 // `addEventListener` is wrapped from now on so a listener registered later is
 // dropped too. This is deliberately blunt: the handler's identity is inside a
-// minified bundle, so it cannot be removed by name.
+// minified bundle, so it cannot be removed by name. Only `scroll` is dropped:
+// `resize` and `touchmove` belong to unrelated site features (responsive layout,
+// drawers, lazy loading) and blocking them breaks those without helping paging.
 //
-// The panel's own registrations are exempt, and it never binds these event types
-// anyway; the exemption exists so a future panel feature cannot be broken by this.
+// The panel's own registrations are exempt, and it never binds `scroll` anyway;
+// the exemption exists so a future panel feature cannot be broken by this.
 const CP_LISTENER_FLAG = '__cpListener';
 
 function installScrollBlockers(doc) {
@@ -499,18 +588,27 @@ function guardAgainstRerender() {
 // the storefront reads it, including the Add to Cart button and quantity input,
 // so buying a backfilled row cannot add the template's product.
 function feedRowFor(groupEntry) {
-  const template = document.querySelector(
-    '#grouped-list tr.deals-card, article.card[data-member-price-sku]'
-  );
+  // A recommendation carousel can precede the listing in document order, and its
+  // card is not the row shape the listing uses.
+  const template = Array.from(
+    document.querySelectorAll('#grouped-list tr.deals-card, article.card[data-member-price-sku]')
+  ).find(node => !recommendationWrapperFor(node));
   if (!template) return null;
-  const row = template.cloneNode(true);
+  // A grid card is only half the row: the site's own unit is the `li.product`
+  // wrapper, and sorting moves that wrapper. Cloning the card alone appended a
+  // bare article beside the wrappers, where grid styling and sorting miss it.
+  const templateUnit = appendableUnit(template);
+  const unit = templateUnit.cloneNode(true);
+  const row = templateUnit === template ? unit : productNodeIn(unit) || unit;
   // The template carries the panel's verdicts for its own product. A backfilled
   // row is a different cigar, so inheriting them left it marked with the
   // template's line — and a purge of that line then looked like it had missed it.
-  row.removeAttribute('data-cp-line');
-  row.removeAttribute('data-cp-brand');
-  row.removeAttribute('data-cp-hidden');
-  row.classList.remove('cp-row-hidden', 'cp-row-pending');
+  for (const node of unit === row ? [row] : [unit, row]) {
+    node.removeAttribute('data-cp-line');
+    node.removeAttribute('data-cp-brand');
+    node.removeAttribute('data-cp-hidden');
+    node.classList.remove('cp-row-hidden', 'cp-row-pending');
+  }
 
   const productId = String(groupEntry.productId || '');
   const sku = String(groupEntry.sku || '');
@@ -520,10 +618,12 @@ function feedRowFor(groupEntry) {
 
   stripTemplateContent(row);
   rewriteRowIdentity(row, { productId, sku, label, price });
-  row.classList.add('cp-row-feed-only');
+  for (const node of unit === row ? [unit] : [unit, row]) node.classList.add('cp-row-feed-only');
 
-  if (!name) row.classList.add('cp-row-unnamed');
-  return row;
+  if (!name) {
+    for (const node of unit === row ? [unit] : [unit, row]) node.classList.add('cp-row-unnamed');
+  }
+  return unit;
 }
 
 // Remove the template product's own facts from a cloned row.
@@ -686,6 +786,16 @@ function backfillFromFeed() {
   return added;
 }
 
+// Whether the deal fill may replace the site's pager with the network block.
+//
+// Only a walk that reached the end of the listing and produced rows the site did
+// not already have qualifies. Anything else (failed page, cap, echoed page) left
+// real rows unfetched, so the site's own pager must stay usable as recovery.
+function dealFillCanReplacePager(finish, added, backfilled) {
+  const finished = finish === 'end-of-listing' || finish === 'feed-complete';
+  return finished && (added > 0 || backfilled > 0);
+}
+
 async function loadWholeListing(options) {
   if (!adapter) return { added: 0, skipped: 'no-adapter' };
   const opts = options || {};
@@ -694,17 +804,23 @@ async function loadWholeListing(options) {
   // ends on the feed's product count or on an empty page, whichever comes first.
   const maxPages = Number(opts.maxPages) > 0 ? Number(opts.maxPages) : 500;
   let added = 0;
+  let backfilled = 0;
+  let finish = 'cap';
 
   try {
     if (adapter.layout === 'category') {
-      const filters = currentSearchParams();
-      if (!filters) return { added: 0, skipped: 'no-search-params' };
+      const searchParams = currentSearchParams();
+      if (!searchParams) return { added: 0, skipped: 'no-search-params' };
       // A category fill rebuilds the page's query. With only the site's internal
       // flag there is no query to rebuild, and walking the API would append the
-      // entire catalogue to whatever page happened to be open.
-      if (!filters.some(filter => filter.field !== 'ss_exclude_hidden')) {
-        return { added: 0, skipped: 'unscoped-search' };
-      }
+      // entire catalogue to whatever page happened to be open. A text query is a
+      // scope in its own right: it is what a search-results page was built from.
+      const scoped =
+        !!searchParams.query ||
+        searchParams.filters.some(
+          filter => !filter.background && filter.field !== 'ss_exclude_hidden'
+        );
+      if (!scoped) return { added: 0, skipped: 'unscoped-search' };
       const firstCard = adapter.rows()[0];
       if (!firstCard) return { added: 0, skipped: 'no-template' };
       const wrapperTemplate = adapter.wrapperFor ? adapter.wrapperFor(firstCard) : firstCard;
@@ -712,29 +828,39 @@ async function loadWholeListing(options) {
       // Start at page 1, not page 2: the API is asked for 100 per page while the
       // site renders 12, so the first API page already contains most of the
       // listing and rows already on screen are skipped as duplicates.
+      let complete = false;
+      let received = 0;
       for (let page = 1; page <= maxPages; page++) {
-        const result = await appendCategoryPage(filters, page, wrapperTemplate);
+        const result = await appendCategoryPage(searchParams, page, wrapperTemplate);
         added += result.added;
-        if (result.exhausted) break;
+        received += result.received || 0;
+        if (result.exhausted) {
+          complete = true;
+          break;
+        }
         if (result.added === 0 && page > 1) break;
       }
-      return { added };
+      return { added, rows: adapter.rows().length, complete, received };
     }
 
-    // Deal pages paginate the same path as HTML. Arm the block before the walk
-    // so the storefront's loader cannot race the fill; the panel's own fetches
-    // carry the marker and still pass.
-    disableSiteInfiniteScroll();
-
     // Deal pages: the server renders every page, so walk the pager.
+    //
+    // The pager block is deliberately not armed here: a failed first page would
+    // leave the site's own pagination dead with nothing to replace it. It is
+    // armed in the finally block only once the walk itself finished and the
+    // panel holds rows (or a backfill) the site does not.
     //
     // Two rules make this correct rather than merely plausible:
     //   - start at page 1 when the document did not open on page 1, because
     //     arriving on `?page=3` means pages 1–2 are absent from the document;
-    //   - keep going past a page that yields nothing new. The page the browser is
-    //     already showing is entirely duplicates by definition, so treating "no
-    //     new rows" as end-of-listing stopped the walk at the current page and
-    //     left everything after it unloaded.
+    //   - keep going past one page that yields nothing new. The page the browser
+    //     is already showing is entirely duplicates by definition, so treating
+    //     the first "no new rows" page as end-of-listing stopped the walk at the
+    //     current page and left everything after it unloaded.
+    //
+    // A second duplicate page in a row is different: the pages after the one in
+    // the document cannot both be that page unless the server is echoing it, and
+    // walking a 500-page cap of identical responses is not a listing fetch.
     //
     // An empty response is the site's real end-of-listing signal. The feed count,
     // when there is one, ends the walk early once every advertised product is in
@@ -747,7 +873,7 @@ async function loadWholeListing(options) {
     // below can supply a row a page never rendered, which is legitimate, while a
     // walk that hit a page cap left real pages unfetched, which is not.
     let pagesWalked = 0;
-    let finish = 'cap';
+    let duplicatePages = 0;
     // Rows already in the document when the walk began. A second fill on the same
     // page starts at the total and finishes in one page; that is complete, and the
     // starting count is what makes the report say so rather than look truncated.
@@ -773,6 +899,15 @@ async function loadWholeListing(options) {
         finish = 'end-of-listing';
         break;
       }
+      if (result.added === 0) {
+        duplicatePages++;
+        if (duplicatePages >= 2) {
+          finish = 'duplicate-page';
+          break;
+        }
+      } else {
+        duplicatePages = 0;
+      }
       if (expected && adapter.rows().length >= expected) {
         finish = 'feed-complete';
         break;
@@ -782,7 +917,7 @@ async function loadWholeListing(options) {
     // The pager is not always complete: a group can list products that none of
     // its pages render. Fill those from the feed so the panel covers the group
     // the sale actually advertises.
-    const backfilled = backfillFromFeed();
+    backfilled = backfillFromFeed();
     if (backfilled) {
       added += backfilled;
       console.log('[CigarPage Filter] fed ' + backfilled + ' row(s) the pages did not render');
@@ -792,6 +927,7 @@ async function loadWholeListing(options) {
       added,
       expected,
       startRows,
+      startPage,
       pagesWalked,
       backfilled,
       finish,
@@ -802,16 +938,16 @@ async function loadWholeListing(options) {
       complete: finish === 'end-of-listing' || finish === 'feed-complete',
     };
   } finally {
-    // Whatever the outcome, the listing is now ours to manage: the site must not
-    // keep appending on scroll, because a filter that shortens the page would
-    // trigger it and add products the panel already holds.
+    // The listing is the panel's to manage only when it actually replaced what
+    // the site would have loaded. A page failure (or a cap/echo stop) leaves real
+    // rows unfetched, and taking pagination away then strands them: the site's
+    // own pager is the recovery path.
     //
     // Category pages are the exception: their catalog index is fetched after the
     // listing and uses the same search endpoint, so the block is armed by the
     // caller once indexing is done. Arming it here would leave the index stuck
     // at page 1 and every card unresolved.
-    if ((added > 0 || opts.forceDisable) && adapter.layout !== 'category') {
-      disableSiteInfiniteScroll();
-    }
+    const replaced = opts.forceDisable || dealFillCanReplacePager(finish, added, backfilled);
+    if (replaced && adapter.layout !== 'category') disableSiteInfiniteScroll();
   }
 }

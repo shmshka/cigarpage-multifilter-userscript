@@ -8,21 +8,33 @@
 
 const noop = () => {};
 
-function node(sku, name) {
-  const parent = {
+function createParent() {
+  return {
     children: [],
     appendChild(child) {
+      if (child.parentNode && child.parentNode !== this) {
+        const previous = child.parentNode.children.indexOf(child);
+        if (previous !== -1) child.parentNode.children.splice(previous, 1);
+      }
+      const index = this.children.indexOf(child);
+      if (index !== -1) this.children.splice(index, 1);
       this.children.push(child);
+      child.parentNode = this;
     },
   };
+}
+
+function node(sku, name, sharedParent) {
+  const parent = sharedParent || createParent();
   const element = {
     style: {},
     dataset: {},
     classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
     appendChild: noop,
     remove() {
-      const index = parent.children.indexOf(element);
-      if (index !== -1) parent.children.splice(index, 1);
+      const owner = element.parentNode;
+      const index = owner ? owner.children.indexOf(element) : -1;
+      if (index !== -1) owner.children.splice(index, 1);
       element.parentNode = null;
     },
     addEventListener: noop,
@@ -35,7 +47,7 @@ function node(sku, name) {
     getClientRects: () => [],
     getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
     closest: () => null,
-    cloneNode: () => node(sku, name),
+    cloneNode: () => node(sku, name, sharedParent),
     // A real tr.deals-card matches the combined selector the row key reads.
     matches: selector => /(^|,\s*)tr\.deals-card\b/.test(String(selector)),
     focus: noop,
@@ -50,37 +62,39 @@ function node(sku, name) {
       return null;
     },
   };
-  parent.children.push(element);
+  parent.appendChild(element);
   return element;
 }
 
-function buildRows(rows) {
-  let current = rows.map(({ sku, name }) => node(sku, name || 'Product ' + sku));
+function buildRows(rows, options) {
+  const sharedParent = options && options.shared ? createParent() : null;
+  let current = rows.map(({ sku, name }) => node(sku, name || 'Product ' + sku, sharedParent));
 
   return {
     get current() {
       return current;
     },
     append({ sku, name }) {
-      current.push(node(sku, name || 'Product ' + sku));
+      current.push(node(sku, name || 'Product ' + sku, sharedParent));
     },
     // The theme's re-render: old nodes are detached, new ones inserted.
     replaceAll(rows) {
       // Detach each old node from its own parent, the way removing markup does.
       for (const row of current) {
-        const siblings = row.parentNode.children;
-        const index = siblings.indexOf(row);
-        if (index !== -1) siblings.splice(index, 1);
-        row.parentNode = null;
+        if (row.parentNode) row.remove();
       }
-      current = rows.map(({ sku, name }) => node(sku, name || 'Product ' + sku));
+      current = rows.map(({ sku, name }) => node(sku, name || 'Product ' + sku, sharedParent));
+    },
+    order() {
+      const nodes = sharedParent ? sharedParent.children.slice() : current.slice();
+      return nodes.map(row => row.getAttribute('data-member-price-sku'));
     },
   };
 }
 
 async function runScan(world) {
   const { loadSources } = require('./bundle.cjs');
-  const api = await loadSources({ expose: ['scanRows'] });
+  const api = await loadSources({ expose: ['scanRows', 'sortRowsByBrand', 'restoreRowOrder'] });
 
   api.setBrandIndex({
     resolve: raw => String(raw || 'Unknown'),
@@ -111,6 +125,9 @@ async function runScan(world) {
 
   return {
     scanned: () => api.scanRows(),
+    sort: () => api.sortRowsByBrand(),
+    restore: () => api.restoreRowOrder(),
+    order: () => world.order(),
     tracked: () => api.getRowData().size,
     alive: () => world.current.filter(row => !!row.parentNode).length,
     first: () => {

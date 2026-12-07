@@ -531,10 +531,23 @@ test('a category card without a catalogue hit still loses packaging', async () =
 
 test('a pack the catalogue does not know falls back to reading the title', async () => {
   const api = await loadSources({ expose: ['lineOf', 'lineNameFor'] });
+  api.setBrandIndex(passthroughBrandIndex());
   api.setEnrichment(fakeEnrichment({}));
   const entry = { data: { layout: 'deal-list', sku: 'UNKNOWN-SKU', name: 'Montecristo Robusto' } };
   api.lineOf(entry);
   assert.strictEqual(entry.lineName, api.lineNameFor('Montecristo Robusto'));
+});
+
+test('no title fallback line is offered before the brand guard is ready', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  api.setBrandIndex(Object.assign(passthroughBrandIndex(), { size: 0, leadingBrandSpan: () => 0 }));
+  api.setEnrichment(fakeEnrichment({}));
+  const entry = {
+    data: { layout: 'deal-list', sku: 'UNKNOWN-SKU', name: 'El Titan de Bronze Nicaragua Robusto' },
+  };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, '');
+  assert.strictEqual(entry.line, '');
 });
 
 test('a shared sku passes the row title to the catalogue lookup', async () => {
@@ -645,4 +658,523 @@ test('a checkbox filter resets on every visit, by design', async () => {
   // open with products silently missing. Only hiding and layout persist.
   const api = await panel({ unchecked: { brand: ['Oliva'], pack: ['5 Cigars'] } });
   assert.deepStrictEqual(api.getState().unchecked, { brand: [], pack: [] });
+});
+
+test('a stored purge of a folded source label becomes the current house', async () => {
+  const api = await panel({
+    purgedBrands: ['Acid', 'Deadwood', 'Charter Oak', 'Some Future Brand'],
+  });
+  // Old states could store a label the fold table later moved under its house.
+  // Keeping "Acid" verbatim left the purge inert against "Drew Estate".
+  assert.deepStrictEqual(api.getState().purgedBrands, [
+    'Drew Estate',
+    'Foundation Cigar Co.',
+    'Some Future Brand',
+  ]);
+});
+
+// --- cart probing -----------------------------------------------------------
+//
+// The cart is the only place a real price exists. These tests mock every write so
+// a failed probe can be checked against the cart it is required to leave behind.
+
+function jsonResponse(body, status) {
+  const code = status || 200;
+  return { ok: code >= 200 && code < 300, status: code, json: async () => body };
+}
+
+function cartBody(line) {
+  return { id: 'c1', lineItems: { physicalItems: line ? [line] : [] }, cartAmount: 0 };
+}
+
+const CART_READ = '/api/storefront/cart';
+
+test('a late priming line is adopted and removed instead of adding a second', async () => {
+  let reads = 0;
+  const calls = [];
+  const line = { id: 'L1', sku: 'SKU-1', productId: 1, quantity: 2, salePrice: 10 };
+  const fetch = async (url, init) => {
+    const method = (init && init.method) || 'GET';
+    calls.push(method + ' ' + url);
+    if (url === CART_READ) {
+      reads++;
+      // Two null reads confirm the session has no cart; the second is the
+      // guard that stops a stale empty response from priming a real cart.
+      if (reads <= 2) return jsonResponse([]);
+      if (reads === 3) return jsonResponse(cartBody(null));
+      return jsonResponse(cartBody(line));
+    }
+    if (url.startsWith('/cart.php')) return jsonResponse({});
+    if (url.includes('/adjust')) return jsonResponse({});
+    if (url.includes('/items')) return jsonResponse({});
+    return jsonResponse({}, 500);
+  };
+
+  const api = await loadSources({ expose: ['probeCartPrice'], fetch });
+  const result = await api.probeCartPrice({
+    productId: 1,
+    sku: 'SKU-1',
+    qty: 2,
+    pagePrice: 10,
+  });
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(
+    calls.filter(call => /^POST .*\/items$/.test(call)).length,
+    0,
+    'the priming line must not be added a second time'
+  );
+  assert.strictEqual(
+    calls.filter(call => call.startsWith('DELETE ')).length,
+    1,
+    'the probe line is removed'
+  );
+});
+
+test('a second empty read cannot prime over a customer cart', async () => {
+  let reads = 0;
+  let primed = false;
+  let quantity = 2;
+  const line = { id: 'L1', sku: 'SKU-1', productId: 1, quantity: 2, salePrice: 10 };
+  const fetch = async (url, init) => {
+    const method = (init && init.method) || 'GET';
+    if (url === CART_READ) {
+      reads++;
+      if (reads === 1) return jsonResponse([]);
+      return jsonResponse(cartBody({ ...line, quantity }));
+    }
+    if (url.startsWith('/cart.php')) {
+      primed = true;
+      return jsonResponse({});
+    }
+    if (method === 'PUT') {
+      quantity = Number(JSON.parse(init.body).lineItem.quantity);
+      return jsonResponse({});
+    }
+    if (url.includes('/adjust')) return jsonResponse({});
+    if (method === 'DELETE') return jsonResponse({});
+    return jsonResponse({}, 500);
+  };
+
+  const api = await loadSources({ expose: ['probeCartPrice'], fetch });
+  const result = await api.probeCartPrice({
+    productId: 1,
+    sku: 'SKU-1',
+    qty: 4,
+    pagePrice: 10,
+  });
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(primed, false, 'the cart was already there');
+  assert.strictEqual(quantity, 2, 'the customer quantity is preserved');
+});
+
+test('a line added by the probe is removed when the first read cannot find it', async () => {
+  let reads = 0;
+  const calls = [];
+  const line = { id: 'L1', sku: 'SKU-1', productId: 1, quantity: 4, salePrice: 10 };
+  const fetch = async (url, init) => {
+    const method = (init && init.method) || 'GET';
+    calls.push(method + ' ' + url);
+    if (url === CART_READ) {
+      reads++;
+      if (reads === 1) return jsonResponse(cartBody(null));
+      if (reads <= 8) return jsonResponse(cartBody(null));
+      return jsonResponse(cartBody(line));
+    }
+    if (url.includes('/adjust')) return jsonResponse({});
+    if (url.includes('/items')) return jsonResponse({});
+    return jsonResponse({}, 500);
+  };
+
+  const api = await loadSources({ expose: ['probeCartPrice'], fetch });
+  const result = await api.probeCartPrice({
+    productId: 1,
+    sku: 'SKU-1',
+    qty: 4,
+    pagePrice: 10,
+  });
+
+  assert.strictEqual(result.error, 'line-not-added');
+  assert.strictEqual(
+    calls.filter(call => call.startsWith('DELETE ')).length,
+    1,
+    'the line is cleaned up even though the add response did not name it'
+  );
+});
+
+test('measuring an existing line restores its quantity and cart price', async () => {
+  let quantity = 2;
+  let salePrice = 25;
+  let adjustments = 0;
+  const calls = [];
+  const fetch = async (url, init) => {
+    const method = (init && init.method) || 'GET';
+    calls.push(method + ' ' + url);
+    if (url === CART_READ) {
+      return jsonResponse(cartBody({ id: 'L1', sku: 'SKU-1', productId: 1, quantity, salePrice }));
+    }
+    if (method === 'PUT') {
+      quantity = Number(JSON.parse(init.body).lineItem.quantity);
+      return jsonResponse({});
+    }
+    if (url.includes('/adjust')) {
+      adjustments++;
+      salePrice = quantity === 4 ? 20 : 25;
+      return jsonResponse({});
+    }
+    if (method === 'DELETE') return jsonResponse({});
+    return jsonResponse({}, 500);
+  };
+
+  const api = await loadSources({ expose: ['probeCartPrice'], fetch });
+  const result = await api.probeCartPrice({
+    productId: 1,
+    sku: 'SKU-1',
+    qty: 4,
+    pagePrice: 25,
+  });
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(quantity, 2, 'the customer quantity is restored');
+  assert.strictEqual(adjustments, 2, 'the cart is re-priced after the quantity returns');
+  assert.strictEqual(salePrice, 25, 'the customer price is restored, not left at the probe tier');
+});
+
+test('two probes never interleave their cart writes', async () => {
+  let active = 0;
+  let maxActive = 0;
+  let quantity = 1;
+  const fetch = async (url, init) => {
+    active++;
+    maxActive = Math.max(maxActive, active);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 2));
+      const method = (init && init.method) || 'GET';
+      if (url === CART_READ) {
+        return jsonResponse(
+          cartBody({ id: 'L1', sku: 'SKU-1', productId: 1, quantity, salePrice: 10 })
+        );
+      }
+      if (method === 'PUT') {
+        quantity = Number(JSON.parse(init.body).lineItem.quantity);
+        return jsonResponse({});
+      }
+      if (url.includes('/adjust')) return jsonResponse({});
+      if (method === 'DELETE') return jsonResponse({});
+      return jsonResponse({}, 500);
+    } finally {
+      active--;
+    }
+  };
+
+  const api = await loadSources({ expose: ['probeCartPrice'], fetch });
+  const request = qty => ({ productId: 1, sku: 'SKU-1', qty, pagePrice: 10 });
+  const [first, second] = await Promise.all([
+    api.probeCartPrice(request(2)),
+    api.probeCartPrice(request(3)),
+  ]);
+
+  assert.strictEqual(first.ok, true);
+  assert.strictEqual(second.ok, true);
+  assert.strictEqual(maxActive, 1, 'cart writes are serialized');
+  assert.strictEqual(quantity, 1, 'the second probe also restores the customer quantity');
+});
+
+test('a brand probe waits for the listing fill before touching the cart', async () => {
+  let fetches = 0;
+  let release;
+  const fetch = async () => {
+    fetches++;
+    return jsonResponse({}, 500);
+  };
+  const api = await loadSources({ expose: ['probePriceForBrand'], fetch });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(
+    new Map([
+      [{}, { data: { brand: 'Oliva', sku: 'SKU-1', productId: '1', price: 10, name: 'Row' } }],
+    ])
+  );
+  api.setListingLoad(
+    new Promise(resolve => {
+      release = resolve;
+    })
+  );
+
+  const probe = api.probePriceForBrand('Oliva');
+  assert.strictEqual(fetches, 0, 'no cart read before the fill resolves');
+  release();
+  await probe;
+  assert.ok(fetches > 0, 'the probe continues after the fill resolves');
+});
+
+test('a successful pack measurement leaves a visible status message', async () => {
+  const fetch = async (url, init) => {
+    const method = (init && init.method) || 'GET';
+    if (url === CART_READ) {
+      return jsonResponse(
+        cartBody({ id: 'L1', sku: 'SKU-1', productId: 1, quantity: 4, salePrice: 8 })
+      );
+    }
+    if (method === 'PUT') return jsonResponse({});
+    if (url.includes('/adjust')) return jsonResponse({});
+    if (method === 'DELETE') return jsonResponse({});
+    return jsonResponse({}, 500);
+  };
+  const api = await loadSources({ expose: ['probePriceFor'], fetch });
+  api.setBrandIndex(passthroughBrandIndex());
+  const entry = { data: { productId: '1', sku: 'SKU-1', price: 10, name: 'Row' } };
+  api.setRowData(new Map([[{}, entry]]));
+
+  const result = await api.probePriceFor(entry);
+
+  assert.strictEqual(result.ok, true);
+  assert.match(api.getPriceProbe().message, /\$8\.00/);
+});
+
+// --- panel state and UI -----------------------------------------------------
+
+test('counts for a checkbox tab ignore that tab own unchecked values', async () => {
+  const api = await loadSources({ expose: ['getCountsFor'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(
+    new Map([[{}, { data: { brand: 'Oliva', sku: 'SKU-1', pack: '5 Cigars', price: 10 } }]])
+  );
+  const state = api.getState();
+  state.unchecked = { brand: ['Nub'], pack: ['5 Cigars'] };
+  state.filtersEnabled = true;
+
+  // The pack value itself must not hide its own count; the unrelated brand
+  // filter still applies.
+  assert.deepStrictEqual(api.getCountsFor('pack', '5 Cigars'), { visible: 1, total: 1 });
+  // Packaging still hides an Oliva row when counting unrelated brands.
+  assert.deepStrictEqual(api.getCountsFor('brand', 'Oliva'), { visible: 0, total: 1 });
+});
+
+test('restoring a brand clears its unchecked filter', async () => {
+  const api = await loadSources({ expose: ['restoreBrand'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  const state = api.getState();
+  state.purgedBrands = ['Oliva'];
+  state.unchecked = { brand: ['Oliva'], pack: [] };
+
+  api.restoreBrand('Oliva');
+
+  assert.deepStrictEqual(state.purgedBrands, []);
+  assert.deepStrictEqual(state.unchecked.brand, []);
+});
+
+test('a cached price node is re-resolved when its row was re-rendered', async () => {
+  const oldPrice = {
+    innerHTML: '$10.00',
+    textContent: '$10.00',
+    title: '',
+    classList: { add: () => {}, remove: () => {} },
+    getClientRects: () => [{}],
+  };
+  const newPrice = {
+    innerHTML: '$10.00',
+    textContent: '$10.00',
+    title: '',
+    classList: { add: () => {}, remove: () => {} },
+    getClientRects: () => [{}],
+  };
+  const source = {
+    querySelector: () => null,
+    querySelectorAll: selector => (String(selector).includes('price-section') ? [newPrice] : []),
+    contains: node => node === newPrice,
+  };
+  const entry = {
+    data: { sku: 'SKU-1', price: 10, name: 'Row' },
+    row: source,
+    hideTarget: source,
+    elPrice: oldPrice,
+    originalHtml: '$10.00',
+    labelNode: null,
+    originalLabel: '',
+  };
+
+  const api = await loadSources({ expose: ['applyDecodedPrices'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(new Map([[{}, entry]]));
+  api.getPriceProbe().prices.set('SKU-1', {
+    ok: true,
+    unitPrice: 8,
+    qty: 4,
+    pagePrice: 10,
+  });
+
+  api.applyDecodedPrices();
+
+  assert.strictEqual(entry.elPrice, newPrice, 'the live node replaced the detached one');
+  assert.match(newPrice.innerHTML, /\$8\.00/);
+});
+
+test('a measurement moves from a hidden price copy to the visible one', async () => {
+  function priceNode(visible, html) {
+    return {
+      innerHTML: html,
+      textContent: html,
+      title: '',
+      classList: { add: () => {}, remove: () => {} },
+      getClientRects: () => (visible ? [{}] : []),
+    };
+  }
+  const mobile = priceNode(false, '$10.00');
+  const desktop = priceNode(false, '$10.00');
+  const hidden = new Set(['cp-row-hidden']);
+  const target = {
+    style: {},
+    classList: {
+      add: value => hidden.add(value),
+      remove: value => hidden.delete(value),
+      contains: value => hidden.has(value),
+    },
+    querySelector: () => null,
+    querySelectorAll: selector =>
+      String(selector).includes('price-section') ? [mobile, desktop] : [],
+    contains: node => node === mobile || node === desktop,
+    getAttribute: () => null,
+    setAttribute: () => {},
+    removeAttribute: () => {},
+    hasAttribute: () => false,
+  };
+  const entry = {
+    data: { brand: 'Oliva', sku: 'SKU-1', price: 10, name: 'Row' },
+    row: target,
+    hideTarget: target,
+  };
+
+  const api = await loadSources({ expose: ['applyFilters', 'applyDecodedPrices'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(new Map([[{}, entry]]));
+  api.getState().purgedBrands = [];
+  api.getPriceProbe().prices.set('SKU-1', {
+    ok: true,
+    unitPrice: 8,
+    qty: 4,
+    pagePrice: 10,
+  });
+
+  // The row is hidden, so every copy has no box; the first (mobile) copy takes
+  // the patch.
+  api.applyDecodedPrices();
+  assert.strictEqual(entry.elPrice, mobile);
+
+  desktop.getClientRects = () => [{}];
+  api.applyFilters();
+
+  assert.strictEqual(entry.elPrice, desktop, 'the visible copy is selected after unhide');
+  assert.match(desktop.innerHTML, /\$8\.00/);
+  assert.strictEqual(mobile.innerHTML, '$10.00', 'the hidden copy is restored');
+});
+
+test('sort and copy names come from the current row title when it changed', async () => {
+  const api = await loadSources({ expose: ['displayNameFor'] });
+  const entry = {
+    data: { name: 'Hoyo de Monterrey Excalibur Epicures Maduro (Box/20)' },
+    row: {
+      querySelector: () => ({ textContent: 'Excalibur Epicure  Maduro (5.2"x50) - Box of 20' }),
+    },
+  };
+  assert.strictEqual(api.displayNameFor(entry), 'Excalibur Epicure Maduro (5.2"x50) - Box of 20');
+  entry.row.querySelector = () => null;
+  assert.strictEqual(api.displayNameFor(entry), entry.data.name);
+});
+
+test('a scan keeps a row appended after alphabetize sorted', async () => {
+  const { buildRows, runScan } = require('./scan-harness.cjs');
+  const world = buildRows([{ sku: 'SKU-B' }, { sku: 'SKU-A' }, { sku: 'SKU-C' }], { shared: true });
+  const api = await runScan(world);
+  api.sort();
+  assert.deepStrictEqual(api.order(), ['SKU-A', 'SKU-B', 'SKU-C']);
+
+  // Alphabetize was clicked before the fill finished; the scan that adopts the
+  // new row must sort it, not leave it at the bottom.
+  world.append({ sku: 'SKU-0' });
+  api.scanned();
+  assert.deepStrictEqual(api.order(), ['SKU-0', 'SKU-A', 'SKU-B', 'SKU-C']);
+});
+
+test('a scan keeps re-adopted rows sorted after alphabetize', async () => {
+  const { buildRows, runScan } = require('./scan-harness.cjs');
+  const world = buildRows([{ sku: 'SKU-B' }, { sku: 'SKU-A' }, { sku: 'SKU-C' }], { shared: true });
+  const api = await runScan(world);
+  api.sort();
+
+  world.replaceAll([{ sku: 'SKU-C' }, { sku: 'SKU-A' }, { sku: 'SKU-0' }]);
+  api.scanned();
+  assert.deepStrictEqual(api.order(), ['SKU-0', 'SKU-A', 'SKU-C']);
+});
+
+test('alphabetize restores the original order after a row is added', async () => {
+  const { buildRows, runScan } = require('./scan-harness.cjs');
+  const world = buildRows([{ sku: 'SKU-B' }, { sku: 'SKU-A' }, { sku: 'SKU-C' }], { shared: true });
+  const api = await runScan(world);
+  assert.deepStrictEqual(api.order(), ['SKU-B', 'SKU-A', 'SKU-C']);
+
+  api.sort();
+  assert.deepStrictEqual(api.order(), ['SKU-A', 'SKU-B', 'SKU-C']);
+
+  world.append({ sku: 'SKU-D' });
+  api.scanned();
+  api.sort();
+  api.restore();
+  assert.deepStrictEqual(api.order(), ['SKU-B', 'SKU-A', 'SKU-C', 'SKU-D']);
+});
+
+test('alphabetize carries the snapshot across a re-render', async () => {
+  const { buildRows, runScan } = require('./scan-harness.cjs');
+  const world = buildRows([{ sku: 'SKU-B' }, { sku: 'SKU-A' }, { sku: 'SKU-C' }], { shared: true });
+  const api = await runScan(world);
+  api.sort();
+
+  world.replaceAll([{ sku: 'SKU-B' }, { sku: 'SKU-A' }, { sku: 'SKU-C' }, { sku: 'SKU-D' }]);
+  api.scanned();
+  api.sort();
+  api.restore();
+  assert.deepStrictEqual(api.order(), ['SKU-B', 'SKU-A', 'SKU-C', 'SKU-D']);
+});
+
+test('copy order follows the visible DOM, not rowData insertion order', async () => {
+  const node = order => ({
+    _order: order,
+    style: {},
+    classList: { contains: () => false },
+    compareDocumentPosition(other) {
+      return this._order < other._order ? 4 : 2;
+    },
+  });
+  const first = node(0);
+  const second = node(1);
+  const api = await loadSources({ expose: ['visibleListLines'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(
+    new Map([
+      [{}, { data: { name: 'Second', sizeLength: null, sizeGauge: null }, hideTarget: second }],
+      [
+        {},
+        {
+          data: { name: '', sku: 'SKU-FIRST', sizeLength: null, sizeGauge: null },
+          hideTarget: first,
+        },
+      ],
+    ])
+  );
+
+  const lines = api.visibleListLines().map(line => line.split('\t')[0]);
+  assert.deepStrictEqual(lines, ['SKU-FIRST', 'Second']);
+});
+
+test('details are unavailable on a category page and available where they can load', async () => {
+  const api = await loadSources({ expose: ['detailsAvailability'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setAdapter({ layout: 'category' });
+  assert.strictEqual(api.detailsAvailability().available, false);
+  assert.match(api.detailsAvailability().reason, /no product descriptions/i);
+
+  // A deal page's rows can hydrate their descriptions later, so the button must
+  // stay enabled even when no row currently has one.
+  api.setAdapter({ layout: 'deal-list' });
+  assert.strictEqual(api.detailsAvailability().available, true);
 });

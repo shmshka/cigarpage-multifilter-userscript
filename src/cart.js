@@ -39,6 +39,11 @@ async function ensureCartFor(productId, qty) {
   const existing = await readCart();
   if (existing) return { cart: existing, primed: false };
 
+  // A null read can race cart creation. Confirming before priming keeps the
+  // probe from treating a real customer cart as "ours alone" and deleting it.
+  const confirmed = await readCart();
+  if (confirmed) return { cart: confirmed, primed: false };
+
   const response = await fetch(
     '/cart.php?action=add&product_id=' +
       encodeURIComponent(productId) +
@@ -145,12 +150,39 @@ function currentDealGroup(groups) {
   return groups.find(group => segments.indexOf(group.groupName) !== -1) || null;
 }
 
+function lineQuantity(line) {
+  const value = Number(line && line.quantity);
+  return Number.isFinite(value) ? value : 1;
+}
+
+function cartLineById(cart, itemId) {
+  if (itemId == null) return null;
+  return cartLines(cart).find(line => String(line.id) === String(itemId)) || null;
+}
+
+// One probe at a time. Two menu clicks otherwise interleave an add, an adjust
+// and a remove in the same cart; the deal service can then price the wrong
+// tuple, and one probe can remove the line the other is reading.
+let cartProbeChain = Promise.resolve();
+
+function probeCartPrice(request) {
+  const run = cartProbeChain.then(
+    () => probeCartPriceUnlocked(request),
+    () => probeCartPriceUnlocked(request)
+  );
+  cartProbeChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 // Measure what the cart actually charges for one pack at one quantity.
 //
 // The cart is snapshotted first and any pre-existing lines are left untouched;
 // the probe adds one line, adjusts, reads it, and removes only its own line.
 // The result is always a measured number or an explicit failure.
-async function probeCartPrice(request) {
+async function probeCartPriceUnlocked(request) {
   const result = {
     ok: false,
     productId: request.productId == null ? null : String(request.productId),
@@ -180,16 +212,18 @@ async function probeCartPrice(request) {
   }
   const cartId = cart.id;
   const before = cartLines(cart);
+  const beforeQuantities = new Map();
+  for (const beforeLine of before) {
+    if (beforeLine && beforeLine.id != null) {
+      beforeQuantities.set(String(beforeLine.id), lineQuantity(beforeLine));
+    }
+  }
   // A line for the same product may already be in the customer's cart. It must
   // survive the probe: measuring by merging a second copy and then deleting the
   // merged line would silently remove the customer's own item. A primed cart is
   // ours alone, so its line is removed rather than restored.
   const existingLine = primed ? null : findCartLine(cart, result.sku, result.productId);
-  const restoreQuantity = existingLine
-    ? Number.isFinite(Number(existingLine.quantity))
-      ? Number(existingLine.quantity)
-      : 1
-    : null;
+  const restoreQuantity = existingLine ? lineQuantity(existingLine) : null;
 
   const line = { quantity: result.qty, productId: Number(request.productId) };
   // Variant selection is mandatory for products with options; passing it
@@ -199,23 +233,32 @@ async function probeCartPrice(request) {
   }
 
   let added = null;
+  let addAttempted = false;
   try {
     // When the priming add already put this line in the cart, adopting it is
     // both cheaper and more accurate than adding a second copy, which the
-    // storefront merges into the same line and can renumber.
+    // storefront merges into the same line and can renumber. If the add is not
+    // visible yet, wait for it; adding a second copy is what leaked a line.
     if (primed) {
-      const primingLine = findCartLine(cart, result.sku, result.productId);
-      if (primingLine) {
-        added = primingLine;
-        if (Number(primingLine.quantity) !== result.qty) {
-          await updateLine(
-            cartId,
-            primingLine.id,
-            result.qty,
-            primingLine.productId,
-            primingLine.variantId
-          );
-        }
+      let primingLine = findCartLine(cart, result.sku, result.productId);
+      for (let attempt = 0; !primingLine && attempt < 6; attempt++) {
+        await delay(250);
+        cart = await readCart();
+        primingLine = findCartLine(cart, result.sku, result.productId);
+      }
+      if (!primingLine) {
+        result.error = 'prime-line-not-visible';
+        return result;
+      }
+      added = primingLine;
+      if (Number(primingLine.quantity) !== result.qty) {
+        await updateLine(
+          cartId,
+          primingLine.id,
+          result.qty,
+          primingLine.productId,
+          primingLine.variantId
+        );
       }
     } else if (existingLine) {
       added = existingLine;
@@ -231,15 +274,21 @@ async function probeCartPrice(request) {
     }
 
     if (!added) {
-      await addLine(cartId, line);
-      cart = await readCart();
+      addAttempted = true;
+      const addedCart = await addLine(cartId, line);
+      cart =
+        addedCart && findCartLine(addedCart, result.sku, result.productId)
+          ? addedCart
+          : await readCart();
       // The storefront updates the cart asynchronously after accepting an add,
       // so poll briefly rather than trusting the first read.
-      let after = cartLines(cart);
-      for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
+      for (
+        let attempt = 0;
+        attempt < 6 && !findCartLine(cart, result.sku, result.productId);
+        attempt++
+      ) {
         await delay(250);
         cart = await readCart();
-        after = cartLines(cart);
       }
       added = findCartLine(cart, result.sku, result.productId);
     }
@@ -266,33 +315,56 @@ async function probeCartPrice(request) {
     result.adjustment = cart.discountAmount;
     result.ok = Number.isFinite(priced.salePrice);
   } finally {
-    // Removing only our own line keeps the cart exactly as found. Failure here
-    // is reported, never silently swallowed: a stuck line would corrupt the
-    // next measurement.
-    if (added) {
-      try {
-        if (restoreQuantity !== null) {
-          // The line was already the customer's. Put its quantity back; never
-          // delete it.
-          const current = await readCart();
-          const currentLine = findCartLine(current, result.sku, result.productId);
-          if (currentLine && Number(currentLine.quantity) !== restoreQuantity) {
+    // Cleanup must run whether or not the probe found its line. A line that
+    // appeared late, or an add that was accepted before a read failed, is still
+    // the probe's line and must not be left in the customer's cart.
+    try {
+      const current = await readCart();
+      const currentLine =
+        (added && cartLineById(current, added.id)) ||
+        findCartLine(current, result.sku, result.productId);
+      if (restoreQuantity !== null) {
+        // The line was already the customer's. Put its quantity back; never
+        // delete it.
+        if (!currentLine) throw new Error('customer line not found');
+        if (Number(currentLine.quantity) !== restoreQuantity) {
+          await updateLine(
+            cartId,
+            currentLine.id,
+            restoreQuantity,
+            currentLine.productId,
+            currentLine.variantId
+          );
+        }
+      } else if (currentLine) {
+        const baseline = beforeQuantities.get(String(currentLine.id));
+        if (baseline !== undefined && !primed) {
+          // The add merged into a line the customer already had. Restore its
+          // quantity instead of deleting the customer's item.
+          if (Number(currentLine.quantity) !== baseline) {
             await updateLine(
               cartId,
               currentLine.id,
-              restoreQuantity,
+              baseline,
               currentLine.productId,
               currentLine.variantId
             );
           }
         } else {
-          await removeLine(cartId, added.id);
+          await removeLine(cartId, currentLine.id);
         }
-      } catch (err) {
-        result.error =
-          result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
-        result.ok = false;
+      } else if (addAttempted && !primed) {
+        throw new Error('probe line not found');
       }
+      // adjustCart reprices the whole cart. Re-run it after our line is gone or
+      // its quantity is back, or the customer's own lines keep the probe tier.
+      if (restoreQuantity !== null || (before.length > 0 && !primed)) {
+        await adjustCart(cartId);
+      }
+    } catch (err) {
+      result.error =
+        result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
+      result.ok = false;
     }
   }
 

@@ -275,7 +275,7 @@ regression even if the new code is cleaner.
 6. **Nothing is written to the page's own data.** No global mutation beyond the
    script's own namespaced objects; no interference with the site's own event
    handlers or cart flow.
-7. **Cart probing leaves the cart empty** and never checks out.
+7. **Cart probing leaves the cart as it found it** and never checks out.
 8. **Money is never invented.** A price shown as a cart price must come from a
    measured `adjust` response; a page price is labelled as a page price.
 

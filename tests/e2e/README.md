@@ -38,20 +38,22 @@ rate-limited). A skip is counted separately and never hides a failure.
   The site probe names its sources through environment variables, because a
   retired sale must be a decision rather than a silent re-capture:
 
-  | Variable | Supplying it |
-  |---|---|
+  | Variable               | Supplying it                                                         |
+  | ---------------------- | -------------------------------------------------------------------- |
   | `CP_FIXTURE_DEAL_LIST` | deal-list page to capture from (defaults to `welcome-to-value-town`) |
-  | `CP_FIXTURE_DEAL_GRID` | deal-grid page; **required**, since no grid sale is stable |
-  | `CP_FIXTURE_CATEGORY` | category page (defaults to `/brands/cigar-samplers.html`) |
+  | `CP_FIXTURE_DEAL_GRID` | deal-grid page; **required**, since no grid sale is stable           |
+  | `CP_FIXTURE_CATEGORY`  | category page (defaults to `/brands/cigar-samplers.html`)            |
 
   A missing or retired source is a named `FAIL` that says which variable to set,
   not a silent "not found". Capturing rewrites the committed fixtures, so review
   `git diff tests/unit/fixtures/` and keep the change only when the markup really
   moved.
+
 - **live** — deal-list, deal-grid and category pages. Asserts the panel builds,
   brands resolve, filters hide and restore rows, SKU, line and brand hiding
-  persist, the Purged tab lists what is hidden, a recommendation carousel is not
-  mistaken for a listing, and the cart is unchanged afterwards.
+  persist, category cards purge by catalogue line, panel collapse/font/position
+  state is saved, the Purged tab lists what is hidden, a recommendation carousel
+  is not mistaken for a listing, and the cart is unchanged afterwards.
 
   Sale pages are **discovered from the deals feed at run time**, never named:
   those pages rotate daily, and a stale slug reads as a product failure. A
@@ -66,15 +68,19 @@ rate-limited). A skip is counted separately and never hides a failure.
   a truncated walk to the advertised total, so a row count cannot prove the pager
   reached the end. Measured directly, a two-page cap produced the full 508 rows
   with 484 backfilled.
+
 - **probe** — reads the deal headline from the deals feed, measures a real cart
   price through the panel's own menu action, checks the visible copy was patched,
   compares against the stated tier when the cart actually applies one, confirms a
   customer's existing cart line survives the measurement, and measures a brand
-  once to check every product of that brand is re-priced.
+  once to check every product of that brand is re-priced. A list-layout sale is
+  enough; when no headline states a tier, only the tier comparison skips.
 
   It snapshots the cart first and removes **only the lines it added**; it never
-  clears the cart. The storefront rate-limits `/api/storefront/cart` when the suite
-  is run repeatedly, so a 429 is reported as a skip rather than an empty cart.
+  clears the cart. If the cart cannot be read, the probe skips instead of mutating
+  a cart it cannot safely restore. The storefront rate-limits
+  `/api/storefront/cart` when the suite is run repeatedly, so a 429 is reported as
+  a skip rather than an empty cart.
 
 ## Why the parsers are tested in a browser
 

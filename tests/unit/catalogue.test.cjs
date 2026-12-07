@@ -108,3 +108,47 @@ test('index accepts an already-normalised product from cache', () => {
   assert.strictEqual(resolved.brand, 'Oliva');
   assert.strictEqual(resolved.source, 'variant');
 });
+
+test('a duplicate product is not a new insert', () => {
+  const m = loadModel();
+  const index = m.createEnrichmentIndex();
+  const hit = { uid: '7', sku: 'KS-7', name: 'One', brand: 'Oliva', ss_variants: '[]' };
+  assert.strictEqual(index.addHit(hit), true, 'the first one is new');
+  assert.strictEqual(index.addHit(hit), false, 'the same product again is not');
+  assert.strictEqual(index.size, 1);
+});
+
+test('a repeated page does not count twice or complete a short catalogue', async () => {
+  // 250 products over 3 pages, but page 3 repeats page 2's rows. The old counter
+  // accepted every returned row, so it reported 300/250 and marked complete.
+  const rowsFor = page => {
+    const start = (page - 1) * 100;
+    const results = [];
+    for (let i = start; i < Math.min(start + 100, 250); i++) {
+      results.push({
+        uid: String(1000 + i),
+        sku: 'KS-' + i,
+        name: 'Product ' + i,
+        brand: 'Brand',
+        ss_variants: '[]',
+      });
+    }
+    return results;
+  };
+  const fetchStub = async url => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    return {
+      ok: true,
+      json: async () => makePage(250, page, 100, rowsFor(page === 3 ? 2 : page)),
+    };
+  };
+
+  const m = loadModel({ fetch: fetchStub });
+  const index = m.createEnrichmentIndex();
+  const summary = await m.loadCatalogue(index, { pauseMs: 0 });
+
+  assert.strictEqual(index.size, 200, 'two unique pages only');
+  assert.strictEqual(summary.fetched, 200);
+  assert.strictEqual(summary.complete, false);
+  assert.strictEqual(index.complete, false, 'a duplicate page cannot complete the index');
+});

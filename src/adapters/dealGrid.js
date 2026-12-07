@@ -8,7 +8,11 @@ function createDealGridAdapter() {
   return {
     layout: 'deal-grid',
     rows() {
-      return Array.from(document.querySelectorAll('article.card[data-member-price-sku]'));
+      // Recommendation carousels reuse the card shape; they are not rows of the
+      // listing and must not be filtered, sorted or walked as if they were.
+      return Array.from(document.querySelectorAll('article.card[data-member-price-sku]')).filter(
+        card => !recommendationWrapperFor(card)
+      );
     },
     parse(card) {
       return parseDealCard(card);

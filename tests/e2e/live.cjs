@@ -24,6 +24,7 @@ const PAGES = {
   dealList: null,
   dealGrid: null,
   bigSale: null,
+  bigSaleError: null,
   category: 'https://www.cigarpage.com/cigars/industry-leading-pricing/',
 };
 
@@ -40,9 +41,9 @@ const DEAL_GRID = {
 };
 
 // A sale big enough that a page cap would truncate it. The old ceiling was 40
-// pages and the site renders 12 rows a page, so 480 advertised products is the
+// pages and the site renders 12 rows a page, so 481 advertised products is the
 // floor that makes this test meaningful rather than merely large.
-const BIG_SALE_MIN_PRODUCTS = 480;
+const BIG_SALE_MIN_PRODUCTS = 481;
 
 async function inject(client, url, waitMs, clearCaches) {
   await client.nav(url);
@@ -64,6 +65,7 @@ async function inject(client, url, waitMs, clearCaches) {
   // enough for the first page of rows to render.
   await client.injectScript(src);
   await client.sleep(2500);
+  return client.evalJS(`location.search`);
 }
 
 // A reload plus an injection, leaving the page exactly as a first visit finds it.
@@ -108,27 +110,11 @@ async function discoverBigSale(client) {
         })
       )
     ).url;
-  } catch (_) {
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    if (/\(feed:/.test(message)) PAGES.bigSaleError = message;
     return null;
   }
-}
-
-async function inject(client, url, waitMs, clearCaches) {
-  await client.nav(url);
-  await client.sleep(waitMs || 3500);
-  if (clearCaches) {
-    await client.evalJS(
-      `sessionStorage.removeItem('cigarpage-index-cache-v2');` +
-        `localStorage.removeItem('cigarpage-brand-cache-v2'); 'cleared'`
-    );
-    await client.tool('act', { action: 'reload' });
-    await client.sleep(3000);
-  }
-  const src = fs.readFileSync(US, 'utf8');
-  // The panel is built from rows already present, so injection waits long
-  // enough for the first page of rows to render.
-  await client.injectScript(src);
-  await client.sleep(2500);
 }
 
 async function panelState(client) {
@@ -957,6 +943,70 @@ async function main() {
         'a parent category card does not offer an ambiguous cart probe',
         mInfo.text
       );
+
+      // Category cards must purge by their catalogue family, not by a sized card
+      // title. The line attribute lives on the li.product unit the panel hides.
+      const categoryLine = asJson(
+        await client.evalJS(`(function(){
+        var cards = Array.prototype.slice.call(document.querySelectorAll('#searchspring-content article.card[data-product-id]'));
+        for (var i = 0; i < cards.length; i++) {
+          var box = cards[i].getBoundingClientRect();
+          cards[i].dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,clientX:box.left+20,clientY:box.top+20}));
+          var menu = document.getElementById('cp-context-menu');
+          var items = menu ? menu.querySelectorAll('.cp-context-item') : [];
+          for (var j = 0; j < items.length; j++) {
+            if (/Hide This Line/.test(items[j].textContent)) {
+              items[j].click();
+              return JSON.stringify({offered: true});
+            }
+          }
+        }
+        return JSON.stringify({offered: false});
+      })()`)
+      );
+      suite.assert(categoryLine.offered, 'a category card offers its catalogue line');
+      await client.sleep(600);
+      const categoryPurge = asJson(
+        await client.evalJS(`(function(){
+        var state = JSON.parse(localStorage.getItem('cigarpage-filter-state') || '{}');
+        var key = (state.purgedLines || [])[0] || '';
+        var units = Array.prototype.slice.call(document.querySelectorAll('#searchspring-content li.product'));
+        var inside = units.filter(function(u){ return u.getAttribute('data-cp-line') === key; });
+        var hidden = inside.filter(function(u){ return u.getBoundingClientRect().height === 0; });
+        return JSON.stringify({key: key, inside: inside.length, hidden: hidden.length});
+      })()`)
+      );
+      suite.assert(categoryPurge.inside > 0, 'the category line covers at least one card');
+      suite.assert(
+        categoryPurge.hidden === categoryPurge.inside,
+        'the category line purge hides every card in that line',
+        JSON.stringify(categoryPurge)
+      );
+
+      suite.section('panel controls update persisted state');
+      const panelControls = asJson(
+        await client.evalJS(`(function(){
+        var panel = document.getElementById('cp-filter-panel');
+        panel.querySelector('.cp-collapse-btn').click();
+        panel.querySelector('.cp-font-btn').click();
+        var handle = panel.querySelector('.cp-drag-handle');
+        var rect = handle.getBoundingClientRect();
+        handle.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true,clientX:rect.left+20,clientY:rect.top+10,pointerId:1,isPrimary:true,button:0}));
+        document.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,clientX:rect.left+80,clientY:rect.top+60,pointerId:1,isPrimary:true}));
+        document.dispatchEvent(new PointerEvent('pointerup', {bubbles:true,clientX:rect.left+80,clientY:rect.top+60,pointerId:1,isPrimary:true}));
+        var state = JSON.parse(localStorage.getItem('cigarpage-filter-state') || '{}');
+        return JSON.stringify({collapsed: state.collapsed, fontSize: state.fontSize, pos: state.pos});
+      })()`)
+      );
+      suite.assert(panelControls.collapsed === true, 'collapse state is saved');
+      suite.assert(panelControls.fontSize > 100, 'font-size state is saved');
+      suite.assert(
+        panelControls.pos &&
+          Number.isFinite(panelControls.pos.x) &&
+          Number.isFinite(panelControls.pos.y),
+        'drag position is saved',
+        JSON.stringify(panelControls.pos)
+      );
     }
 
     // --- no-JS-error gate ------------------------------------------------
@@ -992,9 +1042,9 @@ async function main() {
       );
     }
 
-    // --- scroll loading is disabled once the listing is ours ---------------
+    // --- scroll loading is disabled while the fetch owns pagination -----------
     if (!PAGES.dealList) {
-      suite.skip('site scroll-loading is disabled after the fetch', 'no deal-list target');
+      suite.skip('site scroll-loading is blocked during the fetch', 'no deal-list target');
       suite.skip('site pagination is blocked at the network layer', 'no deal-list target');
       suite.skip('a filtered page cannot refill itself', 'no deal-list target');
       suite.skip('alphabetize sorts by brand then name', 'no deal-list target');
@@ -1005,7 +1055,7 @@ async function main() {
     } else {
       await inject(client, PAGES.dealList, 3000);
       await waitForLoadSettle(client, '#grouped-list tr.deals-card', 120000, 100);
-      suite.section('site scroll-loading is disabled after the fetch');
+      suite.section('site scroll-loading is blocked during the fetch');
       {
         // The stylesheet is installed when the fill completes, so poll for it rather
         // than reading immediately after injection.
@@ -1192,6 +1242,16 @@ async function main() {
       // --- alphabetize ------------------------------------------------------
       suite.section('alphabetize sorts by brand then name');
       {
+        let fillComplete = false;
+        for (let attempt = 0; attempt < 60; attempt++) {
+          fillComplete = !!(await client.evalJS(
+            `!!(window.__cpListingFill && window.__cpListingFill.complete)`
+          ));
+          if (fillComplete) break;
+          await client.sleep(1000);
+        }
+        suite.assert(fillComplete, 'the listing fill completed before sorting');
+
         const sig = async () =>
           String(
             await client.evalJS(`(function(){
@@ -1226,8 +1286,8 @@ async function main() {
         var descending = null;
         rows.forEach(function(r){
           var brand = brandOf(r);
-          var n = r.querySelector('.product-name');
-          var name = n ? n.textContent.trim() : '';
+          var n = r.querySelector('.information-data .product-name');
+          var name = (n ? n.textContent.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\\s+/g, ' ').trim() : '') || (r.getAttribute('data-name') || '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\\s+/g, ' ').trim();
           if (!current || current.brand !== brand) { current = { brand: brand, last: null, count: 0 }; runs.push(current); }
           // Compare with the same collator src/model/sort.js uses. A raw
           // greater-than is a different ordering: "Clown Car" sorts before
@@ -1429,7 +1489,8 @@ async function main() {
         'a large sale page loads every product',
         'no deal-list sale with at least ' +
           BIG_SALE_MIN_PRODUCTS +
-          ' advertised products in the feed'
+          ' advertised products in the feed' +
+          (PAGES.bigSaleError ? ' (' + PAGES.bigSaleError + ')' : '')
       );
       suite.skip('a URL with ?page= still loads every product', 'no large sale target');
     } else {
@@ -1518,20 +1579,22 @@ async function main() {
       suite.section('a URL with ?page= still loads every product');
       {
         const pagedUrl = PAGES.bigSale + '?page=' + PAGED_PAGE;
-        await inject(client, pagedUrl, 4000);
+        const pagedSearch = await inject(client, pagedUrl, 4000);
         await waitForRowCount(client, '#grouped-list tr.deals-card', expected, 12);
 
         const paged = asJson(
           await client.evalJS(`(function(){
         var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
         var keys = rows.map(function(r){ return r.getAttribute('data-member-price-sku'); });
-        return JSON.stringify({rows: rows.length, unique: new Set(keys).size, search: location.search});
+        var fill = window.__cpListingFill || {};
+        return JSON.stringify({rows: rows.length, unique: new Set(keys).size, startPage: fill.startPage});
       })()`)
         );
+        const expectedStart = String(pagedSearch).includes('page=' + PAGED_PAGE) ? 1 : 2;
         suite.assert(
-          paged.search.indexOf('page=' + PAGED_PAGE) !== -1,
-          'the URL still carries the pager',
-          paged.search
+          paged.startPage === expectedStart,
+          'the recovery walk starts from the page the document actually opened',
+          'startPage=' + paged.startPage + ', expected=' + expectedStart + ', query=' + pagedSearch
         );
         suite.assert(
           paged.unique === paged.rows,

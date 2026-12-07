@@ -70,6 +70,17 @@ test('package.json carries the same version as the userscript', () => {
   assert.strictEqual(pkg.version, source, 'package.json version must match src/header.js');
 });
 
+test('package-lock.json carries the same version as package.json', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.strictEqual(lock.version, pkg.version, 'lockfile version must match package.json');
+  assert.strictEqual(
+    lock.packages[''].version,
+    pkg.version,
+    'lockfile root package version must match package.json'
+  );
+});
+
 test('the built file starts with the userscript metadata block', () => {
   const built = read('cigarpage-filter.user.js');
   assert.ok(

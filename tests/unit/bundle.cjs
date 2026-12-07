@@ -198,10 +198,12 @@ function createEnvironment(options) {
     innerWidth: 1200,
     innerHeight: 900,
     getComputedStyle: () => ({ zoom: '1' }),
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-    },
+    MutationObserver:
+      opts.MutationObserver ||
+      class {
+        observe() {}
+        disconnect() {}
+      },
     XMLHttpRequest: function () {},
     open: noop,
   };
@@ -297,6 +299,9 @@ async function loadSources(options) {
       setDealGroup(value) { dealGroup = value; },
       setPreviewBrand(value) { previewBrand = value; },
       setAdapter(value) { adapter = value; },
+      getAdapter() { return adapter; },
+      setListingLoad(value) { listingLoad = value; },
+      setLastListingFill(value) { lastListingFill = value; },
       setSitePaginationBlocked(value) { sitePaginationBlocked = value; },
       getPriceProbe() { return priceProbe; },
       getBrandPriceProbe() { return brandPriceProbe; },
@@ -312,12 +317,13 @@ async function loadSources(options) {
 // real resolver is exercised separately by model.test.cjs.
 function passthroughBrandIndex() {
   return {
-    size: 0,
+    size: 1,
     resolve: raw => String(raw == null ? '' : raw) || 'Unknown',
     resolveTitle: () => 'Unknown',
     brandsInTitle: () => [],
     names: () => [],
     has: () => false,
+    leadingBrandSpan: () => 0,
   };
 }
 

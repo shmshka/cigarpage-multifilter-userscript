@@ -99,7 +99,12 @@ async function loadEnrichmentIndex() {
 
   const cached = readIndexCache();
   if (cached) {
-    for (const hit of cached) enrichment.addHit(hit);
+    const cachedHits = cached.map(expandCompactIndexProduct).filter(Boolean);
+    for (const hit of cachedHits) enrichment.addHit(hit);
+    // The cache states how much it holds. Without this the index reports an
+    // expected count of 0, so a complete cache reads as a shortfall everywhere
+    // that compares size to expected.
+    enrichment.markStarted(cachedHits.length);
     enrichment.markComplete();
     refreshResolvedBrands();
     return enrichment;
@@ -118,7 +123,12 @@ async function loadEnrichmentIndex() {
           status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
         }
       },
-      onHit: hit => hits.push(hit),
+      onHit: hit => {
+        // Only the compact shape goes to the cache: the parsed hit is ~4 KB and
+        // the catalogue does not fit in sessionStorage at that size.
+        const cachedHit = compactIndexProduct(hit);
+        if (cachedHit) hits.push(cachedHit);
+      },
     });
     if (summary.complete) writeIndexCache(hits);
     else
@@ -163,11 +173,16 @@ function onNewRows() {
   updateBadgeText();
   applyDecodedPrices();
   if (detailsExpanded) injectAllDetails();
+  maybeRefillListing();
 }
 
 function waitForRows(maxAttempts, interval, callback) {
   let attempts = 0;
   const check = () => {
+    // Detection is retried with the rows. A deal page whose grid hydrates after
+    // this script runs has no adapter yet, and nothing else ever assigns one, so
+    // waiting without re-detecting could only ever time out.
+    if (!adapter) adapter = detectPage();
     if (adapter && adapter.rows().length > 0) {
       callback(true);
     } else if (attempts < maxAttempts) {
@@ -187,8 +202,8 @@ function bootstrapPanel() {
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
-  // `resize` is a blocked type once the site's scroll loader is disabled, so the
-  // panel marks its own registration as exempt.
+  // The panel marks its own registration as exempt so a future blocked event type
+  // cannot silently break it.
   window.addEventListener('resize', () => refreshSorting(), { __cpListener: true });
 }
 
@@ -198,8 +213,7 @@ function bootstrapPanel() {
 // the user could see. Each layout now has a fetch path, so the viewport never
 // moves and the panel keeps working while pages arrive.
 async function autoLoadAll() {
-  if (!adapter) return;
-  const before = rowData.size;
+  if (!adapter) return null;
 
   let summary;
   try {
@@ -209,7 +223,7 @@ async function autoLoadAll() {
     summary = await loadWholeListing({});
   } catch (err) {
     console.log('[CigarPage Filter] listing load failed:', err && err.message ? err.message : err);
-    return;
+    return null;
   }
 
   // Published for the e2e suite: a completeness test needs to know how the walk
@@ -226,11 +240,11 @@ async function autoLoadAll() {
 
   if (!summary.added) {
     if (summary.skipped) console.log('[CigarPage Filter] listing load skipped:', summary.skipped);
-    return;
+    return summary;
   }
 
   scanRows();
-  if (!panel) return;
+  if (!panel) return summary;
   refreshSorting();
   renderAllTabs();
   applyFilters();
@@ -241,21 +255,61 @@ async function autoLoadAll() {
   if (expected != null && rowData.size < expected) {
     console.log('[CigarPage Filter] partial listing:', rowData.size + '/' + expected + ' rows');
   }
-  void before;
+  return summary;
 }
 
-async function init() {
-  injectStyles();
+// A theme re-render replaces the listing container, which removes every row the
+// panel appended. The fill is otherwise one-shot, leaving one page of a long
+// listing with no way to get the rest. Re-run only when a completed fill's rows
+// are missing, and never while a fill is already running.
+//
+// The one-row tolerance matters: a price/stock re-render that replaces a single
+// row must not trigger a full re-walk.
+function shouldRefillListing(currentRows, report, isBusy) {
+  if (isBusy || !report || report.skipped) return false;
+  if (!Number.isFinite(report.rows) || report.rows <= 0) return false;
+  if (report.complete !== true) return false;
+  return currentRows + 1 < report.rows;
+}
 
-  adapter = detectPage();
-  if (!adapter) {
-    // Not terminal: a deal page whose rows hydrate late is picked up below.
-    waitForRows(40, 250, found => {
-      if (!found) console.log('[CigarPage Filter] No product rows on this page.');
-    });
-    return;
+let refillTimer = null;
+
+function maybeRefillListing() {
+  if (refillTimer !== null || !adapter) return;
+  if (!shouldRefillListing(adapter.rows().length, lastListingFill, listingLoad !== null)) return;
+  // Let the theme finish its own render before paying for a walk.
+  refillTimer = setTimeout(() => {
+    refillTimer = null;
+    if (!adapter || listingLoad) return;
+    if (!shouldRefillListing(adapter.rows().length, lastListingFill, false)) return;
+    refillListing();
+  }, 750);
+}
+
+async function refillListing() {
+  if (listingLoad) return;
+  listingLoad = autoLoadAll();
+  try {
+    await listingLoad;
+  } finally {
+    listingLoad = null;
   }
+}
 
+// Whether the fill may replace the site's own pager with the network block.
+//
+// A skipped fill means the panel never fetched the listing: arming the block then
+// strands the page at whatever it already rendered, with no way to load the rest.
+// A failed fill returns null from autoLoadAll for the same reason.
+function shouldDisableSitePaging(summary, layout) {
+  if (layout !== 'category' || !summary || summary.skipped) return false;
+  // The API must have answered this page's query with rows: a zero-row "success"
+  // is the signature of a mismatched query, and arming there would strand the
+  // listing at whatever the storefront already rendered.
+  return summary.complete === true && Number(summary.received) > 0;
+}
+
+async function startSession() {
   brandIndex = createBrandIndex([]);
   scanRows();
 
@@ -311,9 +365,10 @@ async function init() {
 
   // Fill the listing. On a category page this runs before enrichment, because
   // the index is only consulted for rows that actually exist.
+  let fillSummary = null;
   listingLoad = autoLoadAll();
   try {
-    await listingLoad;
+    fillSummary = await listingLoad;
   } finally {
     listingLoad = null;
   }
@@ -321,8 +376,9 @@ async function init() {
   if (adapter.layout === 'category') {
     await loadEnrichmentIndex();
     // The index uses the same paginated search endpoint as the site's loader, so
-    // the scroll-load block is armed only after it has finished.
-    disableSiteInfiniteScroll();
+    // the scroll-load block is armed only after it has finished — and only when
+    // the fill itself actually ran.
+    if (shouldDisableSitePaging(fillSummary, adapter.layout)) disableSiteInfiniteScroll();
   }
   if (panel) {
     // A SKU purged in an earlier version has no stored display name. Now that the
@@ -334,6 +390,32 @@ async function init() {
     updateBadgeText();
     applyDecodedPrices();
   }
+}
+
+let sessionStarted = false;
+
+async function init() {
+  if (sessionStarted) return;
+  sessionStarted = true;
+  injectStyles();
+
+  adapter = detectPage();
+  if (!adapter) {
+    // Not terminal: a deal page whose rows hydrate late is picked up by the
+    // retry, which re-detects before giving up.
+    waitForRows(40, 250, found => {
+      if (!found) {
+        console.log('[CigarPage Filter] No product rows on this page.');
+        return;
+      }
+      startSession().catch(err =>
+        console.log('[CigarPage Filter] startup failed:', err && err.message ? err.message : err)
+      );
+    });
+    return;
+  }
+
+  await startSession();
 }
 
 // @noframes covers compliant managers; guard the rest so the panel and the

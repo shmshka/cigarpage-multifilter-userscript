@@ -17,9 +17,9 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
   brand on the page. A measured price replaces the page price, shown in purple
   with the label reading **Cart**. There is no page/cart switch: a measured price
   is always shown.
-- Brands come from CigarPage's own brand data, so each product belongs to exactly
-  one brand, and any brand the site publishes in lowercase or ALL CAPS is shown
-  in proper case
+- Brands come from CigarPage's own brand data, so each product has one primary
+  brand, and any brand the site publishes in lowercase or ALL CAPS is shown in
+  proper case. Mixed multi-brand bundles also name their secondary brands.
 - Right-click a **product** to hide its exact pack or its **product line**;
   right-click a **brand** in the panel's Brand tab to measure or hide the brand
 - Panel position, collapsed state, hidden brands/lines/SKUs and font size persist
@@ -30,11 +30,11 @@ Filtering never removes a product from the page. Hidden rows stay in the DOM wit
 a `cp-row-hidden` class and a `data-cp-hidden` attribute, so the storefront cannot
 re-render them back into view and the panel can always restore them.
 
-The panel also switches off the storefront's own scroll-to-load once it has the
-whole listing, at the network layer: both kinds of paginated fetch — SearchSpring
-`search.json` and the deal page's `?page=N` HTML — are refused, so no scroll
-handler or theme re-render can append a page the panel did not ask for. Hiding
-the loader's sentinel alone was not enough.
+The panel also switches off the storefront's own scroll-to-load while its fetch
+walk owns pagination, at the network layer: both kinds of paginated fetch —
+SearchSpring `search.json` and the deal page's `?page=N` HTML — are refused, so no
+scroll handler or theme re-render can append a page the panel did not ask for.
+Hiding the loader's sentinel alone was not enough.
 
 Works on all three of the site's product layouts:
 
@@ -58,23 +58,27 @@ Drag it, resize the panel font, and toggle filters to taste.
 
 ### Hiding
 
-Right-click a product and the menu offers three things, with no heading or
+Right-click a product and the menu offers these actions, with no heading or
 product name in the way:
 
-| Action | Hides |
+| Action | Result |
 |---|---|
-| **Hide This SKU** | that exact pack |
-| **Hide This Line** | the product line that pack belongs to |
-| **Hide Brand** (Brand tab only) | that brand's own products |
+| **Hide This SKU** | hides that exact pack |
+| **Hide This Line** | hides the product line that pack belongs to |
+| **Measure cart price** | measures that pack's real cart price |
 
-**Hide This Line** is exact. A line is the name before its size qualifier, so
-hiding the line of "Montecristo No. 3 (5.5"x44) - 5 Cigars" hides "Montecristo
+Right-click a **brand** in the panel's Brand tab to measure or hide the brand.
+
+**Hide This Line** is exact. A line is the storefront's parent product family when
+the catalogue knows the pack, with reviewed corrections for wrapper-split parents.
+Hiding the line of "Montecristo No. 3 (5.5"x44) - 5 Cigars" hides "Montecristo
 Robusto" but leaves "Montecristo Nicaragua by AJ Fernandez Robusto" visible,
-because that product's line is named differently. Wrapper and shade words stay
-part of the line — hiding "Oliva Serie V Maduro Robusto" hides the Maduro line and
-not the Connecticut one — and a size inside a house's own name is not a size, so
-hiding a line never cuts "El Titan de Bronze" down to "El". When a title has no
-recognisable size qualifier, no line is offered rather than guessing.
+because that product's line is named differently. Wrapper and shade words are
+never treated as sizes. Some storefront wrapper variants are one reviewed line
+("Rocky Patel The Edge Habano" and "...Maduro"); distinct wrapper-named lines
+("CLE Connecticut" and "CLE Habano") stay separate. A size inside a house's own
+name is not a size, so hiding a line never cuts "El Titan de Bronze" down to
+"El". When neither the catalogue nor the title identifies a line, none is offered.
 
 Everything hidden is listed on the **Purged** tab, grouped into hidden brands,
 lines and SKUs, each with a Restore button.
@@ -95,21 +99,24 @@ product with several packs.
 
 Right-click a brand in the Brand tab and choose **Measure brand cart price** to
 measure one pack of that brand and apply its percentage reduction to every
-product of the brand on the page. One cart write describes the whole brand. The
+product of the brand on the page. One measurement describes the whole brand. The
 status line under the panel reports the measurement, or that the cart price
 matches the page price.
 
-Every measurement adds one line to your cart, reads the real price, and removes
-that line again. The cart is left exactly as it was found, and the script never
-checks out.
+Every measurement adds a line to your cart or temporarily adjusts an existing
+matching line, reads the real price, then restores the original quantity and
+removes only what it added. The cart is left exactly as it was found, and the
+script never checks out.
 
 ### Details and copying
 
-**Details** injects a block under every product containing all of its blend data
-— SKU, pack, size, strength, origin, wrapper and filler — followed by the
-description. It does not drive the storefront's own Show Details toggle: that
-control runs a jQuery animation queue that cannot absorb 134 clicks and ends in
-the wrong state. Removing the details and clicking again is immediate and exact.
+**Details** injects a block under every product that has description data,
+containing all of its blend data — SKU, pack, size, strength, origin, wrapper and
+filler — followed by the description. Category listings without descriptions mark
+the action unavailable. It does not drive the storefront's own Show Details
+toggle: that control runs a jQuery animation queue that cannot absorb 134 clicks
+and ends in the wrong state. Removing the details and clicking again is immediate
+and exact.
 
 The clipboard button copies the visible list as name and size. Safari is routed
 through the synchronous selection fallback rather than the async Clipboard API,
@@ -166,30 +173,36 @@ which Safari rejects outside a user gesture.
   unresolved rows at the bottom of the list.
 - **SKUs** come from the product attributes on deal pages. Category cards carry
   only a product ID, so their brand and SKU are resolved through CigarPage's
-  SearchSpring catalog index (about 2,600 products and 7,700 pack variants),
+  SearchSpring catalog index (about 2,700 products and 8,100 pack variants),
   cached for six hours per session.
 - **Listing pages** are filled by fetching, never by scrolling. Deal pages are
   server-rendered, so `?page=N` returns real rows; category pages are rendered by
-  SearchSpring, so the panel rebuilds the page's own query
-  (`filter.<field>=<value>`) against the public API. The viewport never moves.
+  SearchSpring, so the panel rebuilds the page's own query — including search,
+  sort, range and multi-value filters — against the public API. The viewport never
+  moves.
   The walk is bounded by the deals feed's product count, not by a page cap, so a
-  500-product sale loads all 43 pages. Some groups advertise products that none
+  500-product sale loads all 42 pages. Some groups advertise products that none
   of their pages render; those are added from the feed and named from the
   catalog. A product the catalog does not list is labelled by its SKU, with no
   invented blend data and a disabled buy control, because the page never
-  rendered a purchasable product for it. Once the fetch is done the site's own scroll loader is disabled, and
-  any row it still manages to add is discarded as a duplicate. The fill reports
-  how it ended — feed-complete, end-of-listing, page cap or a failed page — so a
-  truncated walk is visible even when the feed backfill pads the row count to the
-  advertised total.
+  rendered a purchasable product for it. While the fetch walk owns pagination the
+  site's own scroll loader is blocked, and any row it still manages to add is
+  discarded as a duplicate. The fill reports how it ended — feed-complete,
+  end-of-listing, duplicate-page, page cap or a failed page — so a truncated walk
+  is visible even when the feed backfill pads the row count to the advertised
+  total.
 - **Sorting** is by brand, then product name, using the canonical brand the panel
   displays. Folding a sub-brand into its house therefore keeps it in the right
   place rather than filing "ACID" under A while the panel lists it under Drew
   Estate.
-- **Product lines** are named by stripping the pack and size decorations and then
-  cutting at the first recognised size qualifier ("Robusto", "Toro", "No. 3", a
-  three-digit vitola code). A title with no recognised qualifier yields no line,
-  because a guessed line would hide products the user never pointed at.
+- **Product lines** use the catalogue's parent product name when the pack resolves,
+  with a reviewed table for wrapper-split parents, storefront typos, vitolas and
+  products that have no line. Category cards use the same parent name rather than
+  their sized card title. Only an unresolved pack falls back to stripping pack and
+  size decorations from the title and cutting at the first recognised size
+  qualifier ("Robusto", "Toro", "No. 3", a three-digit vitola code). A title with
+  no recognised qualifier yields no line, because a guessed line would hide
+  products the user never pointed at.
 
   The vitola vocabulary is **stated, not inferred**. A derivation from the live
   catalogue was measured and cannot separate the two families — the size spread of
@@ -261,7 +274,7 @@ node tests/site/probe.cjs     # re-capture fixtures after a site change
 node tests/site/capture-variant-sizes.cjs   # refresh the vitola vocabulary snapshot
 ```
 
-The unit suite runs in about 250 ms and covers more than the model layer. The
+The unit suite runs in well under a second and covers more than the model layer. The
 userscript's reader-facing decisions — which rows a filter hides, how a brand
 measurement is applied, how a line is named, how the page walk knows it finished —
 are evaluated from the shipped source with a stubbed browser, so they are tested
@@ -270,18 +283,20 @@ without a network or a browser:
 | File | Covers |
 |---|---|
 | `model.test.cjs` | parsers, brand identity, tier arithmetic, sorting, line naming |
+| `catalogue.test.cjs` | catalogue pagination, normalisation, and cache-shaped input |
+| `line-table.test.cjs` | reviewed parent-to-line corrections and no-line products |
 | `panel.test.cjs` | the hide rule, brand-price inference, measurement quantity, saved-state migration, the Safari clipboard path |
 | `load.test.cjs` | pager URL construction, the network pagination block, the fill report |
 | `targets.test.cjs` | which live sale page a suite may choose |
 | `vitola.test.cjs` | the size vocabulary, against a committed catalogue snapshot |
-| `build.test.cjs` | the shipped file is exactly the concatenation of `src/` and evaluates |
+| `build.test.cjs` | shipped file equality/evaluation, semantic version, header/package/lockfile parity |
 | `release.test.cjs` | a `src/` change carries a version bump |
 
 Source layout:
 
 | Path | Purpose |
 |---|---|
-| `src/model/` | Parsers, brand identity, price/tier maths, catalog index |
+| `src/model/` | Parsers, brand identity, price/tier maths, catalog index, reviewed product lines |
 | `src/adapters/` | One adapter per page layout, plus detection |
 | `src/cart.js` | Cart reads/writes and the price probe |
 | `src/panel.js` | Panel UI, filters, sorting, purges, price overlay |

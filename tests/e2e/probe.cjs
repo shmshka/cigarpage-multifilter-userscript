@@ -1,11 +1,12 @@
 // Cart-price probe: the one behaviour that cannot be unit-tested, because a
 // real discount only exists in a real cart.
 //
-// This suite drives the userscript's own probe on a page whose deal states a
-// quantity tier, then checks three things the user is promised:
-//   1. a measured price appears and differs from the page price,
+// This suite drives the userscript's own probe on a list-layout deal page,
+// preferably one whose deal states a quantity tier, then checks three things the
+// user is promised:
+//   1. a measured price appears in place of the page price,
 //   2. the number matches the tier the deal itself states,
-//   3. the cart is empty again afterwards.
+//   3. the cart is left exactly as it was found.
 'use strict';
 
 const fs = require('fs');
@@ -15,15 +16,14 @@ const { Suite } = require('./harness.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const US = path.join(ROOT, 'cigarpage-filter.user.js');
-const { pickTarget, readFeed, productCount } = require('./targets.cjs');
+const { readFeed, productCount, validatePage } = require('./targets.cjs');
+const { loadModel } = require('../unit/load-model.cjs');
+const model = loadModel();
 
 // The deal page is discovered, not named: it must be the list layout (the probe
-// asserts on `#grouped-list`) and its headline must state a quantity tier, which
-// is what makes the measured price comparable to something the sale promised.
-//
-// A pinned slug here went stale twice. Discovery has one candidate today, so a
-// missing tier is reported as a skip with the headline that failed to match rather
-// than as a product failure.
+// asserts on `#grouped-list`). A stated quantity tier is preferred because it
+// makes the measured price comparable to a promise; without one, the probe still
+// exercises measurement and cleanup and skips only the tier comparison.
 const PROBE_TARGET = {
   layout: 'deal-list',
   required: '#grouped-list tr.deals-card',
@@ -104,14 +104,16 @@ async function removeNewCartLines(client, before) {
     if (!c) return JSON.stringify({ok: true, removed: 0});
     var items = c.lineItems && c.lineItems.physicalItems || [];
     var removed = 0;
+    var failed = 0;
     for (var i = 0; i < items.length; i++) {
       if (known.indexOf(String(items[i].id)) !== -1) continue;
-      await fetch('/api/storefront/carts/' + c.id + '/items/' + items[i].id, {
+      var response = await fetch('/api/storefront/carts/' + c.id + '/items/' + items[i].id, {
         method: 'DELETE', headers: {'X-Requested-With': 'XMLHttpRequest'}
       });
-      removed++;
+      if (response.ok) removed++;
+      else failed++;
     }
-    return JSON.stringify({ok: true, removed: removed});
+    return JSON.stringify({ok: failed === 0, removed: removed, failed: failed});
   })()`);
   return asJson(raw);
 }
@@ -177,9 +179,9 @@ async function main() {
       );
     }
 
-    // The target must be a list page whose headline states a quantity tier. If no
-    // group qualifies, the measurement cannot be compared to anything the sale
-    // promised, so this is an environment skip rather than a failure.
+    // Prefer a list page whose headline states a quantity tier. If none is
+    // usable, fall back to any list page so measurement and cleanup still run;
+    // only the tier comparison is skipped.
     let target = null;
     let tier = null;
     let feedTitle = '';
@@ -190,48 +192,57 @@ async function main() {
           group => String(group.layout || '').indexOf('deal-list') === 0 && productCount(group) >= 4
         )
         .sort((a, b) => productCount(b) - productCount(a));
-      for (const group of lists) {
-        const match = String(group.groupTitle || '').match(
-          /\$(\d+(?:\.\d+)?)\s*(?:each\s*)?on\s*(\d+)\+/i
-        );
-        if (!match) continue;
+      const withTier = lists.filter(group => model.parseTierFromTitle(group.groupTitle));
+      const tried = new Set();
+      for (const group of [...withTier, ...lists]) {
+        if (tried.has(group.groupName)) continue;
+        tried.add(group.groupName);
+        const url = 'https://www.cigarpage.com/' + group.groupName;
+        const check = await validatePage(client, url, PROBE_TARGET.required);
+        if (!check.ok) continue;
+        target = { url, groupName: group.groupName };
         feedTitle = group.groupTitle;
-        tier = { unitPrice: parseFloat(match[1]), minQty: parseInt(match[2], 10) };
-        target = await pickTarget(
-          client,
-          Object.assign({}, PROBE_TARGET, {
-            url: 'https://www.cigarpage.com/' + group.groupName,
-            pinnedOnly: false,
-          })
-        );
+        tier = model.parseTierFromTitle(group.groupTitle);
         break;
       }
     } catch (err) {
-      suite.skip(
-        'a sale that states a quantity tier',
-        err && err.message ? err.message : String(err)
-      );
+      suite.skip('a usable sale page', err && err.message ? err.message : String(err));
     }
 
     if (!target) {
-      const headlines = (await readFeed(client).catch(() => ({ groups: [] }))).groups.map(
-        group => group.groupTitle
-      );
+      suite.skip('probe produces a measured price', 'no usable list-layout sale target');
+      console.log(suite.summary());
+      process.exitCode = suite.failures === 0 ? 0 : 1;
+      return;
+    }
+
+    console.log('  probe target: ' + target.url + '  (' + feedTitle + ')');
+
+    if (!before) {
       suite.skip(
-        'a sale that states a quantity tier',
-        'no list-layout group headline matches the tier pattern; titles: ' +
-          headlines.slice(0, 6).join(' | ')
+        'probe produces a measured price',
+        'cart endpoint is unavailable; refusing to mutate a cart without a cleanup snapshot'
       );
-    } else {
+      console.log(suite.summary());
+      process.exitCode = suite.failures === 0 ? 0 : 1;
+      return;
+    }
+
+    if (tier) {
       suite.section('tier text from the deal feed');
       suite.assert(
-        !!tier,
+        Number.isFinite(tier.minQty) && tier.minQty > 0,
         'the group states a quantity tier',
-        tier ? '$' + tier.unitPrice + ' on ' + tier.minQty + '+' : feedTitle
+        tier.evidence + ' in ' + feedTitle
+      );
+    } else {
+      suite.skip(
+        'the group states a quantity tier',
+        'no tier in ' + feedTitle + '; measurement and cleanup still run'
       );
     }
 
-    await client.nav(target ? target.url : 'https://www.cigarpage.com/brands.html');
+    await client.nav(target.url);
     await client.sleep(2500);
     const src = fs.readFileSync(US, 'utf8');
     await client.injectScript(src);
@@ -263,7 +274,7 @@ async function main() {
         await client.evalJS(`(function(){
         var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
         var row = rows.filter(function(r){
-          return !!r.getAttribute('data-member-price-sku') && !!r.getAttribute('data-entity-id');
+          return !!r.getAttribute('data-member-price-sku') && !!r.getAttribute('data-entity-id') && !/out of stock/i.test(r.textContent);
         })[0] || rows[0];
         if (!row) return JSON.stringify({none: true});
         var box = row.getBoundingClientRect();
@@ -331,13 +342,17 @@ async function main() {
       if (tier && measured && measured.price) {
         const value = parseFloat(String(measured.price).replace(/[^0-9.]/g, ''));
         const page = parseFloat(String(measured.pagePrice || '').replace(/[^0-9.]/g, ''));
+        const expected =
+          tier.kind === 'fixed' ? tier.unitPrice : model.tierUnitPrice(tier, page, tier.minQty);
         suite.assert(
           Number.isFinite(value) && value > 0,
           'the measured price is a real number',
           String(measured.price)
         );
 
-        if (Number.isFinite(page) && Math.abs(value - page) < 0.005) {
+        if (!Number.isFinite(expected)) {
+          suite.skip('measured price matches the tier the deal states', 'tier cannot be computed');
+        } else if (Number.isFinite(page) && Math.abs(value - page) < 0.005) {
           // The cart service did not apply the headline tier to this row. The
           // measurement is still correct: it reports exactly what the cart says.
           suite.assert(
@@ -348,25 +363,21 @@ async function main() {
           console.log(
             '  note: cart service reported no tier adjustment for this row; ' +
               'headline tier "' +
-              tier.unitPrice +
-              ' on ' +
-              tier.minQty +
-              '+ " not applied'
+              tier.evidence +
+              '" not applied'
           );
         } else {
           suite.assert(
-            Math.abs(value - tier.unitPrice) < 0.02,
+            Math.abs(value - expected) < 0.02,
             'measured price matches the tier the deal states',
-            'measured ' + value + ' vs stated ' + tier.unitPrice
+            'measured ' + value + ' vs stated ' + expected
           );
         }
       }
     }
 
     suite.section('probe leaves no trace');
-    if (!target) {
-      suite.skip('the measurement leaves no cart line', 'no tier-stating sale target');
-    } else if (!before) {
+    if (!before) {
       suite.skip(
         'the measurement leaves the cart as it found it',
         'no cart snapshot to compare against'
@@ -390,9 +401,7 @@ async function main() {
     }
 
     suite.section('probe preserves a line the customer already had');
-    if (!target) {
-      suite.skip('a pre-existing line survives a measurement', 'no tier-stating sale target');
-    } else if (!before) {
+    if (!before) {
       // The setup needs the cart to accept and report a line. With the endpoint
       // rate-limited, "no line appeared" describes the environment, not the probe.
       suite.skip('a pre-existing line survives a measurement', 'the cart endpoint is unavailable');
@@ -406,7 +415,10 @@ async function main() {
       // against a line that was already at 4 would fail on a test-setup artifact.
       const setup = asJson(
         await client.evalJS(`(async function(){
-        var row = document.querySelector('#grouped-list tr.deals-card');
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var row = rows.filter(function(r){
+          return !!r.getAttribute('data-entity-id') && !/out of stock/i.test(r.textContent);
+        })[0];
         var productId = row ? row.getAttribute('data-entity-id') : null;
         if (!productId) return JSON.stringify({ok: false, reason: 'no product id'});
         await fetch('/cart.php?action=add&product_id=' + encodeURIComponent(productId) + '&qty=2', {credentials: 'same-origin'});
@@ -454,7 +466,9 @@ async function main() {
 
       const acted = asJson(
         await client.evalJS(`(function(){
-        var row = document.querySelector('#grouped-list tr.deals-card');
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+        var row = rows.filter(function(r){ return String(r.getAttribute('data-entity-id')) === ${JSON.stringify(setup.productId)}; })[0];
+        if (!row) return JSON.stringify({clicked: false});
         var box = row.getBoundingClientRect();
         row.dispatchEvent(new MouseEvent('contextmenu', {
           bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 20
@@ -533,9 +547,7 @@ async function main() {
     }
 
     suite.section('one brand measurement re-prices the whole brand');
-    if (!target) {
-      suite.skip('one brand measurement re-prices the whole brand', 'no tier-stating sale target');
-    } else if (!before) {
+    if (!before) {
       suite.skip(
         'one brand measurement re-prices the whole brand',
         'the cart endpoint is unavailable, so no measurement can run'
@@ -650,12 +662,7 @@ async function main() {
     }
 
     suite.section('cart stays clean after a brand measurement');
-    if (!target) {
-      suite.skip(
-        'the brand measurement left the cart as it found it',
-        'no tier-stating sale target'
-      );
-    } else {
+    {
       const finalCount = await waitFor(
         client,
         async () => {
@@ -684,8 +691,8 @@ async function main() {
     // middle of a measurement must not leave a probe line behind either.
     try {
       if (before) await removeNewCartLines(client, before);
-    } catch (_) {
-      /* the report below is the durable signal */
+    } catch (err) {
+      console.log('  cart cleanup failed:', err && err.message ? err.message : String(err));
     }
     client.stop();
   }

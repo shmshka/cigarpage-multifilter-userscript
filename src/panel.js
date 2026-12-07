@@ -98,6 +98,30 @@ state.ignoredBrands = [];
 // A name this version does not know is kept, not dropped: a purge saved for a
 // brand that is not on today's page must still apply when that brand appears
 // later, and the directory is the only source of truth for which labels exist.
+function tableEntry(table, key) {
+  // Own properties only: a purged brand called "constructor" must not pick up
+  // Object.prototype.
+  return table && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
+// A purge saved before a label was folded under its house still has the old
+// label. Follow the same fold chain the resolver uses, then take the house's
+// declared display name; without this the purge can never match brandOf again.
+function foldRenameFor(name) {
+  const sourceKey = brandKey(name);
+  let key = sourceKey;
+  let target = tableEntry(BRAND_FOLD, key);
+  const seen = new Set();
+  while (target) {
+    if (seen.has(key)) break;
+    seen.add(key);
+    key = brandKey(target);
+    target = tableEntry(BRAND_FOLD, key);
+  }
+  if (key === sourceKey) return '';
+  return tableEntry(BRAND_CANONICAL, key) || '';
+}
+
 const renamedBrands = [];
 for (const brand of state.purgedBrands) {
   // A hand-edited or older value may carry stray whitespace; trim before the
@@ -106,11 +130,7 @@ for (const brand of state.purgedBrands) {
   if (typeof brand !== 'string') continue;
   const stored = brand.trim();
   if (!stored) continue;
-  // Own properties only: a purged brand called "constructor" must not pick up
-  // Object.prototype.
-  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored)
-    ? BRAND_RENAMES[stored]
-    : stored;
+  const renamed = tableEntry(BRAND_RENAMES, stored) || foldRenameFor(stored) || stored;
   if (renamedBrands.indexOf(renamed) === -1) renamedBrands.push(renamed);
 }
 state.purgedBrands = renamedBrands;
@@ -174,6 +194,27 @@ function saveState() {
 
 // --- row scanning -----------------------------------------------------------
 
+function sortedRowUnit(entry, row) {
+  return entry.hideTarget || entry.row || row || null;
+}
+
+function rememberSortedRow(node) {
+  if (alphabeticalOrder !== null && node) alphabeticalOrder.push(node);
+}
+
+function replaceSortedRow(previous, node) {
+  if (alphabeticalOrder === null || !node) return;
+  const index = alphabeticalOrder.indexOf(previous);
+  if (index === -1) alphabeticalOrder.push(node);
+  else alphabeticalOrder[index] = node;
+}
+
+function forgetSortedRow(node) {
+  if (alphabeticalOrder === null || !node) return;
+  const index = alphabeticalOrder.indexOf(node);
+  if (index !== -1) alphabeticalOrder.splice(index, 1);
+}
+
 function scanRows() {
   if (!adapter) return false;
   const found = adapter.rows();
@@ -219,39 +260,56 @@ function scanRows() {
         continue;
       }
       const carried = rowData.get(previous);
+      const carriedUnit = sortedRowUnit(carried, previous);
       rowData.delete(previous);
       const parsed = adapter.parse(row);
-      if (!parsed) continue;
-      rowData.set(
+      if (!parsed) {
+        forgetSortedRow(carriedUnit);
+        continue;
+      }
+      const nextEntry = Object.assign({}, carried, {
+        data: parsed,
+        hideTarget: adapter.hideTargetFor(row),
+        key,
         row,
-        Object.assign({}, carried, {
-          data: parsed,
-          hideTarget: adapter.hideTargetFor(row),
-          key,
-          row,
-        })
-      );
+      });
+      // The old price node is gone. Carrying its cache across would patch a
+      // detached element; the new row has its own price markup.
+      nextEntry.elPrice = null;
+      nextEntry.originalHtml = null;
+      nextEntry.labelNode = null;
+      nextEntry.originalLabel = '';
+      rowData.set(row, nextEntry);
+      replaceSortedRow(carriedUnit, sortedRowUnit(nextEntry, row));
       trackedByKey.set(key, row);
       continue;
     }
     const parsed = adapter.parse(row);
     if (!parsed) continue;
     const wrapper = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
-    rowData.set(row, {
+    const entry = {
       data: parsed,
       hideTarget: adapter.hideTargetFor(row),
       key: key || rowKeyOf(wrapper),
-    });
+    };
+    rowData.set(row, entry);
+    rememberSortedRow(sortedRowUnit(entry, row));
     if (key) trackedByKey.set(key, row);
   }
 
   // Rows the storefront removed (a re-render) must not linger in counts.
   for (const row of Array.from(rowData.keys())) {
     if (found.indexOf(row) !== -1) continue;
+    const entry = rowData.get(row);
+    forgetSortedRow(sortedRowUnit(entry, row));
     rowData.delete(row);
   }
   recomputeRanges();
   saveState();
+  // A scan is the one place every adoption path passes through. Sorting here
+  // keeps a fill or a late storefront append sorted even when its caller only
+  // scans (the observer's normal onNewRows path also refreshes sorting).
+  if (alphabeticalOrder !== null) sortRowsByBrand();
   return rowData.size > 0;
 }
 
@@ -352,7 +410,12 @@ function lineOf(entry) {
   const row = entry.data || {};
   const name = row.name ? String(row.name) : '';
   const parent = parentNameOf(entry);
-  const lineName = parent ? lineForParentName(parent) : lineNameFor(name);
+  // Title parsing needs the brand directory's size-word guard. Before the
+  // directory lands, "El Titan de Bronze" would be cut at "Titan" and offer a
+  // purge named "El". Wait for the guard instead of publishing a false line.
+  const canReadTitle =
+    brandIndex && brandIndex.size > 0 && typeof brandIndex.leadingBrandSpan === 'function';
+  const lineName = parent ? lineForParentName(parent) : canReadTitle ? lineNameFor(name) : '';
   entry.lineName = lineName;
   entry.line = lineName ? lineKey(lineName) : '';
   return entry.line;
@@ -507,16 +570,24 @@ function applyFilters() {
     // Rows arriving from the site are marked pending by the observer so they
     // never render unfiltered; this pass decides their real state.
     target.classList.remove('cp-row-pending');
+    const wasHidden = target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none';
     // Keep the inline style in step with the class so anything reading
     // style.display (including the copy action) still sees the truth.
     if (hide) {
       target.classList.add(HIDDEN_CLASS);
       target.setAttribute(HIDDEN_ATTR, '1');
       target.style.display = 'none';
-    } else if (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none') {
+    } else if (wasHidden) {
       target.classList.remove(HIDDEN_CLASS);
       target.removeAttribute(HIDDEN_ATTR);
       target.style.display = '';
+    }
+    // A row measured while hidden was patched on whichever price copy the DOM
+    // offered first, often the mobile one. Once the row is visible, move the
+    // patch (or restore it) using the copy actually on screen.
+    if (!hide && (wasHidden || (entry.elPrice && !nodeHasBox(entry.elPrice)))) {
+      resetPriceNode(entry);
+      applyDecodedPrice(entry);
     }
   }
 }
@@ -528,14 +599,37 @@ function getCountsFor(tabId, value) {
     const matches = tabId === 'brand' ? brandOf(entry) === value : entry.data[tabId] === value;
     if (!matches) continue;
     total++;
-    if (rowPassesFilters(entry, null)) visible++;
+    // Count how many rows would show if this tab's value were selected. Passing
+    // the tab id keeps the value's own unchecked state from forcing 0/N.
+    if (rowPassesFilters(entry, tabId)) visible++;
   }
   return { visible, total };
 }
 
 // --- sorting ----------------------------------------------------------------
 
-// Sort order: brand, then item name. The comparator itself lives in
+// The name the shopper actually sees. A theme update can replace a row's title
+// after the first scan, so the cached parse is only a fallback.
+function displayNameFor(entry) {
+  const row = entry && (entry.hideTarget || entry.row);
+  if (row && row.querySelector) {
+    const selector =
+      entry.data && entry.data.layout === 'deal-list'
+        ? '.information-data .product-name'
+        : '.card-title';
+    const node = row.querySelector(selector);
+    if (node) {
+      const text = String(node.textContent || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (text) return text;
+    }
+  }
+  return String((entry && entry.data && entry.data.name) || '');
+}
+
+// Sorting is by brand, then item name. The comparator itself lives in
 // src/model/sort.js so it can be tested without a browser.
 function getSortGroups() {
   const groups = new Map();
@@ -551,7 +645,7 @@ function getSortGroups() {
     groups.get(parent).push({
       node,
       brand: String(brandOf(entry) || ''),
-      name: String(entry.data.name || ''),
+      name: displayNameFor(entry),
     });
   }
   return groups;
@@ -615,6 +709,11 @@ function purgeBrand(brand) {
 function restoreBrand(brand) {
   state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
   state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
+  // A brand can be purged while its own checkbox is unchecked. Restoring the
+  // purge must not leave that stale unchecked value hiding the rows forever.
+  if (Array.isArray(state.unchecked.brand)) {
+    state.unchecked.brand = state.unchecked.brand.filter(value => value !== brand);
+  }
   refreshAfterPurge();
 }
 
@@ -721,6 +820,18 @@ function measurementQuantity() {
   return FALLBACK_MEASURE_QTY;
 }
 
+// Both probes touch the same cart, so both must wait for the storefront's own
+// listing load: during that window its cart handlers can empty or rewrite the
+// cart between the probe's add and its read.
+async function awaitListingLoad() {
+  if (!listingLoad) return;
+  try {
+    await listingLoad;
+  } catch (_) {
+    /* a failed load must not block a measurement */
+  }
+}
+
 // Cart prices are measured one product at a time, on request. A page with 500
 // rows cannot afford 500 cart writes, and an invented number is worse than an
 // honest "page price".
@@ -733,11 +844,7 @@ async function probePriceFor(entry) {
 
   if (listingLoad) {
     setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
-    try {
-      await listingLoad;
-    } catch (_) {
-      /* a failed load must not block a measurement */
-    }
+    await awaitListingLoad();
   }
 
   setProbeStatus(priceProbe, 'loading', 'Measuring cart price…');
@@ -759,7 +866,13 @@ async function probePriceFor(entry) {
 
     const key = row.sku || row.productId;
     priceProbe.prices.set(key, result);
-    setProbeStatus(priceProbe, 'ready', '');
+    setProbeStatus(
+      priceProbe,
+      'ready',
+      'Cart price $' +
+        Number(result.unitPrice).toFixed(2) +
+        (result.qty > 1 ? ' ea @ ' + result.qty + '×' : '')
+    );
     applyDecodedPrices();
     return result;
   } catch (err) {
@@ -796,6 +909,11 @@ async function probePriceForBrand(brand) {
   // on, and a bigger price gives a finer measurement.
   candidates.sort((a, b) => Number(b.data.price) - Number(a.data.price));
   const sample = candidates[0];
+
+  if (listingLoad) {
+    setProbeStatus(brandPriceProbe, 'loading', 'Waiting for the listing to finish loading…');
+    await awaitListingLoad();
+  }
 
   setProbeStatus(brandPriceProbe, 'loading', 'Measuring ' + brand + ' cart price…');
 
@@ -857,15 +975,17 @@ function setProbeStatus(probe, status, message) {
 // row with a real measurement keeps it and everything else keeps the storefront's
 // own price. The original HTML is remembered so the patch can be re-applied
 // without stacking struck-through copies.
-function applyDecodedPrices() {
-  for (const [, entry] of rowData) {
-    const result = measuredPriceFor(entry);
-    if (!result) {
-      restoreRowPrice(entry);
-      continue;
-    }
-    showMeasuredPrice(entry, result);
+function applyDecodedPrice(entry) {
+  const result = measuredPriceFor(entry);
+  if (!result) {
+    restoreRowPrice(entry);
+    return;
   }
+  showMeasuredPrice(entry, result);
+}
+
+function applyDecodedPrices() {
+  for (const [, entry] of rowData) applyDecodedPrice(entry);
 }
 
 // The best price known for a row, or null.
@@ -919,17 +1039,58 @@ function percentOffFor(pagePrice, unitPrice) {
   return ((page - unit) / page) * 100;
 }
 
-function priceNodeOf(entry) {
-  const row = entry.data;
-  if (row.layout === 'deal-list') {
-    return (
-      entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'))
-    );
+function priceSelectorFor(entry) {
+  return entry.data && entry.data.layout === 'deal-list'
+    ? '[data-product-price-without-tax]'
+    : '.price-section--primary, [data-live-amount]';
+}
+
+function nodeHasBox(node) {
+  try {
+    return !!(node && node.getClientRects && node.getClientRects().length > 0);
+  } catch (_) {
+    return false;
   }
-  return (
-    entry.elPrice ||
-    (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'))
-  );
+}
+
+function entryContainsNode(entry, node) {
+  if (!node) return false;
+  const source = entry.hideTarget || entry.row;
+  if (!source) return !!node.parentNode;
+  if (source === node) return true;
+  if (source.contains) return source.contains(node);
+  return !!node.parentNode;
+}
+
+// Restore the page's own price markup and forget the node. Used when the site
+// replaced the row, or when a hidden mobile copy must give way to the visible
+// desktop copy.
+function resetPriceNode(entry) {
+  const node = entry.elPrice;
+  restorePriceLabel(entry);
+  if (node && entry.originalHtml) {
+    node.innerHTML = entry.originalHtml;
+    node.title = '';
+    node.classList.remove('cp-price-patched');
+  }
+  entry.elPrice = null;
+  entry.originalHtml = null;
+}
+
+function priceNodeOf(entry) {
+  const cached = entry.elPrice;
+  if (cached) {
+    if (!entryContainsNode(entry, cached)) {
+      resetPriceNode(entry);
+    } else if (!nodeHasBox(cached)) {
+      // A hidden row's first price node is often the off-screen mobile copy.
+      // Re-resolve as soon as a visible copy exists so the patch lands on it.
+      const replacement = findPriceNode(entry, priceSelectorFor(entry));
+      if (replacement && replacement !== cached && nodeHasBox(replacement)) resetPriceNode(entry);
+    }
+  }
+  if (!entry.elPrice) entry.elPrice = findPriceNode(entry, priceSelectorFor(entry));
+  return entry.elPrice || null;
 }
 
 function findPriceNode(entry, selector) {
@@ -953,7 +1114,14 @@ function showMeasuredPrice(entry, result) {
   if (entry.originalHtml) node.innerHTML = entry.originalHtml;
   else entry.originalHtml = node.innerHTML;
   // The row's own label ("Special Price:", "Member Price:") sits beside the price.
-  // A measured price is a cart price, so that label becomes "Cart".
+  // A measured price is a cart price, so that label becomes "Cart". A label that
+  // is detached or off-screen is not the one the user sees.
+  if (
+    entry.labelNode &&
+    (!entryContainsNode(entry, entry.labelNode) || !nodeHasBox(entry.labelNode))
+  ) {
+    restorePriceLabel(entry);
+  }
   if (!entry.labelNode) {
     entry.originalLabel = rewritePriceLabel(entry, 'Cart');
   }
@@ -1024,13 +1192,7 @@ function restorePriceLabel(entry) {
 }
 
 function restoreRowPrice(entry) {
-  const node = priceNodeOf(entry);
-  restorePriceLabel(entry);
-  if (!node || !entry.originalHtml) return;
-  node.innerHTML = entry.originalHtml;
-  node.title = '';
-  node.classList.remove('cp-price-patched');
-  entry.originalHtml = null;
+  resetPriceNode(entry);
 }
 
 function escapeHtml(value) {
@@ -1173,6 +1335,16 @@ function buildTabBar() {
   return tabBar;
 }
 
+// Category cards publish no description, and the parser never gives them one, so
+// the action would only rewrite its own tooltip. A deal page can hydrate details
+// later, so it stays enabled even while no current row has one.
+function detailsAvailability() {
+  if (adapter && adapter.layout === 'category') {
+    return { available: false, reason: 'Category listings have no product descriptions' };
+  }
+  return { available: true, reason: '' };
+}
+
 function buildActions() {
   const actions = document.createElement('div');
   actions.className = 'cp-actions';
@@ -1197,6 +1369,12 @@ function buildActions() {
   expandBtn.id = 'cp-details-btn';
   expandBtn.textContent = 'Details';
   expandBtn.title = 'Expand blend info for all products (click again to collapse)';
+  const details = detailsAvailability();
+  if (!details.available) {
+    expandBtn.disabled = true;
+    expandBtn.classList.add('cp-unavailable');
+    expandBtn.title = details.reason;
+  }
   expandBtn.addEventListener('click', showAllDetails);
 
   const soldOutBtn = document.createElement('button');
@@ -1740,20 +1918,38 @@ function updatePanelPreviewUi() {
   }
 }
 
-function copyVisibleList() {
-  const lines = [];
+function compareDocumentOrder(left, right) {
+  if (!left || !right || left === right || !left.compareDocumentPosition) return 0;
+  const relation = left.compareDocumentPosition(right);
+  if (relation & 4) return -1; // right follows left
+  if (relation & 2) return 1; // left follows right
+  return 0;
+}
+
+function visibleListLines() {
+  const rows = [];
   for (const [, entry] of rowData) {
     const target = entry.hideTarget || entry.row;
     if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none'))
       continue;
-    const name = entry.data.name;
+    const name = displayNameFor(entry) || entry.data.sku || entry.data.productId;
     if (!name) continue;
+    rows.push({ entry, name: String(name), node: target });
+  }
+  // The copy is what the page shows. Map insertion order diverges from the DOM
+  // after Alphabetize and after re-rendered rows are re-adopted at the end.
+  rows.sort((left, right) => compareDocumentOrder(left.node, right.node));
+  return rows.map(({ entry, name }) => {
     const size =
       Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
         ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
         : '';
-    lines.push(name + '\t' + size);
-  }
+    return name + '\t' + size;
+  });
+}
+
+function copyVisibleList() {
+  const lines = visibleListLines();
   if (lines.length) copyTextToClipboard(lines.join('\n'));
 }
 
@@ -1839,6 +2035,7 @@ function adjustFontSize(factor) {
 // --- details ----------------------------------------------------------------
 
 function showAllDetails() {
+  if (!detailsAvailability().available) return;
   const btn = panel ? panel.querySelector('#cp-details-btn') : null;
   if (detailsExpanded) {
     removeInjectedDetails();

@@ -617,6 +617,24 @@ function createBrandIndex(entries) {
     }))
     .filter(entry => entry.key.length >= 2);
 
+  // Fold sources are deliberately absent from canonicalNames so the Brand tab
+  // lists one label per house. A title still names the house they fold into, so
+  // "Acid Kuba Kuba" and "Charter Oak Maduro" resolve here without becoming
+  // labels of their own.
+  const titleIndex = canonicalIndex.concat(
+    Object.keys(BRAND_FOLD)
+      .map(source => ({
+        key: brandKey(source),
+        name: resolve(source),
+        house: houseKeyOf(brandKey(source)),
+        folded: true,
+      }))
+      .filter(
+        entry =>
+          entry.key.length >= 2 && !canonicalIndex.some(canonical => canonical.key === entry.key)
+      )
+  );
+
   // The brand a title names, when no source supplied one. Longest canonical
   // name wins, word-bounded, so "Rocky Patel" beats a shorter brand contained
   // in it and "CAO" does not match inside a longer word.
@@ -628,11 +646,12 @@ function createBrandIndex(entries) {
     if (!key) return '';
     const padded = ' ' + key + ' ';
     let best = null;
-    for (const entry of canonicalIndex) {
+    for (const entry of titleIndex) {
       if (padded.indexOf(' ' + entry.key + ' ') === -1) continue;
       if (!best || entry.key.length > best.key.length) best = entry;
     }
     if (!best) return '';
+    if (best.folded) return best.name;
     return marcaForTitle(title, best.house) || best.name;
   }
 

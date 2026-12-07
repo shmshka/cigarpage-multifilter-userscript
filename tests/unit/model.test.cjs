@@ -18,11 +18,24 @@ test('parseMoney reads displayed prices and refuses to invent one', () => {
   assert.ok(Number.isNaN(m.parseMoney('Call for price')));
 });
 
+test('names drop zero-width spacing before whitespace is collapsed', () => {
+  assert.strictEqual(m.cleanBrand('Excalibur Epicure\u200B  Maduro'), 'Excalibur Epicure Maduro');
+});
+
 test('parseSize handles both quoted and bracketed forms', () => {
   assert.deepStrictEqual(m.parseSize('(6 x 60)'), { sizeLength: 6, sizeGauge: 60 });
   assert.deepStrictEqual(m.parseSize('5.5"x52'), { sizeLength: 5.5, sizeGauge: 52 });
   assert.deepStrictEqual(m.parseSize('Robusto'), { sizeLength: null, sizeGauge: null });
   assert.deepStrictEqual(m.parseSize(''), { sizeLength: null, sizeGauge: null });
+});
+
+test('parseSize reads fractional lengths without reading their last digit', () => {
+  assert.deepStrictEqual(m.parseSize('Nicaraguan Overruns 5 1/2x54 Robusto'), {
+    sizeLength: 5.5,
+    sizeGauge: 54,
+  });
+  assert.deepStrictEqual(m.parseSize('7 1/2" x 52'), { sizeLength: 7.5, sizeGauge: 52 });
+  assert.deepStrictEqual(m.parseSize('4 1/2 x 42'), { sizeLength: 4.5, sizeGauge: 42 });
 });
 
 test('normalizePack collapses packaging but keeps boxes distinct', () => {
@@ -39,6 +52,19 @@ test('derivePackFromName only reads a unit the name states', () => {
   assert.strictEqual(m.derivePackFromName('10-Cigar Smash Pack No. 3'), '10 Cigars');
   assert.strictEqual(m.derivePackFromName('Oliva Serie V Melanio (Box/10)'), 'Box of 10');
   assert.strictEqual(m.derivePackFromName('Nicaraguan Overruns Habano'), '');
+});
+
+test('a box-pressed shape is not packaging', () => {
+  // "Box-Pressed" names the shape. Reading its "Box" as packaging invented a
+  // "Box" entry for Cain Daytona, Cain Nub and Nub parents.
+  assert.strictEqual(m.derivePackFromName('Cain Daytona Box-Pressed'), '');
+  assert.strictEqual(
+    m.derivePackFromName('Perdomo Reserve 10th Anniversary Box-Pressed Maduro'),
+    ''
+  );
+  assert.strictEqual(m.normalizePack('Box-Pressed'), '');
+  // A real box count beside the shape is still a box.
+  assert.strictEqual(m.derivePackFromName('Cain Daytona Box-Pressed (Box/10)'), 'Box of 10');
 });
 
 test('parseStrength keeps the range and ranks to the stronger end', () => {
@@ -267,6 +293,16 @@ test('a title names the brand when no source supplied one', () => {
   assert.strictEqual(index.resolveTitle('Rocky Patel Vintage 1990 Robusto'), 'Rocky Patel');
   assert.strictEqual(index.resolveTitle('Some Unbranded Product 5pk'), '');
   assert.strictEqual(index.resolveTitle(''), '');
+});
+
+test('a title-only brand includes marcas that fold into a house', () => {
+  // Fold sources are deliberately absent from the Brand tab, but the title
+  // fallback still has to name the house they belong to.
+  const index = m.createBrandIndex(fixtureJson('brand-directory.json'));
+  assert.strictEqual(index.resolveTitle('Acid Kuba Kuba Robusto'), 'Drew Estate');
+  assert.strictEqual(index.resolveTitle('Charter Oak Maduro Toro'), 'Foundation Cigar Co.');
+  assert.strictEqual(index.resolveTitle('Deadwood Tobacco Sweet Jane'), 'Drew Estate');
+  assert.strictEqual(index.resolveTitle('601 Blue Label Robusto'), 'Espinosa');
 });
 
 test('a mixed pack lists every house it names, but not its own parent', () => {
@@ -613,6 +649,22 @@ test('findCartLine matches on normalised sku before product id', () => {
   assert.strictEqual(m.findCartLine(null, 'x', 1), null);
 });
 
+test('findCartLine normalises the sale sku before falling back to product id', () => {
+  const cart = {
+    lineItems: {
+      physicalItems: [
+        { sku: 'K5-RP0555-20', productId: 123, name: '20 pack' },
+        { sku: 'K5-RP0555-5', productId: 123, name: '5 pack' },
+      ],
+    },
+  };
+  assert.strictEqual(m.findCartLine(cart, 'K5-RP0555-20-QARR', 123).name, '20 pack');
+  assert.strictEqual(m.findCartLine(cart, '  K5-RP0555-5 ', 123).name, '5 pack');
+  // A product id is not a pack id. When the requested pack is absent, do not
+  // return a different pack that happens to share the product.
+  assert.strictEqual(m.findCartLine(cart, 'K5-RP0555-30-QARR', 123), null);
+});
+
 test('cartProbeIsTrustworthy rejects a probe that added nothing', () => {
   const one = { lineItems: { physicalItems: [{ sku: 'a' }] } };
   const two = { lineItems: { physicalItems: [{ sku: 'a' }, { sku: 'b' }] } };
@@ -720,6 +772,18 @@ test('the line is the name before its size qualifier', () => {
   assert.strictEqual(m.lineNameFor('Nub Connecticut 460'), 'Nub Connecticut');
 });
 
+test('a series word named Especial is not a size qualifier', () => {
+  assert.strictEqual(
+    m.lineNameFor('Jaime Garcia Reserva Especial Robusto 5pk'),
+    'Jaime Garcia Reserva Especial'
+  );
+  assert.strictEqual(m.lineNameFor('Drew Estate Tabak Especial Dulce Cafecita'), '');
+  assert.strictEqual(
+    m.lineNameFor('La Flor Dominicana Reserve Especial Robusto 5pk'),
+    'La Flor Dominicana Reserve Especial'
+  );
+});
+
 test('a line purge is exact: the same house under another line survives', () => {
   // The requirement, stated directly: hiding the line of "Montecristo No. 3"
   // hides "Montecristo Robusto" but not the AJ Fernandez collaboration.
@@ -758,6 +822,23 @@ test('packaging and dimensions are stripped before the line is read', () => {
   );
   assert.strictEqual(m.stripNameDecorations('CAO Brazilia Gol! 5pk'), 'CAO Brazilia Gol!');
   assert.strictEqual(m.stripNameDecorations('Oliva Serie V 5 x 50'), 'Oliva Serie V');
+});
+
+test('fractional sizes and hyphenated pack counts are stripped whole', () => {
+  assert.strictEqual(
+    m.stripNameDecorations('Nicaraguan Overruns 5 1/2x54 Robusto'),
+    'Nicaraguan Overruns Robusto'
+  );
+  assert.strictEqual(
+    m.stripNameDecorations('Nicaraguan Overruns 5-1/2x54 Robusto'),
+    'Nicaraguan Overruns Robusto'
+  );
+  assert.strictEqual(m.lineNameFor('Nicaraguan Overruns 5 1/2x54 Robusto'), 'Nicaraguan Overruns');
+  assert.strictEqual(m.stripNameDecorations('CAO Brazilia Gol 5-Pack'), 'CAO Brazilia Gol');
+  assert.strictEqual(
+    m.stripNameDecorations('Rocky Patel The Edge 12-Cigar Fresh Packs'),
+    'Rocky Patel The Edge'
+  );
 });
 
 test('a shape word is not mistaken for packaging', () => {

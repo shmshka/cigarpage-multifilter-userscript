@@ -72,17 +72,22 @@ function perStickPrice(packPrice, packSize) {
 }
 
 // The cart line that corresponds to a probe, matched on the normalised SKU so
-// a pack line is found even when the cart echoes a different name.
+// a pack line is found even when the cart echoes a different name. A product
+// id identifies the product, not the pack, so it is only a fallback when the
+// candidate line carries no SKU to compare.
 function findCartLine(cart, sku, productId) {
   const items = cart && cart.lineItems && cart.lineItems.physicalItems;
   if (!Array.isArray(items)) return null;
-  const wanted = String(sku == null ? '' : sku).replace(/^_+/, '');
+  const wanted = normalizeSku(sku);
   if (wanted) {
-    const bySku = items.find(item => String(item.sku || '').replace(/^_+/, '') === wanted);
+    const bySku = items.find(item => normalizeSku(item.sku) === wanted);
     if (bySku) return bySku;
   }
   if (productId != null) {
-    return items.find(item => String(item.productId) === String(productId)) || null;
+    const byId = items.filter(item => String(item.productId) === String(productId));
+    if (!wanted) return byId.length === 1 ? byId[0] : null;
+    const withoutSku = byId.filter(item => !normalizeSku(item.sku));
+    return withoutSku.length === 1 ? withoutSku[0] : null;
   }
   return null;
 }

@@ -19,7 +19,9 @@ function createEnrichmentIndex() {
   let expected = 0;
 
   // Accepts either a raw SearchSpring hit or an already-normalised product, so
-  // a cached index round-trips without being parsed twice.
+  // a cached index round-trips without being parsed twice. Returns whether a new
+  // unique product was inserted: a repeated page must not look like progress,
+  // or a short catalogue reports itself complete.
   function addHit(hit) {
     const product =
       hit &&
@@ -30,6 +32,7 @@ function createEnrichmentIndex() {
         ? hit
         : parseSearchSpringHit(hit);
     if (!product || !product.productId) return false;
+    const isNew = !productsById.has(product.productId);
     productsById.set(product.productId, product);
     const parentSku = normalizeSku(product.sku);
     if (parentSku) productsBySku.set(parentSku, product);
@@ -57,38 +60,61 @@ function createEnrichmentIndex() {
         candidates.push({ productId: product.productId, name: product.name });
       }
     }
-    return true;
+    return isNew;
   }
 
   // A product row on any layout, resolved to a brand. `by` states what the
   // lookup used, so the panel can distinguish "site told us" from "index says".
+  // `productId` is the parent the SKU belongs to, so a caller holding a pack SKU
+  // can ask this index for that parent's variants.
   function resolve(row) {
-    if (!row) return { brand: null, sku: null, source: 'none' };
+    if (!row) return { brand: null, sku: null, productId: null, source: 'none' };
 
     if (row.brand) {
-      return { brand: row.brand, sku: row.sku || null, source: 'dom' };
+      return {
+        brand: row.brand,
+        sku: row.sku || null,
+        productId: row.productId == null ? null : String(row.productId),
+        source: 'dom',
+      };
     }
 
     const rawSku = normalizeSku(row.sku);
     if (rawSku) {
       const variant = variantsBySku.get(rawSku);
-      if (variant) return { brand: variant.brand, sku: rawSku, source: 'variant' };
+      if (variant) {
+        return {
+          brand: variant.brand,
+          sku: rawSku,
+          productId: variant.productId,
+          source: 'variant',
+        };
+      }
       const product = productsBySku.get(rawSku);
-      if (product) return { brand: product.brand, sku: rawSku, source: 'product' };
+      if (product) {
+        return {
+          brand: product.brand,
+          sku: rawSku,
+          productId: product.productId,
+          source: 'product',
+        };
+      }
       unresolved.add('sku:' + rawSku);
-      return { brand: null, sku: rawSku, source: 'unresolved' };
+      return { brand: null, sku: rawSku, productId: null, source: 'unresolved' };
     }
 
     const id = row.productId == null ? '' : String(row.productId);
     if (id) {
       const product = productsById.get(id);
-      if (product) return { brand: product.brand, sku: product.sku || null, source: 'uid' };
+      if (product) {
+        return { brand: product.brand, sku: product.sku || null, productId: id, source: 'uid' };
+      }
       unresolved.add('id:' + id);
-      return { brand: null, sku: null, source: 'unresolved' };
+      return { brand: null, sku: null, productId: null, source: 'unresolved' };
     }
 
     unresolved.add('row:unknown');
-    return { brand: null, sku: null, source: 'unresolved' };
+    return { brand: null, sku: null, productId: null, source: 'unresolved' };
   }
 
   // The pack-level option list for a parent product, used when a category card
@@ -173,6 +199,49 @@ function createEnrichmentIndex() {
   };
 }
 
+// The cache shape for one catalogue product.
+//
+// The parsed hit is ~4 KB and the catalogue is 2,537 parents, so the full index
+// (~10 MB) cannot be written to sessionStorage at all: the write throws and the
+// cache silently never exists. Only the fields resolution and row labelling read
+// are kept, which is a few hundred bytes per product. Variants are positional
+// (`[sku, productId, optionLabel]`) because their field names would otherwise be
+// repeated thousands of times; `expandCompactIndexProduct` restores the object.
+function compactIndexProduct(product) {
+  if (!product || !product.productId) return null;
+  return {
+    productId: String(product.productId),
+    sku: String(product.sku || ''),
+    name: String(product.name || ''),
+    brand: String(product.brand || ''),
+    categories: Array.isArray(product.categories) ? product.categories.slice() : [],
+    variants: (product.variants || []).map(variant => [
+      String(variant.sku || ''),
+      variant.productId == null ? String(product.productId) : String(variant.productId),
+      String(variant.optionLabel || ''),
+    ]),
+  };
+}
+
+// The inverse of compactIndexProduct, so a cache hit feeds addHit the same shape
+// a fresh API hit does. Named variants are accepted too, for a cache written by
+// an older build.
+function expandCompactIndexProduct(compact) {
+  if (!compact || !compact.productId) return null;
+  return {
+    productId: String(compact.productId),
+    sku: String(compact.sku || ''),
+    name: String(compact.name || ''),
+    brand: String(compact.brand || ''),
+    categories: Array.isArray(compact.categories) ? compact.categories.slice() : [],
+    variants: (compact.variants || []).map(variant =>
+      Array.isArray(variant)
+        ? { sku: variant[0], productId: variant[1], optionLabel: variant[2] }
+        : variant
+    ),
+  };
+}
+
 // The catalogue is 2,537 parents at 100 per page. Fetching it is 26 requests, so
 // the loader is explicit about progress and about shortfall: a partial index is
 // usable but must be reported, never presented as complete.
@@ -231,11 +300,16 @@ async function loadCatalogue(index, options) {
     if (pageSize === 0) break;
   }
 
-  index.markComplete();
+  // Completeness is unique products, not pages consumed: a repeated or short
+  // page leaves the index incomplete and it must say so rather than mark itself
+  // finished because the loop ran out of pages.
+  const expectedTotal = Number(first.pagination.totalResults);
+  const complete = fetched >= expectedTotal;
+  if (complete) index.markComplete();
   return {
     fetched,
-    expected: Number(first.pagination.totalResults),
-    complete: fetched >= Number(first.pagination.totalResults),
+    expected: expectedTotal,
+    complete,
   };
 }
 

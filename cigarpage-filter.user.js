@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.2.1
+// @version      4.2.2
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -79,9 +79,16 @@ function parseMoney(text) {
 function textOf(el) {
   return el
     ? String(el.textContent || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
         .replace(/\s+/g, ' ')
         .trim()
     : '';
+}
+
+// "Box-Pressed" names a shape, not a box. Reading its "Box" as packaging gave
+// Cain Daytona and Nub parents a phantom "Box" entry.
+function isBoxPackaging(lower) {
+  return /\bbox\b/.test(lower.replace(/\bbox[\s-]*pressed\b/g, ' '));
 }
 
 // Packaging descriptors collapse so equivalent packagings share one filter
@@ -91,7 +98,7 @@ function normalizePack(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s) return '';
   const lower = s.toLowerCase();
-  const isBox = /\bbox\b/.test(lower);
+  const isBox = isBoxPackaging(lower);
   const countMatch = lower.match(/(\d+)/);
   const count = countMatch ? parseInt(countMatch[1], 10) : null;
   if (isBox) return count !== null ? 'Box of ' + count : 'Box';
@@ -104,7 +111,7 @@ function normalizePack(raw) {
 function derivePackFromName(name) {
   if (!name) return '';
   const lower = String(name).toLowerCase();
-  const isBox = /\bbox\b/.test(lower);
+  const isBox = isBoxPackaging(lower);
   const m = lower.match(
     /(\d+)\s*[- ]?\s*(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)\b|(?:cigars?|packs?|samplers?|box|bundle|mazo|wheel|fivers?|tins?|pk)s?\s*[/ ]\s*of\s*(\d+)|(?:box)\s*\/\s*(\d+)/
   );
@@ -114,9 +121,18 @@ function derivePackFromName(name) {
   return '';
 }
 
-// "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge.
+// "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge. A mixed
+// fraction ("5 1/2x54") is one length, so it is converted before matching;
+// otherwise the length regex reads the "2" before the x.
 function parseSize(raw) {
-  const text = String(raw == null ? '' : raw);
+  const text = String(raw == null ? '' : raw).replace(
+    /\b(\d+)(?:\s+|-\s*)(\d+)\s*\/\s*(\d+)/g,
+    (match, whole, numerator, denominator) => {
+      const divisor = Number(denominator);
+      if (!divisor) return match;
+      return String(Number(whole) + Number(numerator) / divisor);
+    }
+  );
   const lenMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:"|”|x|X)/);
   const gaugeMatch = text.match(/[xX]\s*(\d+)/);
   return {
@@ -163,6 +179,7 @@ function cleanBrand(raw) {
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -261,8 +278,6 @@ const VITOLA_WORDS = [
   'perlas',
   'montesco',
   'nacionales',
-  'especial',
-  'especiales',
   'conquistador',
   'vikingo',
   'titan',
@@ -361,6 +376,10 @@ function stripNameDecorations(text) {
     String(text == null ? '' : text)
       .replace(/\([^)]*\)/g, ' ')
       .replace(/\[[^\]]*\]/g, ' ')
+      // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
+      // to go before the plain NxN rule, which would otherwise consume the
+      // "2x54" tail and leave "5 1/" behind.
+      .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|”|''|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
       // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
@@ -370,13 +389,16 @@ function stripNameDecorations(text) {
         /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
         ' '
       )
+      // "5pk", "10-pack", "20ct" and "12-Cigar" put the quantity first. This
+      // runs before the trailing-word rule, or "5-Pack" loses only "Pack".
+      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
+      .replace(/\b\d+\s*[- ]?\s*(?:cigars?)\b/gi, ' ')
+      // "Fresh Packs" describes the packaging, not the line.
+      .replace(/\bfresh\s*packs?\b/gi, ' ')
       .replace(
         /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi,
         ' '
       )
-      // "5pk", "10-pack", "20ct" put the quantity first.
-      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
-      .replace(/\b\d+\s*(?:cigars?|packs?|ct|count)\b/gi, ' ')
       .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
       .replace(/\s*[-–—]\s*$/g, ' ')
       .replace(/\s+/g, ' ')
@@ -1338,6 +1360,24 @@ function createBrandIndex(entries) {
     }))
     .filter(entry => entry.key.length >= 2);
 
+  // Fold sources are deliberately absent from canonicalNames so the Brand tab
+  // lists one label per house. A title still names the house they fold into, so
+  // "Acid Kuba Kuba" and "Charter Oak Maduro" resolve here without becoming
+  // labels of their own.
+  const titleIndex = canonicalIndex.concat(
+    Object.keys(BRAND_FOLD)
+      .map(source => ({
+        key: brandKey(source),
+        name: resolve(source),
+        house: houseKeyOf(brandKey(source)),
+        folded: true,
+      }))
+      .filter(
+        entry =>
+          entry.key.length >= 2 && !canonicalIndex.some(canonical => canonical.key === entry.key)
+      )
+  );
+
   // The brand a title names, when no source supplied one. Longest canonical
   // name wins, word-bounded, so "Rocky Patel" beats a shorter brand contained
   // in it and "CAO" does not match inside a longer word.
@@ -1349,11 +1389,12 @@ function createBrandIndex(entries) {
     if (!key) return '';
     const padded = ' ' + key + ' ';
     let best = null;
-    for (const entry of canonicalIndex) {
+    for (const entry of titleIndex) {
       if (padded.indexOf(' ' + entry.key + ' ') === -1) continue;
       if (!best || entry.key.length > best.key.length) best = entry;
     }
     if (!best) return '';
+    if (best.folded) return best.name;
     return marcaForTitle(title, best.house) || best.name;
   }
 
@@ -1502,8 +1543,6 @@ const LINE_OVERRIDES = {
   'Arturo Fuente Hemingway Maduro': 'Arturo Fuente Hemingway',
   'Arturo Fuente Rosado Sungrown 52 Magnum R 52': 'Arturo Fuente Rosado Sungrown Magnum R',
   'Arturo Fuente Seleccion Dor': "Arturo Fuente Seleccion D'Oro",
-  'Asylum 13 Connecticut': 'Asylum 13',
-  'Asylum 13 Corojo': 'Asylum 13',
   'Asylum 13 Medulla Maduro': 'Asylum 13 Medulla',
   'Asylum 13 Oblongata Maduro': 'Asylum 13 Oblongata',
   'Asylum 867 Zero Robusto': 'Asylum 867 Zero',
@@ -1520,7 +1559,6 @@ const LINE_OVERRIDES = {
   'Build Your Own 10-Cigar Dime Pack: pick 10 different singles only $45': '',
   'Bush League All-Stars Samplers': '',
   'Cain Daytona Box-Pressed': 'Cain Daytona',
-  'Cain Nub Box-Pressed': 'Cain Nub',
   'Cain Nub Habano by Oliva': 'Cain Nub Habano',
   'Cain Nub Maduro by Oliva': 'Cain Nub Maduro',
   'Caldwell 22 Minutes to Midnight Connecticut': 'Caldwell 22 Minutes to Midnight',
@@ -1645,10 +1683,6 @@ const LINE_OVERRIDES = {
   'JFR Lunatic Loco Maduro': 'JFR Lunatic Loco',
   'JFR Lunatic Maduro': 'JFR Lunatic',
   'Kristoff Kristania Maduro': 'Kristoff Kristania',
-  'Kristoff Ligero Criollo': 'Kristoff Ligero',
-  'Kristoff Ligero Maduro': 'Kristoff Ligero',
-  'Kristoff Original Criollo': 'Kristoff Original',
-  'Kristoff Original Maduro': 'Kristoff Original',
   'Kristoff Premium Selection Maduro': 'Kristoff Premium Selection',
   'Kristoff Premium Selection Natural': 'Kristoff Premium Selection',
   'Kristoff Signature Series PCA': 'Kristoff Signature Series',
@@ -1661,7 +1695,8 @@ const LINE_OVERRIDES = {
   'La Flor Dominicana Oro Natural': 'La Flor Dominicana Oro',
   'La Flor Dominicana Reserve Especial Maduro': 'La Flor Dominicana Reserve Especial',
   'La Flor Dominicana Suave (Old Packaging)': 'La Flor Dominicana Suave',
-  'La Flor Dominicana Tins': 'La Flor Dominicana El Carajon',
+  'La Flor Dominicana Tins': 'La Flor Dominicana El Carajos',
+  'La Flor Dominicana El Carajon': 'La Flor Dominicana El Carajos',
   'La Gloria Cubana Serie R Black Maduro': 'La Gloria Cubana Serie R Black',
   'La Gloria Cubana Serie R Esteli Maduro': 'La Gloria Cubana Serie R Esteli',
   'La Gloria Cubana Serie R Maduro': 'La Gloria Cubana Serie R',
@@ -1699,7 +1734,7 @@ const LINE_OVERRIDES = {
   'Nub Nuance Triple Roast (Café Espresso)': 'Nub Nuance Triple Roast',
   'Nub Tubos': '',
   'Oakley Sunglasses': '',
-  'Oliva 2nds Habano 2HAB': 'Oliva 2nds',
+  'Oliva 2nds Habano 2HAB': 'Oliva 2nds Habano',
   'Oliva Serie G Maduro': 'Oliva Serie G',
   'Oliva Serie O Maduro': 'Oliva Serie O',
   'Oliva Serie V Maduro': 'Oliva Serie V',
@@ -1920,17 +1955,22 @@ function perStickPrice(packPrice, packSize) {
 }
 
 // The cart line that corresponds to a probe, matched on the normalised SKU so
-// a pack line is found even when the cart echoes a different name.
+// a pack line is found even when the cart echoes a different name. A product
+// id identifies the product, not the pack, so it is only a fallback when the
+// candidate line carries no SKU to compare.
 function findCartLine(cart, sku, productId) {
   const items = cart && cart.lineItems && cart.lineItems.physicalItems;
   if (!Array.isArray(items)) return null;
-  const wanted = String(sku == null ? '' : sku).replace(/^_+/, '');
+  const wanted = normalizeSku(sku);
   if (wanted) {
-    const bySku = items.find(item => String(item.sku || '').replace(/^_+/, '') === wanted);
+    const bySku = items.find(item => normalizeSku(item.sku) === wanted);
     if (bySku) return bySku;
   }
   if (productId != null) {
-    return items.find(item => String(item.productId) === String(productId)) || null;
+    const byId = items.filter(item => String(item.productId) === String(productId));
+    if (!wanted) return byId.length === 1 ? byId[0] : null;
+    const withoutSku = byId.filter(item => !normalizeSku(item.sku));
+    return withoutSku.length === 1 ? withoutSku[0] : null;
   }
   return null;
 }
@@ -1993,7 +2033,9 @@ function createEnrichmentIndex() {
   let expected = 0;
 
   // Accepts either a raw SearchSpring hit or an already-normalised product, so
-  // a cached index round-trips without being parsed twice.
+  // a cached index round-trips without being parsed twice. Returns whether a new
+  // unique product was inserted: a repeated page must not look like progress,
+  // or a short catalogue reports itself complete.
   function addHit(hit) {
     const product =
       hit &&
@@ -2004,6 +2046,7 @@ function createEnrichmentIndex() {
         ? hit
         : parseSearchSpringHit(hit);
     if (!product || !product.productId) return false;
+    const isNew = !productsById.has(product.productId);
     productsById.set(product.productId, product);
     const parentSku = normalizeSku(product.sku);
     if (parentSku) productsBySku.set(parentSku, product);
@@ -2031,38 +2074,61 @@ function createEnrichmentIndex() {
         candidates.push({ productId: product.productId, name: product.name });
       }
     }
-    return true;
+    return isNew;
   }
 
   // A product row on any layout, resolved to a brand. `by` states what the
   // lookup used, so the panel can distinguish "site told us" from "index says".
+  // `productId` is the parent the SKU belongs to, so a caller holding a pack SKU
+  // can ask this index for that parent's variants.
   function resolve(row) {
-    if (!row) return { brand: null, sku: null, source: 'none' };
+    if (!row) return { brand: null, sku: null, productId: null, source: 'none' };
 
     if (row.brand) {
-      return { brand: row.brand, sku: row.sku || null, source: 'dom' };
+      return {
+        brand: row.brand,
+        sku: row.sku || null,
+        productId: row.productId == null ? null : String(row.productId),
+        source: 'dom',
+      };
     }
 
     const rawSku = normalizeSku(row.sku);
     if (rawSku) {
       const variant = variantsBySku.get(rawSku);
-      if (variant) return { brand: variant.brand, sku: rawSku, source: 'variant' };
+      if (variant) {
+        return {
+          brand: variant.brand,
+          sku: rawSku,
+          productId: variant.productId,
+          source: 'variant',
+        };
+      }
       const product = productsBySku.get(rawSku);
-      if (product) return { brand: product.brand, sku: rawSku, source: 'product' };
+      if (product) {
+        return {
+          brand: product.brand,
+          sku: rawSku,
+          productId: product.productId,
+          source: 'product',
+        };
+      }
       unresolved.add('sku:' + rawSku);
-      return { brand: null, sku: rawSku, source: 'unresolved' };
+      return { brand: null, sku: rawSku, productId: null, source: 'unresolved' };
     }
 
     const id = row.productId == null ? '' : String(row.productId);
     if (id) {
       const product = productsById.get(id);
-      if (product) return { brand: product.brand, sku: product.sku || null, source: 'uid' };
+      if (product) {
+        return { brand: product.brand, sku: product.sku || null, productId: id, source: 'uid' };
+      }
       unresolved.add('id:' + id);
-      return { brand: null, sku: null, source: 'unresolved' };
+      return { brand: null, sku: null, productId: null, source: 'unresolved' };
     }
 
     unresolved.add('row:unknown');
-    return { brand: null, sku: null, source: 'unresolved' };
+    return { brand: null, sku: null, productId: null, source: 'unresolved' };
   }
 
   // The pack-level option list for a parent product, used when a category card
@@ -2147,6 +2213,49 @@ function createEnrichmentIndex() {
   };
 }
 
+// The cache shape for one catalogue product.
+//
+// The parsed hit is ~4 KB and the catalogue is 2,537 parents, so the full index
+// (~10 MB) cannot be written to sessionStorage at all: the write throws and the
+// cache silently never exists. Only the fields resolution and row labelling read
+// are kept, which is a few hundred bytes per product. Variants are positional
+// (`[sku, productId, optionLabel]`) because their field names would otherwise be
+// repeated thousands of times; `expandCompactIndexProduct` restores the object.
+function compactIndexProduct(product) {
+  if (!product || !product.productId) return null;
+  return {
+    productId: String(product.productId),
+    sku: String(product.sku || ''),
+    name: String(product.name || ''),
+    brand: String(product.brand || ''),
+    categories: Array.isArray(product.categories) ? product.categories.slice() : [],
+    variants: (product.variants || []).map(variant => [
+      String(variant.sku || ''),
+      variant.productId == null ? String(product.productId) : String(variant.productId),
+      String(variant.optionLabel || ''),
+    ]),
+  };
+}
+
+// The inverse of compactIndexProduct, so a cache hit feeds addHit the same shape
+// a fresh API hit does. Named variants are accepted too, for a cache written by
+// an older build.
+function expandCompactIndexProduct(compact) {
+  if (!compact || !compact.productId) return null;
+  return {
+    productId: String(compact.productId),
+    sku: String(compact.sku || ''),
+    name: String(compact.name || ''),
+    brand: String(compact.brand || ''),
+    categories: Array.isArray(compact.categories) ? compact.categories.slice() : [],
+    variants: (compact.variants || []).map(variant =>
+      Array.isArray(variant)
+        ? { sku: variant[0], productId: variant[1], optionLabel: variant[2] }
+        : variant
+    ),
+  };
+}
+
 // The catalogue is 2,537 parents at 100 per page. Fetching it is 26 requests, so
 // the loader is explicit about progress and about shortfall: a partial index is
 // usable but must be reported, never presented as complete.
@@ -2205,11 +2314,16 @@ async function loadCatalogue(index, options) {
     if (pageSize === 0) break;
   }
 
-  index.markComplete();
+  // Completeness is unique products, not pages consumed: a repeated or short
+  // page leaves the index incomplete and it must say so rather than mark itself
+  // finished because the loop ran out of pages.
+  const expectedTotal = Number(first.pagination.totalResults);
+  const complete = fetched >= expectedTotal;
+  if (complete) index.markComplete();
   return {
     fetched,
-    expected: Number(first.pagination.totalResults),
-    complete: fetched >= Number(first.pagination.totalResults),
+    expected: expectedTotal,
+    complete,
   };
 }
 
@@ -2266,7 +2380,11 @@ function createDealGridAdapter() {
   return {
     layout: 'deal-grid',
     rows() {
-      return Array.from(document.querySelectorAll('article.card[data-member-price-sku]'));
+      // Recommendation carousels reuse the card shape; they are not rows of the
+      // listing and must not be filtered, sorted or walked as if they were.
+      return Array.from(document.querySelectorAll('article.card[data-member-price-sku]')).filter(
+        card => !recommendationWrapperFor(card)
+      );
     },
     parse(card) {
       return parseDealCard(card);
@@ -2338,12 +2456,32 @@ function createCategoryAdapter() {
 // Detection is by selector, never by URL: CigarPage serves deal pages from
 // extensionless paths and category pages from several nested shapes.
 
+// Recommendation carousels render the same deal card shape but are not listings.
+// Treating one as a deal grid made a 404 or cart page a pager target and could
+// walk `?page=N` against a page that has no pages.
+const DEAL_GRID_NON_LISTING =
+  '.ss__carousel, .ss__recommendation, [class*="carousel"], [class*="recommend"]';
+
+function recommendationWrapperFor(node) {
+  return node && node.closest ? node.closest(DEAL_GRID_NON_LISTING) : null;
+}
+
+// The first card that belongs to a real deal listing, never a carousel.
+function dealGridCard(doc) {
+  const d = doc || document;
+  for (const card of d.querySelectorAll('article.card[data-member-price-sku]')) {
+    if (recommendationWrapperFor(card)) continue;
+    return card;
+  }
+  return null;
+}
+
 // Exactly one adapter matches a page, or none. Deal layouts are tested first
 // because a deal-grid card also satisfies the category card's selector shape.
 function detectPage(doc) {
   const d = doc || document;
   if (d.querySelector('#grouped-list tr.deals-card')) return createDealListAdapter();
-  if (d.querySelector('article.card[data-member-price-sku]')) return createDealGridAdapter();
+  if (dealGridCard(d)) return createDealGridAdapter();
   if (categoryListingRoot(d)) return createCategoryAdapter();
   return null;
 }
@@ -2363,43 +2501,86 @@ function hidePendingRow(row) {
   if (unit && unit.classList) unit.classList.add(PENDING_HIDE);
 }
 
+// Only rows the active adapter reports belong to the listing. Recommendation
+// carousels and other `article.card` widgets match the same tag shape; hiding
+// them with the pending class left them invisible forever, because the filter
+// pass only ever clears rows the adapter owns.
+function scopedListingRows(adapter, candidates) {
+  if (!candidates.length) return [];
+  const listed = new Set(adapter.rows());
+  return candidates.filter(row => listed.has(row));
+}
+
 function observeNewRows(adapter, isTracked, onNewRows) {
   let scheduled = null;
-  const schedule = () => {
+  let pendingForce = false;
+  const schedule = force => {
+    pendingForce = pendingForce || force;
     if (scheduled !== null) return;
     scheduled = setTimeout(() => {
       scheduled = null;
       const fresh = adapter.rows().filter(row => !isTracked(row));
-      if (!fresh.length) return;
+      const force = pendingForce;
+      pendingForce = false;
+      if (!fresh.length && !force) return;
       // Hand the rows over while still hidden; the caller's filter pass decides
       // which of them should actually show.
       onNewRows(fresh);
     }, 120);
   };
 
+  const listedRowFor = node => {
+    const element = node && node.nodeType === 1 ? node : node && node.parentElement;
+    const row = element && element.closest ? element.closest('tr.deals-card, article.card') : null;
+    return row && adapter.rows().indexOf(row) !== -1 ? row : null;
+  };
+
   const observer = new MutationObserver(mutations => {
+    const candidates = [];
+    let titleChanged = false;
     for (const mutation of mutations) {
+      if (mutation.type === 'characterData') {
+        const target = mutation.target && mutation.target.parentElement;
+        if (
+          target &&
+          target.closest &&
+          target.closest('.product-name, .card-title') &&
+          listedRowFor(target)
+        ) {
+          titleChanged = true;
+        }
+      } else if (
+        mutation.type === 'childList' &&
+        mutation.target &&
+        mutation.target.closest &&
+        mutation.target.closest('.product-name, .card-title') &&
+        listedRowFor(mutation.target)
+      ) {
+        titleChanged = true;
+      }
       for (const node of mutation.addedNodes) {
         if (node.nodeType !== 1) continue;
-        const matchesRow = node.matches ? node.matches('tr.deals-card, article.card') : false;
-        const wrapsRow = node.querySelector
-          ? !!node.querySelector('tr.deals-card, article.card')
-          : false;
-        if (!matchesRow && !wrapsRow) continue;
-        // Hide on arrival, then let the debounced pass register and filter.
-        for (const row of node.querySelectorAll
-          ? node.querySelectorAll('tr.deals-card, article.card')
-          : []) {
-          hidePendingRow(row);
+        if (node.matches && node.matches('tr.deals-card, article.card')) candidates.push(node);
+        if (node.querySelectorAll) {
+          for (const row of node.querySelectorAll('tr.deals-card, article.card')) {
+            candidates.push(row);
+          }
         }
-        if (matchesRow) hidePendingRow(node);
-        schedule();
-        return;
       }
     }
+    const rows = scopedListingRows(adapter, candidates);
+    const freshRows = rows.filter(row => !isTracked(row));
+    if (!freshRows.length && !titleChanged) return;
+    // Hide on arrival, then let the debounced pass register and filter.
+    for (const row of freshRows) hidePendingRow(row);
+    schedule(!freshRows.length && titleChanged);
   });
 
-  observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  observer.observe(document.body || document.documentElement, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
   return {
     disconnect() {
       if (scheduled !== null) {
@@ -2435,6 +2616,10 @@ function observeNewRows(adapter, isTracked, onNewRows) {
 
 // The SearchSpring query the current category page was built from. Reading it
 // from the controller is what makes the filter set exact; guessing a slug is not.
+//
+// `query`, `sorts` and `background` are part of that query too: a search-results
+// page or a sorted listing has no facet filters of its own, so dropping them
+// rebuilt the wrong request (with the guard then treating the page as unscoped).
 function currentSearchParams() {
   try {
     const controller =
@@ -2443,29 +2628,89 @@ function currentSearchParams() {
       window.searchspring.controller.search;
     const params = controller && controller.params;
     if (!params || !Array.isArray(params.filters)) return null;
-    return params.filters
+    const filters = params.filters
       .filter(filter => filter && filter.field && filter.value != null)
-      .map(filter => ({ field: String(filter.field), value: String(filter.value) }));
+      .map(filter => ({
+        field: String(filter.field),
+        value: filter.value,
+        type: filter.type == null ? '' : String(filter.type),
+        background: filter.background === true,
+      }));
+    const query = params.query != null ? params.query : params.q;
+    // Verified against the site's own urlManager: the controller stores sort in
+    // `sorts`, and an older `sort` token is kept as a fallback.
+    const sorts = Array.isArray(params.sorts)
+      ? params.sorts
+      : params.sort == null
+        ? []
+        : Array.isArray(params.sort)
+          ? params.sort
+          : [params.sort];
+    return {
+      filters,
+      query: query == null ? '' : String(query),
+      sorts,
+    };
   } catch (_) {
     return null;
   }
 }
 
-function searchSpringUrl(filters, page, perPage) {
-  const query = filters
-    .map(
-      filter =>
-        '&filter.' + encodeURIComponent(filter.field) + '=' + encodeURIComponent(filter.value)
-    )
-    .join('');
-  return (
-    'https://h6158n.a.searchspring.io/api/search/search.json?siteId=h6158n' +
-    '&resultsFormat=native&resultsPerPage=' +
-    (perPage || 100) +
-    '&page=' +
-    page +
-    query
-  );
+// One filter as the site's own urlManager writes it:
+//   - a range is two keys: `filter.price.low=5&filter.price.high=20`
+//   - multiple values repeat the key: `filter.brand=Oliva&filter.brand=AJ`
+//   - a background filter (categories, hidden flags) uses `bgfilter.`
+// Each was verified live; the comma/`low-high` forms answer HTTP 400 or the
+// wrong listing.
+function filterWireParams(filter) {
+  const prefix = filter.background ? 'bgfilter.' : 'filter.';
+  const key = prefix + encodeURIComponent(filter.field);
+  const value = filter.value;
+  const params = [];
+
+  if (filter.type === 'range' || (value && typeof value === 'object' && !Array.isArray(value))) {
+    const pick = (object, first, second) =>
+      object[first] != null ? object[first] : object[second];
+    const low = Array.isArray(value) ? value[0] : value ? pick(value, 'low', 'min') : null;
+    const high = Array.isArray(value) ? value[1] : value ? pick(value, 'high', 'max') : null;
+    if (low != null) params.push(key + '.low=' + encodeURIComponent(String(low)));
+    if (high != null) params.push(key + '.high=' + encodeURIComponent(String(high)));
+    return params;
+  }
+
+  const values = Array.isArray(value) ? value : [value];
+  for (const part of values) {
+    if (part == null || part === '') continue;
+    params.push(key + '=' + encodeURIComponent(String(part)));
+  }
+  return params;
+}
+
+function searchSpringUrl(params, page, perPage) {
+  const parts = [
+    'siteId=h6158n',
+    'resultsFormat=native',
+    'resultsPerPage=' + (perPage || 100),
+    'page=' + page,
+  ];
+  if (params.query) parts.push('q=' + encodeURIComponent(params.query));
+
+  // `sort.<field>=<direction>`, from the controller's `sorts` array.
+  for (const sort of params.sorts) {
+    if (!sort) continue;
+    if (typeof sort === 'string') {
+      parts.push('sort=' + encodeURIComponent(sort));
+      continue;
+    }
+    if (sort.field && sort.direction) {
+      parts.push(
+        'sort.' + encodeURIComponent(sort.field) + '=' + encodeURIComponent(sort.direction)
+      );
+    }
+  }
+
+  for (const filter of params.filters) parts.push(...filterWireParams(filter));
+  return 'https://h6158n.a.searchspring.io/api/search/search.json?' + parts.join('&');
 }
 
 // Where new items belong: the parent of an item already on the page.
@@ -2529,7 +2774,11 @@ async function appendDealPage(pageNumber) {
       : 'article.card[data-member-price-sku]';
 
   const container = appendContainerFor();
-  const incoming = doc.querySelectorAll(selector);
+  // The fetched document can carry recommendation cards that use the same shape;
+  // only real listing cards belong in the listing container.
+  const incoming = Array.from(doc.querySelectorAll(selector)).filter(
+    node => !recommendationWrapperFor(node)
+  );
   if (!container) return { added: 0, total: incoming.length };
 
   return { added: appendUniqueRows(container, incoming), total: incoming.length };
@@ -2669,9 +2918,19 @@ function buildCategoryCard(hit, wrapperTemplate) {
 
   const image = card.querySelector('img');
   if (image) {
-    if (hit.imageUrl) image.setAttribute('src', hit.imageUrl);
+    if (hit.imageUrl) {
+      image.setAttribute('src', hit.imageUrl);
+    } else {
+      // The template's image is a different cigar. With no image for this hit,
+      // showing the template's is worse than showing none.
+      image.removeAttribute('src');
+      const figure = card.querySelector('.card-figure');
+      if (figure) figure.style.display = 'none';
+    }
     image.setAttribute('alt', hit.custom_name_alternative || hit.name || '');
     image.setAttribute('title', hit.custom_name_alternative || hit.name || '');
+    // A lazy loader would restore the template's image from these.
+    image.removeAttribute('data-src');
     image.removeAttribute('srcset');
     image.removeAttribute('data-srcset');
   }
@@ -2689,16 +2948,19 @@ function buildCategoryCard(hit, wrapperTemplate) {
 //
 // `startPage` follows the same rule as the deal walk: when the document opened on
 // a later page, the earlier pages are not in the DOM and must be fetched too.
-async function appendCategoryPage(filters, page, wrapperTemplate) {
-  const response = await fetch(searchSpringUrl(filters, page, 100), {
+async function appendCategoryPage(params, page, wrapperTemplate) {
+  const response = await fetch(searchSpringUrl(params, page, 100), {
     credentials: 'omit',
-    headers: { Accept: 'application/json' },
+    // The marker keeps this fetch working after the site's pager is blocked:
+    // a re-render triggers a refill, and without it the block would refuse the
+    // panel's own pagination request and stall the walk forever.
+    headers: { Accept: 'application/json', 'X-CP-Panel': '1' },
     cache: 'no-store',
   });
   if (!response.ok) throw new Error('search page ' + page + ': HTTP ' + response.status);
   const payload = await response.json();
   const results = Array.isArray(payload.results) ? payload.results : [];
-  if (!results.length) return { added: 0, exhausted: true };
+  if (!results.length) return { added: 0, exhausted: true, received: 0 };
 
   // Append into the list that already holds the site's own items, so the new
   // ones join the same grid rather than landing beside it.
@@ -2709,7 +2971,7 @@ async function appendCategoryPage(filters, page, wrapperTemplate) {
 
   const pagination = payload.pagination || {};
   const atEnd = Number(pagination.currentPage) >= Number(pagination.totalPages);
-  return { added, exhausted: atEnd };
+  return { added, exhausted: atEnd, received: results.length };
 }
 
 // Stop the storefront's own scroll-to-load, at the source.
@@ -2723,15 +2985,16 @@ async function appendCategoryPage(filters, page, wrapperTemplate) {
 // tick and can call the controller directly, so each practical layer is closed:
 //
 //   1. the sentinel is removed from layout, so lenient threshold checks never fire
-//   2. the page's scroll and resize listeners are detached wholesale, which is the
-//      only reliable way to stop a handler whose identity we do not know
+//   2. the page's scroll listener is detached wholesale, which is the only
+//      reliable way to stop a handler whose identity we do not know; unrelated
+//      event types are left alone
 //   3. the SearchSpring controller is told the listing is exhausted and its page
 //      setter is pinned to the last page
 //   4. paginated network requests are refused: SearchSpring `search.json` on
 //      category pages and the same-path `?page=N` HTML on deal pages
 //   5. a guard re-runs on every mutation, because the theme rebuilds this markup
 //      when it re-renders results
-const SCROLL_EVENTS = ['scroll', 'wheel', 'touchmove', 'resize'];
+const SCROLL_EVENTS = ['scroll'];
 
 // Paginated fetches come in two shapes. Category listings ask SearchSpring for
 // search.json?page=N; deal pages are server-rendered and ask for the same path
@@ -2800,8 +3063,13 @@ function installNetworkBlock() {
     const originalOpen = window.XMLHttpRequest.prototype.open;
     window.XMLHttpRequest.prototype.open = function (method, url) {
       if (isBlockedPaginationRequest(String(url), String(method))) {
-        // Point at a URL that cannot answer, and record the block.
-        return originalOpen.call(this, method, 'about:blank');
+        // Point at a URL that cannot answer, and record the block. Every other
+        // `open` argument (async, user, password) has to survive: dropping
+        // `async` turns a synchronous caller asynchronous and it reads an empty
+        // response.
+        const args = Array.prototype.slice.call(arguments);
+        args[1] = 'about:blank';
+        return originalOpen.apply(this, args);
       }
       return originalOpen.apply(this, arguments);
     };
@@ -2815,14 +3083,16 @@ function disableSiteInfiniteScroll() {
   guardAgainstRerender();
 }
 
-// Detach every scroll/resize listener the page registered.
+// Detach the scroll listener the page registers.
 //
 // `addEventListener` is wrapped from now on so a listener registered later is
 // dropped too. This is deliberately blunt: the handler's identity is inside a
-// minified bundle, so it cannot be removed by name.
+// minified bundle, so it cannot be removed by name. Only `scroll` is dropped:
+// `resize` and `touchmove` belong to unrelated site features (responsive layout,
+// drawers, lazy loading) and blocking them breaks those without helping paging.
 //
-// The panel's own registrations are exempt, and it never binds these event types
-// anyway; the exemption exists so a future panel feature cannot be broken by this.
+// The panel's own registrations are exempt, and it never binds `scroll` anyway;
+// the exemption exists so a future panel feature cannot be broken by this.
 const CP_LISTENER_FLAG = '__cpListener';
 
 function installScrollBlockers(doc) {
@@ -2917,18 +3187,27 @@ function guardAgainstRerender() {
 // the storefront reads it, including the Add to Cart button and quantity input,
 // so buying a backfilled row cannot add the template's product.
 function feedRowFor(groupEntry) {
-  const template = document.querySelector(
-    '#grouped-list tr.deals-card, article.card[data-member-price-sku]'
-  );
+  // A recommendation carousel can precede the listing in document order, and its
+  // card is not the row shape the listing uses.
+  const template = Array.from(
+    document.querySelectorAll('#grouped-list tr.deals-card, article.card[data-member-price-sku]')
+  ).find(node => !recommendationWrapperFor(node));
   if (!template) return null;
-  const row = template.cloneNode(true);
+  // A grid card is only half the row: the site's own unit is the `li.product`
+  // wrapper, and sorting moves that wrapper. Cloning the card alone appended a
+  // bare article beside the wrappers, where grid styling and sorting miss it.
+  const templateUnit = appendableUnit(template);
+  const unit = templateUnit.cloneNode(true);
+  const row = templateUnit === template ? unit : productNodeIn(unit) || unit;
   // The template carries the panel's verdicts for its own product. A backfilled
   // row is a different cigar, so inheriting them left it marked with the
   // template's line — and a purge of that line then looked like it had missed it.
-  row.removeAttribute('data-cp-line');
-  row.removeAttribute('data-cp-brand');
-  row.removeAttribute('data-cp-hidden');
-  row.classList.remove('cp-row-hidden', 'cp-row-pending');
+  for (const node of unit === row ? [row] : [unit, row]) {
+    node.removeAttribute('data-cp-line');
+    node.removeAttribute('data-cp-brand');
+    node.removeAttribute('data-cp-hidden');
+    node.classList.remove('cp-row-hidden', 'cp-row-pending');
+  }
 
   const productId = String(groupEntry.productId || '');
   const sku = String(groupEntry.sku || '');
@@ -2938,10 +3217,12 @@ function feedRowFor(groupEntry) {
 
   stripTemplateContent(row);
   rewriteRowIdentity(row, { productId, sku, label, price });
-  row.classList.add('cp-row-feed-only');
+  for (const node of unit === row ? [unit] : [unit, row]) node.classList.add('cp-row-feed-only');
 
-  if (!name) row.classList.add('cp-row-unnamed');
-  return row;
+  if (!name) {
+    for (const node of unit === row ? [unit] : [unit, row]) node.classList.add('cp-row-unnamed');
+  }
+  return unit;
 }
 
 // Remove the template product's own facts from a cloned row.
@@ -3104,6 +3385,16 @@ function backfillFromFeed() {
   return added;
 }
 
+// Whether the deal fill may replace the site's pager with the network block.
+//
+// Only a walk that reached the end of the listing and produced rows the site did
+// not already have qualifies. Anything else (failed page, cap, echoed page) left
+// real rows unfetched, so the site's own pager must stay usable as recovery.
+function dealFillCanReplacePager(finish, added, backfilled) {
+  const finished = finish === 'end-of-listing' || finish === 'feed-complete';
+  return finished && (added > 0 || backfilled > 0);
+}
+
 async function loadWholeListing(options) {
   if (!adapter) return { added: 0, skipped: 'no-adapter' };
   const opts = options || {};
@@ -3112,17 +3403,23 @@ async function loadWholeListing(options) {
   // ends on the feed's product count or on an empty page, whichever comes first.
   const maxPages = Number(opts.maxPages) > 0 ? Number(opts.maxPages) : 500;
   let added = 0;
+  let backfilled = 0;
+  let finish = 'cap';
 
   try {
     if (adapter.layout === 'category') {
-      const filters = currentSearchParams();
-      if (!filters) return { added: 0, skipped: 'no-search-params' };
+      const searchParams = currentSearchParams();
+      if (!searchParams) return { added: 0, skipped: 'no-search-params' };
       // A category fill rebuilds the page's query. With only the site's internal
       // flag there is no query to rebuild, and walking the API would append the
-      // entire catalogue to whatever page happened to be open.
-      if (!filters.some(filter => filter.field !== 'ss_exclude_hidden')) {
-        return { added: 0, skipped: 'unscoped-search' };
-      }
+      // entire catalogue to whatever page happened to be open. A text query is a
+      // scope in its own right: it is what a search-results page was built from.
+      const scoped =
+        !!searchParams.query ||
+        searchParams.filters.some(
+          filter => !filter.background && filter.field !== 'ss_exclude_hidden'
+        );
+      if (!scoped) return { added: 0, skipped: 'unscoped-search' };
       const firstCard = adapter.rows()[0];
       if (!firstCard) return { added: 0, skipped: 'no-template' };
       const wrapperTemplate = adapter.wrapperFor ? adapter.wrapperFor(firstCard) : firstCard;
@@ -3130,29 +3427,39 @@ async function loadWholeListing(options) {
       // Start at page 1, not page 2: the API is asked for 100 per page while the
       // site renders 12, so the first API page already contains most of the
       // listing and rows already on screen are skipped as duplicates.
+      let complete = false;
+      let received = 0;
       for (let page = 1; page <= maxPages; page++) {
-        const result = await appendCategoryPage(filters, page, wrapperTemplate);
+        const result = await appendCategoryPage(searchParams, page, wrapperTemplate);
         added += result.added;
-        if (result.exhausted) break;
+        received += result.received || 0;
+        if (result.exhausted) {
+          complete = true;
+          break;
+        }
         if (result.added === 0 && page > 1) break;
       }
-      return { added };
+      return { added, rows: adapter.rows().length, complete, received };
     }
 
-    // Deal pages paginate the same path as HTML. Arm the block before the walk
-    // so the storefront's loader cannot race the fill; the panel's own fetches
-    // carry the marker and still pass.
-    disableSiteInfiniteScroll();
-
     // Deal pages: the server renders every page, so walk the pager.
+    //
+    // The pager block is deliberately not armed here: a failed first page would
+    // leave the site's own pagination dead with nothing to replace it. It is
+    // armed in the finally block only once the walk itself finished and the
+    // panel holds rows (or a backfill) the site does not.
     //
     // Two rules make this correct rather than merely plausible:
     //   - start at page 1 when the document did not open on page 1, because
     //     arriving on `?page=3` means pages 1–2 are absent from the document;
-    //   - keep going past a page that yields nothing new. The page the browser is
-    //     already showing is entirely duplicates by definition, so treating "no
-    //     new rows" as end-of-listing stopped the walk at the current page and
-    //     left everything after it unloaded.
+    //   - keep going past one page that yields nothing new. The page the browser
+    //     is already showing is entirely duplicates by definition, so treating
+    //     the first "no new rows" page as end-of-listing stopped the walk at the
+    //     current page and left everything after it unloaded.
+    //
+    // A second duplicate page in a row is different: the pages after the one in
+    // the document cannot both be that page unless the server is echoing it, and
+    // walking a 500-page cap of identical responses is not a listing fetch.
     //
     // An empty response is the site's real end-of-listing signal. The feed count,
     // when there is one, ends the walk early once every advertised product is in
@@ -3165,7 +3472,7 @@ async function loadWholeListing(options) {
     // below can supply a row a page never rendered, which is legitimate, while a
     // walk that hit a page cap left real pages unfetched, which is not.
     let pagesWalked = 0;
-    let finish = 'cap';
+    let duplicatePages = 0;
     // Rows already in the document when the walk began. A second fill on the same
     // page starts at the total and finishes in one page; that is complete, and the
     // starting count is what makes the report say so rather than look truncated.
@@ -3191,6 +3498,15 @@ async function loadWholeListing(options) {
         finish = 'end-of-listing';
         break;
       }
+      if (result.added === 0) {
+        duplicatePages++;
+        if (duplicatePages >= 2) {
+          finish = 'duplicate-page';
+          break;
+        }
+      } else {
+        duplicatePages = 0;
+      }
       if (expected && adapter.rows().length >= expected) {
         finish = 'feed-complete';
         break;
@@ -3200,7 +3516,7 @@ async function loadWholeListing(options) {
     // The pager is not always complete: a group can list products that none of
     // its pages render. Fill those from the feed so the panel covers the group
     // the sale actually advertises.
-    const backfilled = backfillFromFeed();
+    backfilled = backfillFromFeed();
     if (backfilled) {
       added += backfilled;
       console.log('[CigarPage Filter] fed ' + backfilled + ' row(s) the pages did not render');
@@ -3210,6 +3526,7 @@ async function loadWholeListing(options) {
       added,
       expected,
       startRows,
+      startPage,
       pagesWalked,
       backfilled,
       finish,
@@ -3220,17 +3537,17 @@ async function loadWholeListing(options) {
       complete: finish === 'end-of-listing' || finish === 'feed-complete',
     };
   } finally {
-    // Whatever the outcome, the listing is now ours to manage: the site must not
-    // keep appending on scroll, because a filter that shortens the page would
-    // trigger it and add products the panel already holds.
+    // The listing is the panel's to manage only when it actually replaced what
+    // the site would have loaded. A page failure (or a cap/echo stop) leaves real
+    // rows unfetched, and taking pagination away then strands them: the site's
+    // own pager is the recovery path.
     //
     // Category pages are the exception: their catalog index is fetched after the
     // listing and uses the same search endpoint, so the block is armed by the
     // caller once indexing is done. Arming it here would leave the index stuck
     // at page 1 and every card unresolved.
-    if ((added > 0 || opts.forceDisable) && adapter.layout !== 'category') {
-      disableSiteInfiniteScroll();
-    }
+    const replaced = opts.forceDisable || dealFillCanReplacePager(finish, added, backfilled);
+    if (replaced && adapter.layout !== 'category') disableSiteInfiniteScroll();
   }
 }
 
@@ -3275,6 +3592,11 @@ async function readCart() {
 async function ensureCartFor(productId, qty) {
   const existing = await readCart();
   if (existing) return { cart: existing, primed: false };
+
+  // A null read can race cart creation. Confirming before priming keeps the
+  // probe from treating a real customer cart as "ours alone" and deleting it.
+  const confirmed = await readCart();
+  if (confirmed) return { cart: confirmed, primed: false };
 
   const response = await fetch(
     '/cart.php?action=add&product_id=' +
@@ -3382,12 +3704,39 @@ function currentDealGroup(groups) {
   return groups.find(group => segments.indexOf(group.groupName) !== -1) || null;
 }
 
+function lineQuantity(line) {
+  const value = Number(line && line.quantity);
+  return Number.isFinite(value) ? value : 1;
+}
+
+function cartLineById(cart, itemId) {
+  if (itemId == null) return null;
+  return cartLines(cart).find(line => String(line.id) === String(itemId)) || null;
+}
+
+// One probe at a time. Two menu clicks otherwise interleave an add, an adjust
+// and a remove in the same cart; the deal service can then price the wrong
+// tuple, and one probe can remove the line the other is reading.
+let cartProbeChain = Promise.resolve();
+
+function probeCartPrice(request) {
+  const run = cartProbeChain.then(
+    () => probeCartPriceUnlocked(request),
+    () => probeCartPriceUnlocked(request)
+  );
+  cartProbeChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 // Measure what the cart actually charges for one pack at one quantity.
 //
 // The cart is snapshotted first and any pre-existing lines are left untouched;
 // the probe adds one line, adjusts, reads it, and removes only its own line.
 // The result is always a measured number or an explicit failure.
-async function probeCartPrice(request) {
+async function probeCartPriceUnlocked(request) {
   const result = {
     ok: false,
     productId: request.productId == null ? null : String(request.productId),
@@ -3417,16 +3766,18 @@ async function probeCartPrice(request) {
   }
   const cartId = cart.id;
   const before = cartLines(cart);
+  const beforeQuantities = new Map();
+  for (const beforeLine of before) {
+    if (beforeLine && beforeLine.id != null) {
+      beforeQuantities.set(String(beforeLine.id), lineQuantity(beforeLine));
+    }
+  }
   // A line for the same product may already be in the customer's cart. It must
   // survive the probe: measuring by merging a second copy and then deleting the
   // merged line would silently remove the customer's own item. A primed cart is
   // ours alone, so its line is removed rather than restored.
   const existingLine = primed ? null : findCartLine(cart, result.sku, result.productId);
-  const restoreQuantity = existingLine
-    ? Number.isFinite(Number(existingLine.quantity))
-      ? Number(existingLine.quantity)
-      : 1
-    : null;
+  const restoreQuantity = existingLine ? lineQuantity(existingLine) : null;
 
   const line = { quantity: result.qty, productId: Number(request.productId) };
   // Variant selection is mandatory for products with options; passing it
@@ -3436,23 +3787,32 @@ async function probeCartPrice(request) {
   }
 
   let added = null;
+  let addAttempted = false;
   try {
     // When the priming add already put this line in the cart, adopting it is
     // both cheaper and more accurate than adding a second copy, which the
-    // storefront merges into the same line and can renumber.
+    // storefront merges into the same line and can renumber. If the add is not
+    // visible yet, wait for it; adding a second copy is what leaked a line.
     if (primed) {
-      const primingLine = findCartLine(cart, result.sku, result.productId);
-      if (primingLine) {
-        added = primingLine;
-        if (Number(primingLine.quantity) !== result.qty) {
-          await updateLine(
-            cartId,
-            primingLine.id,
-            result.qty,
-            primingLine.productId,
-            primingLine.variantId
-          );
-        }
+      let primingLine = findCartLine(cart, result.sku, result.productId);
+      for (let attempt = 0; !primingLine && attempt < 6; attempt++) {
+        await delay(250);
+        cart = await readCart();
+        primingLine = findCartLine(cart, result.sku, result.productId);
+      }
+      if (!primingLine) {
+        result.error = 'prime-line-not-visible';
+        return result;
+      }
+      added = primingLine;
+      if (Number(primingLine.quantity) !== result.qty) {
+        await updateLine(
+          cartId,
+          primingLine.id,
+          result.qty,
+          primingLine.productId,
+          primingLine.variantId
+        );
       }
     } else if (existingLine) {
       added = existingLine;
@@ -3468,15 +3828,21 @@ async function probeCartPrice(request) {
     }
 
     if (!added) {
-      await addLine(cartId, line);
-      cart = await readCart();
+      addAttempted = true;
+      const addedCart = await addLine(cartId, line);
+      cart =
+        addedCart && findCartLine(addedCart, result.sku, result.productId)
+          ? addedCart
+          : await readCart();
       // The storefront updates the cart asynchronously after accepting an add,
       // so poll briefly rather than trusting the first read.
-      let after = cartLines(cart);
-      for (let attempt = 0; attempt < 6 && after.length <= before.length; attempt++) {
+      for (
+        let attempt = 0;
+        attempt < 6 && !findCartLine(cart, result.sku, result.productId);
+        attempt++
+      ) {
         await delay(250);
         cart = await readCart();
-        after = cartLines(cart);
       }
       added = findCartLine(cart, result.sku, result.productId);
     }
@@ -3503,33 +3869,56 @@ async function probeCartPrice(request) {
     result.adjustment = cart.discountAmount;
     result.ok = Number.isFinite(priced.salePrice);
   } finally {
-    // Removing only our own line keeps the cart exactly as found. Failure here
-    // is reported, never silently swallowed: a stuck line would corrupt the
-    // next measurement.
-    if (added) {
-      try {
-        if (restoreQuantity !== null) {
-          // The line was already the customer's. Put its quantity back; never
-          // delete it.
-          const current = await readCart();
-          const currentLine = findCartLine(current, result.sku, result.productId);
-          if (currentLine && Number(currentLine.quantity) !== restoreQuantity) {
+    // Cleanup must run whether or not the probe found its line. A line that
+    // appeared late, or an add that was accepted before a read failed, is still
+    // the probe's line and must not be left in the customer's cart.
+    try {
+      const current = await readCart();
+      const currentLine =
+        (added && cartLineById(current, added.id)) ||
+        findCartLine(current, result.sku, result.productId);
+      if (restoreQuantity !== null) {
+        // The line was already the customer's. Put its quantity back; never
+        // delete it.
+        if (!currentLine) throw new Error('customer line not found');
+        if (Number(currentLine.quantity) !== restoreQuantity) {
+          await updateLine(
+            cartId,
+            currentLine.id,
+            restoreQuantity,
+            currentLine.productId,
+            currentLine.variantId
+          );
+        }
+      } else if (currentLine) {
+        const baseline = beforeQuantities.get(String(currentLine.id));
+        if (baseline !== undefined && !primed) {
+          // The add merged into a line the customer already had. Restore its
+          // quantity instead of deleting the customer's item.
+          if (Number(currentLine.quantity) !== baseline) {
             await updateLine(
               cartId,
               currentLine.id,
-              restoreQuantity,
+              baseline,
               currentLine.productId,
               currentLine.variantId
             );
           }
         } else {
-          await removeLine(cartId, added.id);
+          await removeLine(cartId, currentLine.id);
         }
-      } catch (err) {
-        result.error =
-          result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
-        result.ok = false;
+      } else if (addAttempted && !primed) {
+        throw new Error('probe line not found');
       }
+      // adjustCart reprices the whole cart. Re-run it after our line is gone or
+      // its quantity is back, or the customer's own lines keep the probe tier.
+      if (restoreQuantity !== null || (before.length > 0 && !primed)) {
+        await adjustCart(cartId);
+      }
+    } catch (err) {
+      result.error =
+        result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
+      result.ok = false;
     }
   }
 
@@ -4024,6 +4413,30 @@ state.ignoredBrands = [];
 // A name this version does not know is kept, not dropped: a purge saved for a
 // brand that is not on today's page must still apply when that brand appears
 // later, and the directory is the only source of truth for which labels exist.
+function tableEntry(table, key) {
+  // Own properties only: a purged brand called "constructor" must not pick up
+  // Object.prototype.
+  return table && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
+// A purge saved before a label was folded under its house still has the old
+// label. Follow the same fold chain the resolver uses, then take the house's
+// declared display name; without this the purge can never match brandOf again.
+function foldRenameFor(name) {
+  const sourceKey = brandKey(name);
+  let key = sourceKey;
+  let target = tableEntry(BRAND_FOLD, key);
+  const seen = new Set();
+  while (target) {
+    if (seen.has(key)) break;
+    seen.add(key);
+    key = brandKey(target);
+    target = tableEntry(BRAND_FOLD, key);
+  }
+  if (key === sourceKey) return '';
+  return tableEntry(BRAND_CANONICAL, key) || '';
+}
+
 const renamedBrands = [];
 for (const brand of state.purgedBrands) {
   // A hand-edited or older value may carry stray whitespace; trim before the
@@ -4032,11 +4445,7 @@ for (const brand of state.purgedBrands) {
   if (typeof brand !== 'string') continue;
   const stored = brand.trim();
   if (!stored) continue;
-  // Own properties only: a purged brand called "constructor" must not pick up
-  // Object.prototype.
-  const renamed = Object.prototype.hasOwnProperty.call(BRAND_RENAMES, stored)
-    ? BRAND_RENAMES[stored]
-    : stored;
+  const renamed = tableEntry(BRAND_RENAMES, stored) || foldRenameFor(stored) || stored;
   if (renamedBrands.indexOf(renamed) === -1) renamedBrands.push(renamed);
 }
 state.purgedBrands = renamedBrands;
@@ -4100,6 +4509,27 @@ function saveState() {
 
 // --- row scanning -----------------------------------------------------------
 
+function sortedRowUnit(entry, row) {
+  return entry.hideTarget || entry.row || row || null;
+}
+
+function rememberSortedRow(node) {
+  if (alphabeticalOrder !== null && node) alphabeticalOrder.push(node);
+}
+
+function replaceSortedRow(previous, node) {
+  if (alphabeticalOrder === null || !node) return;
+  const index = alphabeticalOrder.indexOf(previous);
+  if (index === -1) alphabeticalOrder.push(node);
+  else alphabeticalOrder[index] = node;
+}
+
+function forgetSortedRow(node) {
+  if (alphabeticalOrder === null || !node) return;
+  const index = alphabeticalOrder.indexOf(node);
+  if (index !== -1) alphabeticalOrder.splice(index, 1);
+}
+
 function scanRows() {
   if (!adapter) return false;
   const found = adapter.rows();
@@ -4145,39 +4575,56 @@ function scanRows() {
         continue;
       }
       const carried = rowData.get(previous);
+      const carriedUnit = sortedRowUnit(carried, previous);
       rowData.delete(previous);
       const parsed = adapter.parse(row);
-      if (!parsed) continue;
-      rowData.set(
+      if (!parsed) {
+        forgetSortedRow(carriedUnit);
+        continue;
+      }
+      const nextEntry = Object.assign({}, carried, {
+        data: parsed,
+        hideTarget: adapter.hideTargetFor(row),
+        key,
         row,
-        Object.assign({}, carried, {
-          data: parsed,
-          hideTarget: adapter.hideTargetFor(row),
-          key,
-          row,
-        })
-      );
+      });
+      // The old price node is gone. Carrying its cache across would patch a
+      // detached element; the new row has its own price markup.
+      nextEntry.elPrice = null;
+      nextEntry.originalHtml = null;
+      nextEntry.labelNode = null;
+      nextEntry.originalLabel = '';
+      rowData.set(row, nextEntry);
+      replaceSortedRow(carriedUnit, sortedRowUnit(nextEntry, row));
       trackedByKey.set(key, row);
       continue;
     }
     const parsed = adapter.parse(row);
     if (!parsed) continue;
     const wrapper = adapter.wrapperFor ? adapter.wrapperFor(row) : row;
-    rowData.set(row, {
+    const entry = {
       data: parsed,
       hideTarget: adapter.hideTargetFor(row),
       key: key || rowKeyOf(wrapper),
-    });
+    };
+    rowData.set(row, entry);
+    rememberSortedRow(sortedRowUnit(entry, row));
     if (key) trackedByKey.set(key, row);
   }
 
   // Rows the storefront removed (a re-render) must not linger in counts.
   for (const row of Array.from(rowData.keys())) {
     if (found.indexOf(row) !== -1) continue;
+    const entry = rowData.get(row);
+    forgetSortedRow(sortedRowUnit(entry, row));
     rowData.delete(row);
   }
   recomputeRanges();
   saveState();
+  // A scan is the one place every adoption path passes through. Sorting here
+  // keeps a fill or a late storefront append sorted even when its caller only
+  // scans (the observer's normal onNewRows path also refreshes sorting).
+  if (alphabeticalOrder !== null) sortRowsByBrand();
   return rowData.size > 0;
 }
 
@@ -4278,7 +4725,12 @@ function lineOf(entry) {
   const row = entry.data || {};
   const name = row.name ? String(row.name) : '';
   const parent = parentNameOf(entry);
-  const lineName = parent ? lineForParentName(parent) : lineNameFor(name);
+  // Title parsing needs the brand directory's size-word guard. Before the
+  // directory lands, "El Titan de Bronze" would be cut at "Titan" and offer a
+  // purge named "El". Wait for the guard instead of publishing a false line.
+  const canReadTitle =
+    brandIndex && brandIndex.size > 0 && typeof brandIndex.leadingBrandSpan === 'function';
+  const lineName = parent ? lineForParentName(parent) : canReadTitle ? lineNameFor(name) : '';
   entry.lineName = lineName;
   entry.line = lineName ? lineKey(lineName) : '';
   return entry.line;
@@ -4433,16 +4885,24 @@ function applyFilters() {
     // Rows arriving from the site are marked pending by the observer so they
     // never render unfiltered; this pass decides their real state.
     target.classList.remove('cp-row-pending');
+    const wasHidden = target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none';
     // Keep the inline style in step with the class so anything reading
     // style.display (including the copy action) still sees the truth.
     if (hide) {
       target.classList.add(HIDDEN_CLASS);
       target.setAttribute(HIDDEN_ATTR, '1');
       target.style.display = 'none';
-    } else if (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none') {
+    } else if (wasHidden) {
       target.classList.remove(HIDDEN_CLASS);
       target.removeAttribute(HIDDEN_ATTR);
       target.style.display = '';
+    }
+    // A row measured while hidden was patched on whichever price copy the DOM
+    // offered first, often the mobile one. Once the row is visible, move the
+    // patch (or restore it) using the copy actually on screen.
+    if (!hide && (wasHidden || (entry.elPrice && !nodeHasBox(entry.elPrice)))) {
+      resetPriceNode(entry);
+      applyDecodedPrice(entry);
     }
   }
 }
@@ -4454,14 +4914,37 @@ function getCountsFor(tabId, value) {
     const matches = tabId === 'brand' ? brandOf(entry) === value : entry.data[tabId] === value;
     if (!matches) continue;
     total++;
-    if (rowPassesFilters(entry, null)) visible++;
+    // Count how many rows would show if this tab's value were selected. Passing
+    // the tab id keeps the value's own unchecked state from forcing 0/N.
+    if (rowPassesFilters(entry, tabId)) visible++;
   }
   return { visible, total };
 }
 
 // --- sorting ----------------------------------------------------------------
 
-// Sort order: brand, then item name. The comparator itself lives in
+// The name the shopper actually sees. A theme update can replace a row's title
+// after the first scan, so the cached parse is only a fallback.
+function displayNameFor(entry) {
+  const row = entry && (entry.hideTarget || entry.row);
+  if (row && row.querySelector) {
+    const selector =
+      entry.data && entry.data.layout === 'deal-list'
+        ? '.information-data .product-name'
+        : '.card-title';
+    const node = row.querySelector(selector);
+    if (node) {
+      const text = String(node.textContent || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (text) return text;
+    }
+  }
+  return String((entry && entry.data && entry.data.name) || '');
+}
+
+// Sorting is by brand, then item name. The comparator itself lives in
 // src/model/sort.js so it can be tested without a browser.
 function getSortGroups() {
   const groups = new Map();
@@ -4477,7 +4960,7 @@ function getSortGroups() {
     groups.get(parent).push({
       node,
       brand: String(brandOf(entry) || ''),
-      name: String(entry.data.name || ''),
+      name: displayNameFor(entry),
     });
   }
   return groups;
@@ -4541,6 +5024,11 @@ function purgeBrand(brand) {
 function restoreBrand(brand) {
   state.purgedBrands = state.purgedBrands.filter(b => b !== brand);
   state.ignoredBrands = state.ignoredBrands.filter(b => b !== brand);
+  // A brand can be purged while its own checkbox is unchecked. Restoring the
+  // purge must not leave that stale unchecked value hiding the rows forever.
+  if (Array.isArray(state.unchecked.brand)) {
+    state.unchecked.brand = state.unchecked.brand.filter(value => value !== brand);
+  }
   refreshAfterPurge();
 }
 
@@ -4647,6 +5135,18 @@ function measurementQuantity() {
   return FALLBACK_MEASURE_QTY;
 }
 
+// Both probes touch the same cart, so both must wait for the storefront's own
+// listing load: during that window its cart handlers can empty or rewrite the
+// cart between the probe's add and its read.
+async function awaitListingLoad() {
+  if (!listingLoad) return;
+  try {
+    await listingLoad;
+  } catch (_) {
+    /* a failed load must not block a measurement */
+  }
+}
+
 // Cart prices are measured one product at a time, on request. A page with 500
 // rows cannot afford 500 cart writes, and an invented number is worse than an
 // honest "page price".
@@ -4659,11 +5159,7 @@ async function probePriceFor(entry) {
 
   if (listingLoad) {
     setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
-    try {
-      await listingLoad;
-    } catch (_) {
-      /* a failed load must not block a measurement */
-    }
+    await awaitListingLoad();
   }
 
   setProbeStatus(priceProbe, 'loading', 'Measuring cart price…');
@@ -4685,7 +5181,13 @@ async function probePriceFor(entry) {
 
     const key = row.sku || row.productId;
     priceProbe.prices.set(key, result);
-    setProbeStatus(priceProbe, 'ready', '');
+    setProbeStatus(
+      priceProbe,
+      'ready',
+      'Cart price $' +
+        Number(result.unitPrice).toFixed(2) +
+        (result.qty > 1 ? ' ea @ ' + result.qty + '×' : '')
+    );
     applyDecodedPrices();
     return result;
   } catch (err) {
@@ -4722,6 +5224,11 @@ async function probePriceForBrand(brand) {
   // on, and a bigger price gives a finer measurement.
   candidates.sort((a, b) => Number(b.data.price) - Number(a.data.price));
   const sample = candidates[0];
+
+  if (listingLoad) {
+    setProbeStatus(brandPriceProbe, 'loading', 'Waiting for the listing to finish loading…');
+    await awaitListingLoad();
+  }
 
   setProbeStatus(brandPriceProbe, 'loading', 'Measuring ' + brand + ' cart price…');
 
@@ -4783,15 +5290,17 @@ function setProbeStatus(probe, status, message) {
 // row with a real measurement keeps it and everything else keeps the storefront's
 // own price. The original HTML is remembered so the patch can be re-applied
 // without stacking struck-through copies.
-function applyDecodedPrices() {
-  for (const [, entry] of rowData) {
-    const result = measuredPriceFor(entry);
-    if (!result) {
-      restoreRowPrice(entry);
-      continue;
-    }
-    showMeasuredPrice(entry, result);
+function applyDecodedPrice(entry) {
+  const result = measuredPriceFor(entry);
+  if (!result) {
+    restoreRowPrice(entry);
+    return;
   }
+  showMeasuredPrice(entry, result);
+}
+
+function applyDecodedPrices() {
+  for (const [, entry] of rowData) applyDecodedPrice(entry);
 }
 
 // The best price known for a row, or null.
@@ -4845,17 +5354,58 @@ function percentOffFor(pagePrice, unitPrice) {
   return ((page - unit) / page) * 100;
 }
 
-function priceNodeOf(entry) {
-  const row = entry.data;
-  if (row.layout === 'deal-list') {
-    return (
-      entry.elPrice || (entry.elPrice = findPriceNode(entry, '[data-product-price-without-tax]'))
-    );
+function priceSelectorFor(entry) {
+  return entry.data && entry.data.layout === 'deal-list'
+    ? '[data-product-price-without-tax]'
+    : '.price-section--primary, [data-live-amount]';
+}
+
+function nodeHasBox(node) {
+  try {
+    return !!(node && node.getClientRects && node.getClientRects().length > 0);
+  } catch (_) {
+    return false;
   }
-  return (
-    entry.elPrice ||
-    (entry.elPrice = findPriceNode(entry, '.price-section--primary, [data-live-amount]'))
-  );
+}
+
+function entryContainsNode(entry, node) {
+  if (!node) return false;
+  const source = entry.hideTarget || entry.row;
+  if (!source) return !!node.parentNode;
+  if (source === node) return true;
+  if (source.contains) return source.contains(node);
+  return !!node.parentNode;
+}
+
+// Restore the page's own price markup and forget the node. Used when the site
+// replaced the row, or when a hidden mobile copy must give way to the visible
+// desktop copy.
+function resetPriceNode(entry) {
+  const node = entry.elPrice;
+  restorePriceLabel(entry);
+  if (node && entry.originalHtml) {
+    node.innerHTML = entry.originalHtml;
+    node.title = '';
+    node.classList.remove('cp-price-patched');
+  }
+  entry.elPrice = null;
+  entry.originalHtml = null;
+}
+
+function priceNodeOf(entry) {
+  const cached = entry.elPrice;
+  if (cached) {
+    if (!entryContainsNode(entry, cached)) {
+      resetPriceNode(entry);
+    } else if (!nodeHasBox(cached)) {
+      // A hidden row's first price node is often the off-screen mobile copy.
+      // Re-resolve as soon as a visible copy exists so the patch lands on it.
+      const replacement = findPriceNode(entry, priceSelectorFor(entry));
+      if (replacement && replacement !== cached && nodeHasBox(replacement)) resetPriceNode(entry);
+    }
+  }
+  if (!entry.elPrice) entry.elPrice = findPriceNode(entry, priceSelectorFor(entry));
+  return entry.elPrice || null;
 }
 
 function findPriceNode(entry, selector) {
@@ -4879,7 +5429,14 @@ function showMeasuredPrice(entry, result) {
   if (entry.originalHtml) node.innerHTML = entry.originalHtml;
   else entry.originalHtml = node.innerHTML;
   // The row's own label ("Special Price:", "Member Price:") sits beside the price.
-  // A measured price is a cart price, so that label becomes "Cart".
+  // A measured price is a cart price, so that label becomes "Cart". A label that
+  // is detached or off-screen is not the one the user sees.
+  if (
+    entry.labelNode &&
+    (!entryContainsNode(entry, entry.labelNode) || !nodeHasBox(entry.labelNode))
+  ) {
+    restorePriceLabel(entry);
+  }
   if (!entry.labelNode) {
     entry.originalLabel = rewritePriceLabel(entry, 'Cart');
   }
@@ -4950,13 +5507,7 @@ function restorePriceLabel(entry) {
 }
 
 function restoreRowPrice(entry) {
-  const node = priceNodeOf(entry);
-  restorePriceLabel(entry);
-  if (!node || !entry.originalHtml) return;
-  node.innerHTML = entry.originalHtml;
-  node.title = '';
-  node.classList.remove('cp-price-patched');
-  entry.originalHtml = null;
+  resetPriceNode(entry);
 }
 
 function escapeHtml(value) {
@@ -5099,6 +5650,16 @@ function buildTabBar() {
   return tabBar;
 }
 
+// Category cards publish no description, and the parser never gives them one, so
+// the action would only rewrite its own tooltip. A deal page can hydrate details
+// later, so it stays enabled even while no current row has one.
+function detailsAvailability() {
+  if (adapter && adapter.layout === 'category') {
+    return { available: false, reason: 'Category listings have no product descriptions' };
+  }
+  return { available: true, reason: '' };
+}
+
 function buildActions() {
   const actions = document.createElement('div');
   actions.className = 'cp-actions';
@@ -5123,6 +5684,12 @@ function buildActions() {
   expandBtn.id = 'cp-details-btn';
   expandBtn.textContent = 'Details';
   expandBtn.title = 'Expand blend info for all products (click again to collapse)';
+  const details = detailsAvailability();
+  if (!details.available) {
+    expandBtn.disabled = true;
+    expandBtn.classList.add('cp-unavailable');
+    expandBtn.title = details.reason;
+  }
   expandBtn.addEventListener('click', showAllDetails);
 
   const soldOutBtn = document.createElement('button');
@@ -5666,20 +6233,38 @@ function updatePanelPreviewUi() {
   }
 }
 
-function copyVisibleList() {
-  const lines = [];
+function compareDocumentOrder(left, right) {
+  if (!left || !right || left === right || !left.compareDocumentPosition) return 0;
+  const relation = left.compareDocumentPosition(right);
+  if (relation & 4) return -1; // right follows left
+  if (relation & 2) return 1; // left follows right
+  return 0;
+}
+
+function visibleListLines() {
+  const rows = [];
   for (const [, entry] of rowData) {
     const target = entry.hideTarget || entry.row;
     if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none'))
       continue;
-    const name = entry.data.name;
+    const name = displayNameFor(entry) || entry.data.sku || entry.data.productId;
     if (!name) continue;
+    rows.push({ entry, name: String(name), node: target });
+  }
+  // The copy is what the page shows. Map insertion order diverges from the DOM
+  // after Alphabetize and after re-rendered rows are re-adopted at the end.
+  rows.sort((left, right) => compareDocumentOrder(left.node, right.node));
+  return rows.map(({ entry, name }) => {
     const size =
       Number.isFinite(entry.data.sizeLength) && Number.isFinite(entry.data.sizeGauge)
         ? entry.data.sizeLength + ' x ' + entry.data.sizeGauge
         : '';
-    lines.push(name + '\t' + size);
-  }
+    return name + '\t' + size;
+  });
+}
+
+function copyVisibleList() {
+  const lines = visibleListLines();
   if (lines.length) copyTextToClipboard(lines.join('\n'));
 }
 
@@ -5765,6 +6350,7 @@ function adjustFontSize(factor) {
 // --- details ----------------------------------------------------------------
 
 function showAllDetails() {
+  if (!detailsAvailability().available) return;
   const btn = panel ? panel.querySelector('#cp-details-btn') : null;
   if (detailsExpanded) {
     removeInjectedDetails();
@@ -6275,7 +6861,12 @@ async function loadEnrichmentIndex() {
 
   const cached = readIndexCache();
   if (cached) {
-    for (const hit of cached) enrichment.addHit(hit);
+    const cachedHits = cached.map(expandCompactIndexProduct).filter(Boolean);
+    for (const hit of cachedHits) enrichment.addHit(hit);
+    // The cache states how much it holds. Without this the index reports an
+    // expected count of 0, so a complete cache reads as a shortfall everywhere
+    // that compares size to expected.
+    enrichment.markStarted(cachedHits.length);
     enrichment.markComplete();
     refreshResolvedBrands();
     return enrichment;
@@ -6294,7 +6885,12 @@ async function loadEnrichmentIndex() {
           status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
         }
       },
-      onHit: hit => hits.push(hit),
+      onHit: hit => {
+        // Only the compact shape goes to the cache: the parsed hit is ~4 KB and
+        // the catalogue does not fit in sessionStorage at that size.
+        const cachedHit = compactIndexProduct(hit);
+        if (cachedHit) hits.push(cachedHit);
+      },
     });
     if (summary.complete) writeIndexCache(hits);
     else
@@ -6339,11 +6935,16 @@ function onNewRows() {
   updateBadgeText();
   applyDecodedPrices();
   if (detailsExpanded) injectAllDetails();
+  maybeRefillListing();
 }
 
 function waitForRows(maxAttempts, interval, callback) {
   let attempts = 0;
   const check = () => {
+    // Detection is retried with the rows. A deal page whose grid hydrates after
+    // this script runs has no adapter yet, and nothing else ever assigns one, so
+    // waiting without re-detecting could only ever time out.
+    if (!adapter) adapter = detectPage();
     if (adapter && adapter.rows().length > 0) {
       callback(true);
     } else if (attempts < maxAttempts) {
@@ -6363,8 +6964,8 @@ function bootstrapPanel() {
   applyFilters();
   updateAllCheckboxCounts();
   updateBadgeText();
-  // `resize` is a blocked type once the site's scroll loader is disabled, so the
-  // panel marks its own registration as exempt.
+  // The panel marks its own registration as exempt so a future blocked event type
+  // cannot silently break it.
   window.addEventListener('resize', () => refreshSorting(), { __cpListener: true });
 }
 
@@ -6374,8 +6975,7 @@ function bootstrapPanel() {
 // the user could see. Each layout now has a fetch path, so the viewport never
 // moves and the panel keeps working while pages arrive.
 async function autoLoadAll() {
-  if (!adapter) return;
-  const before = rowData.size;
+  if (!adapter) return null;
 
   let summary;
   try {
@@ -6385,7 +6985,7 @@ async function autoLoadAll() {
     summary = await loadWholeListing({});
   } catch (err) {
     console.log('[CigarPage Filter] listing load failed:', err && err.message ? err.message : err);
-    return;
+    return null;
   }
 
   // Published for the e2e suite: a completeness test needs to know how the walk
@@ -6402,11 +7002,11 @@ async function autoLoadAll() {
 
   if (!summary.added) {
     if (summary.skipped) console.log('[CigarPage Filter] listing load skipped:', summary.skipped);
-    return;
+    return summary;
   }
 
   scanRows();
-  if (!panel) return;
+  if (!panel) return summary;
   refreshSorting();
   renderAllTabs();
   applyFilters();
@@ -6417,21 +7017,61 @@ async function autoLoadAll() {
   if (expected != null && rowData.size < expected) {
     console.log('[CigarPage Filter] partial listing:', rowData.size + '/' + expected + ' rows');
   }
-  void before;
+  return summary;
 }
 
-async function init() {
-  injectStyles();
+// A theme re-render replaces the listing container, which removes every row the
+// panel appended. The fill is otherwise one-shot, leaving one page of a long
+// listing with no way to get the rest. Re-run only when a completed fill's rows
+// are missing, and never while a fill is already running.
+//
+// The one-row tolerance matters: a price/stock re-render that replaces a single
+// row must not trigger a full re-walk.
+function shouldRefillListing(currentRows, report, isBusy) {
+  if (isBusy || !report || report.skipped) return false;
+  if (!Number.isFinite(report.rows) || report.rows <= 0) return false;
+  if (report.complete !== true) return false;
+  return currentRows + 1 < report.rows;
+}
 
-  adapter = detectPage();
-  if (!adapter) {
-    // Not terminal: a deal page whose rows hydrate late is picked up below.
-    waitForRows(40, 250, found => {
-      if (!found) console.log('[CigarPage Filter] No product rows on this page.');
-    });
-    return;
+let refillTimer = null;
+
+function maybeRefillListing() {
+  if (refillTimer !== null || !adapter) return;
+  if (!shouldRefillListing(adapter.rows().length, lastListingFill, listingLoad !== null)) return;
+  // Let the theme finish its own render before paying for a walk.
+  refillTimer = setTimeout(() => {
+    refillTimer = null;
+    if (!adapter || listingLoad) return;
+    if (!shouldRefillListing(adapter.rows().length, lastListingFill, false)) return;
+    refillListing();
+  }, 750);
+}
+
+async function refillListing() {
+  if (listingLoad) return;
+  listingLoad = autoLoadAll();
+  try {
+    await listingLoad;
+  } finally {
+    listingLoad = null;
   }
+}
 
+// Whether the fill may replace the site's own pager with the network block.
+//
+// A skipped fill means the panel never fetched the listing: arming the block then
+// strands the page at whatever it already rendered, with no way to load the rest.
+// A failed fill returns null from autoLoadAll for the same reason.
+function shouldDisableSitePaging(summary, layout) {
+  if (layout !== 'category' || !summary || summary.skipped) return false;
+  // The API must have answered this page's query with rows: a zero-row "success"
+  // is the signature of a mismatched query, and arming there would strand the
+  // listing at whatever the storefront already rendered.
+  return summary.complete === true && Number(summary.received) > 0;
+}
+
+async function startSession() {
   brandIndex = createBrandIndex([]);
   scanRows();
 
@@ -6487,9 +7127,10 @@ async function init() {
 
   // Fill the listing. On a category page this runs before enrichment, because
   // the index is only consulted for rows that actually exist.
+  let fillSummary = null;
   listingLoad = autoLoadAll();
   try {
-    await listingLoad;
+    fillSummary = await listingLoad;
   } finally {
     listingLoad = null;
   }
@@ -6497,8 +7138,9 @@ async function init() {
   if (adapter.layout === 'category') {
     await loadEnrichmentIndex();
     // The index uses the same paginated search endpoint as the site's loader, so
-    // the scroll-load block is armed only after it has finished.
-    disableSiteInfiniteScroll();
+    // the scroll-load block is armed only after it has finished — and only when
+    // the fill itself actually ran.
+    if (shouldDisableSitePaging(fillSummary, adapter.layout)) disableSiteInfiniteScroll();
   }
   if (panel) {
     // A SKU purged in an earlier version has no stored display name. Now that the
@@ -6510,6 +7152,32 @@ async function init() {
     updateBadgeText();
     applyDecodedPrices();
   }
+}
+
+let sessionStarted = false;
+
+async function init() {
+  if (sessionStarted) return;
+  sessionStarted = true;
+  injectStyles();
+
+  adapter = detectPage();
+  if (!adapter) {
+    // Not terminal: a deal page whose rows hydrate late is picked up by the
+    // retry, which re-detects before giving up.
+    waitForRows(40, 250, found => {
+      if (!found) {
+        console.log('[CigarPage Filter] No product rows on this page.');
+        return;
+      }
+      startSession().catch(err =>
+        console.log('[CigarPage Filter] startup failed:', err && err.message ? err.message : err)
+      );
+    });
+    return;
+  }
+
+  await startSession();
 }
 
 // @noframes covers compliant managers; guard the rest so the panel and the
