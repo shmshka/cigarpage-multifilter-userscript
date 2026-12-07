@@ -67,6 +67,16 @@ test('a box-pressed shape is not packaging', () => {
   assert.strictEqual(m.derivePackFromName('Cain Daytona Box-Pressed (Box/10)'), 'Box of 10');
 });
 
+test('range filters distinguish package price from price per stick', () => {
+  const ids = m.RANGE_CONFIG.map(config => config.id);
+  assert.deepStrictEqual(ids, ['price', 'pricePerStick', 'gauge', 'length']);
+  assert.strictEqual(m.RANGE_CONFIG[0].label, 'Price per Package');
+  assert.strictEqual(m.RANGE_CONFIG[1].label, 'Price per Stick');
+  assert.strictEqual(m.packCountFromPack('Box of 20'), 20);
+  assert.strictEqual(m.packCountFromPack('5 Cigars'), 5);
+  assert.strictEqual(m.packCountFromPack(''), null);
+});
+
 test('parseStrength keeps the range and ranks to the stronger end', () => {
   assert.deepStrictEqual(m.parseStrength({ getAttribute: () => 'medium', className: '' }), {
     strength: 'Medium',

@@ -81,6 +81,24 @@ async function addLine(cartId, line) {
   return body;
 }
 
+// One request for every line the bulk probe needs. The storefront accepts a
+// lineItems array, so a page's worth of measurements costs one write instead of
+// one per row.
+async function addLines(cartId, lines) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items', {
+    method: 'POST',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lineItems: lines }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    throw new Error(detail);
+  }
+  return body;
+}
+
 async function removeLine(cartId, itemId) {
   const response = await fetch(
     CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId),
@@ -165,16 +183,17 @@ function cartLineById(cart, itemId) {
 // tuple, and one probe can remove the line the other is reading.
 let cartProbeChain = Promise.resolve();
 
-function probeCartPrice(request) {
-  const run = cartProbeChain.then(
-    () => probeCartPriceUnlocked(request),
-    () => probeCartPriceUnlocked(request)
-  );
-  cartProbeChain = run.then(
+function serializedCartRun(run) {
+  const queued = cartProbeChain.then(run, run);
+  cartProbeChain = queued.then(
     () => undefined,
     () => undefined
   );
-  return run;
+  return queued;
+}
+
+function probeCartPrice(request) {
+  return serializedCartRun(() => probeCartPriceUnlocked(request));
 }
 
 // Measure what the cart actually charges for one pack at one quantity.
@@ -366,6 +385,386 @@ async function probeCartPriceUnlocked(request) {
         result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
       result.ok = false;
     }
+  }
+
+  return result;
+}
+
+// --- bulk probe -------------------------------------------------------------
+
+// One visit to the cart for a whole page of rows. Every requested line is added
+// at quantity 1, adjusted once, and read from the real cart; cleanup then puts
+// the customer's cart back, deleting only lines the probe created.
+//
+// A row that cannot be added is reported and skipped, not fatal: the accepted
+// lines are still measured, and every accepted line is still removed or
+// restored.
+
+function probeItemKey(item) {
+  return normalizeSku(item && item.sku) || String((item && item.productId) || '');
+}
+
+function probeItemError(item, message) {
+  return {
+    sku: (item && item.sku) || '',
+    productId: item && item.productId != null ? String(item.productId) : null,
+    error: message,
+  };
+}
+
+// Rows can repeat on a listing, and two rows with the same normalised SKU are
+// the same cart line. Measuring it twice would merge the quantity or delete a
+// line another row still needs, so the batch keeps one entry per key.
+function normalizeProbeItems(items) {
+  const unique = [];
+  const errors = [];
+  const seen = new Set();
+  let requested = 0;
+
+  for (const raw of Array.isArray(items) ? items : []) {
+    if (!raw) continue;
+    const key = probeItemKey(raw);
+    if (!key) {
+      requested++;
+      errors.push(probeItemError(raw, 'missing-product-id'));
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    requested++;
+
+    const productId = Number(raw.productId);
+    if (!Number.isFinite(productId) || productId <= 0) {
+      errors.push(probeItemError(raw, 'missing-product-id'));
+      continue;
+    }
+    unique.push({
+      key,
+      sku: raw.sku || '',
+      productId: raw.productId,
+      optionSelections: Array.isArray(raw.optionSelections) ? raw.optionSelections : null,
+    });
+  }
+
+  return { requested, unique, errors };
+}
+
+function bulkLineFor(item) {
+  const line = { quantity: 1, productId: Number(item.productId) };
+  // Variant selection is mandatory for products with options.
+  if (item.optionSelections && item.optionSelections.length) {
+    line.optionSelections = item.optionSelections;
+  }
+  return line;
+}
+
+// The priming add can be refused for one row, so try the candidates until a
+// cart exists. The item that primed it is returned: that line is the probe's,
+// not the customer's, even though it is already in the cart.
+async function ensureBulkCart(items) {
+  let lastError = null;
+  for (const item of items) {
+    try {
+      const ensured = await ensureCartFor(item.productId, 1);
+      return { cart: ensured.cart, primed: ensured.primed, primeItem: item };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('no cart candidate');
+}
+
+// The storefront updates the cart asynchronously after accepting an add. Wait
+// for every accepted line once, rather than once per row.
+async function waitForProbeLines(records, cart) {
+  const missing = () =>
+    records.some(
+      record => !record.failed && !findCartLine(cart, record.item.sku, record.item.productId)
+    );
+  for (let attempt = 0; attempt < 6 && missing(); attempt++) {
+    await delay(250);
+    const next = await readCart();
+    if (next) cart = next;
+  }
+  for (const record of records) {
+    const line = findCartLine(cart, record.item.sku, record.item.productId);
+    if (line) record.lineId = line.id;
+  }
+  return cart;
+}
+
+async function runBulkProbe(normalized, state, result) {
+  if (!normalized.unique.length) return;
+
+  const ensured = await ensureBulkCart(normalized.unique);
+  const cart = ensured.cart;
+  if (!cart || !cart.id) throw new Error('cart read produced no id');
+
+  state.cartId = cart.id;
+  state.primed = !!ensured.primed;
+  state.before = cartLines(cart);
+  state.beforeQuantities = new Map();
+  for (const beforeLine of state.before) {
+    if (beforeLine && beforeLine.id != null) {
+      state.beforeQuantities.set(String(beforeLine.id), lineQuantity(beforeLine));
+    }
+  }
+
+  state.records = normalized.unique.map(item => ({
+    item,
+    lineId: null,
+    customerQuantity: null,
+    addAttempted: false,
+    failed: false,
+  }));
+
+  let current = cart;
+
+  // A primed cart's line belongs to the probe. Adopt it rather than adding a
+  // second copy, which the storefront would merge into the same line.
+  if (state.primed) {
+    const primeRecord = state.records.find(record => record.item === ensured.primeItem);
+    let primeLine = primeRecord
+      ? findCartLine(current, primeRecord.item.sku, primeRecord.item.productId)
+      : null;
+    for (let attempt = 0; !primeLine && attempt < 6; attempt++) {
+      await delay(250);
+      current = (await readCart()) || current;
+      primeLine = primeRecord
+        ? findCartLine(current, primeRecord.item.sku, primeRecord.item.productId)
+        : null;
+    }
+    if (primeRecord && !primeLine) {
+      primeRecord.failed = true;
+      result.errors.push(probeItemError(primeRecord.item, 'prime-line-not-visible'));
+    }
+  }
+
+  const pending = [];
+  for (const record of state.records) {
+    if (record.failed) continue;
+    const line = findCartLine(current, record.item.sku, record.item.productId);
+    if (!line) {
+      pending.push(record);
+      continue;
+    }
+    record.lineId = line.id;
+    // A primed cart was empty before the probe, so its line is the probe's and
+    // is removed later. Every other line is the customer's and goes back to its
+    // original quantity, never away.
+    if (!state.primed) record.customerQuantity = lineQuantity(line);
+    if (Number(line.quantity) !== 1) {
+      try {
+        await updateLine(state.cartId, line.id, 1, line.productId, line.variantId);
+        line.quantity = 1;
+      } catch (err) {
+        record.failed = true;
+        result.errors.push(
+          probeItemError(
+            record.item,
+            'quantity-update-failed: ' + (err && err.message ? err.message : err)
+          )
+        );
+      }
+    }
+  }
+
+  if (pending.length) {
+    for (const record of pending) record.addAttempted = true;
+    try {
+      const addedCart = await addLines(
+        state.cartId,
+        pending.map(record => bulkLineFor(record.item))
+      );
+      if (addedCart && cartLines(addedCart).length) current = addedCart;
+    } catch (_bulkError) {
+      // One refused line rejects the whole array. Retry one at a time so a bad
+      // row costs only its own price; every accepted line is still cleaned up.
+      for (const record of pending) {
+        try {
+          const addedCart = await addLine(state.cartId, bulkLineFor(record.item));
+          if (addedCart && cartLines(addedCart).length) current = addedCart;
+        } catch (err) {
+          record.failed = true;
+          result.errors.push(
+            probeItemError(record.item, err && err.message ? err.message : String(err))
+          );
+        }
+      }
+    }
+    current = await waitForProbeLines(state.records, current);
+  }
+
+  try {
+    await adjustCart(state.cartId);
+  } catch (err) {
+    for (const record of state.records) {
+      if (record.failed) continue;
+      record.failed = true;
+      result.errors.push(
+        probeItemError(
+          record.item,
+          'cart-adjust-failed: ' + (err && err.message ? err.message : err)
+        )
+      );
+    }
+    return;
+  }
+
+  current = (await readCart()) || current;
+  for (const record of state.records) {
+    if (record.failed) continue;
+    const line = findCartLine(current, record.item.sku, record.item.productId);
+    if (!line) {
+      record.failed = true;
+      result.errors.push(probeItemError(record.item, 'line-not-found-after-adjust'));
+      continue;
+    }
+    record.lineId = line.id;
+    const unitPrice = Number(line.salePrice);
+    if (!Number.isFinite(unitPrice)) {
+      record.failed = true;
+      result.errors.push(probeItemError(record.item, 'price-not-measured'));
+      continue;
+    }
+    result.prices.set(record.item.key, unitPrice);
+    result.measured++;
+  }
+  result.cartAmount = current.cartAmount;
+  result.adjustment = current.discountAmount;
+}
+
+// Cleanup is best effort per line: a failed delete must not strand every later
+// probe line in the customer's cart.
+async function restoreBulkProbe(state) {
+  const current = await readCart();
+  if (!current) throw new Error('cart disappeared');
+
+  const handled = new Set();
+  const failures = [];
+  for (const record of state.records) {
+    const line =
+      cartLineById(current, record.lineId) ||
+      findCartLine(current, record.item.sku, record.item.productId);
+    if (!line || handled.has(String(line.id))) continue;
+    handled.add(String(line.id));
+
+    try {
+      if (record.customerQuantity !== null) {
+        if (Number(line.quantity) !== record.customerQuantity) {
+          await updateLine(
+            state.cartId,
+            line.id,
+            record.customerQuantity,
+            line.productId,
+            line.variantId
+          );
+        }
+        continue;
+      }
+
+      const baseline = state.beforeQuantities.get(String(line.id));
+      if (baseline !== undefined && !state.primed) {
+        // An add merged into a line the customer already had even though the
+        // snapshot did not match it. Restore the quantity; never delete.
+        if (Number(line.quantity) !== baseline) {
+          await updateLine(state.cartId, line.id, baseline, line.productId, line.variantId);
+        }
+        continue;
+      }
+
+      await removeLine(state.cartId, line.id);
+    } catch (err) {
+      const label = record.item.sku || record.item.productId;
+      failures.push(label + ': ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  // Repricing after the probe is not cosmetic: the customer's own lines were
+  // adjusted at the probe quantity, so they keep the probe tier until the deal
+  // service runs again with their real quantities back.
+  try {
+    if (!state.primed && state.before.length > 0) await adjustCart(state.cartId);
+  } catch (err) {
+    failures.push('reprice: ' + (err && err.message ? err.message : err));
+  }
+
+  if (failures.length) throw new Error(failures.join('; '));
+}
+
+function probeCartPrices(request) {
+  return serializedCartRun(() => probeCartPricesUnlocked(request));
+}
+
+// Panel-facing shape. The probe keeps a Map internally because that is what a
+// SKU lookup wants; the panel gets a plain object keyed by normalizeSku(sku).
+// `ok` means at least one price was measured: a batch with one refused row still
+// carries every price it did measure. `error` is set only when nothing was
+// measured; the counts and `errors` list carry the partial detail.
+async function decodeCartPrices(requests) {
+  const result = await probeCartPrices(requests);
+  const prices = {};
+  for (const [sku, unitPrice] of result.prices) prices[sku] = unitPrice;
+  const error =
+    result.measured > 0 ? null : result.errors.length ? result.errors[0].error : 'no-items';
+  const cleanupFailure = result.errors.find(entry => /cart-restore-failed/.test(entry.error));
+  return {
+    ok: result.measured > 0 && !cleanupFailure,
+    error: cleanupFailure ? cleanupFailure.error : error,
+    prices,
+    requested: result.requested,
+    measured: result.measured,
+    failed: result.failed,
+    errors: result.errors,
+    cartAmount: result.cartAmount,
+    adjustment: result.adjustment,
+  };
+}
+
+async function probeCartPricesUnlocked(request) {
+  const normalized = normalizeProbeItems(
+    Array.isArray(request) ? request : request && request.items
+  );
+  const result = {
+    ok: false,
+    prices: new Map(),
+    requested: normalized.requested,
+    measured: 0,
+    failed: 0,
+    errors: normalized.errors.slice(),
+    cartAmount: null,
+    adjustment: null,
+  };
+  const state = {
+    cartId: null,
+    primed: false,
+    before: [],
+    beforeQuantities: new Map(),
+    records: [],
+  };
+
+  try {
+    await runBulkProbe(normalized, state, result);
+  } catch (err) {
+    result.errors.push({
+      sku: '',
+      productId: null,
+      error: 'bulk-probe-failed: ' + (err && err.message ? err.message : err),
+    });
+  } finally {
+    if (state.cartId) {
+      try {
+        await restoreBulkProbe(state);
+      } catch (err) {
+        result.errors.push({
+          sku: '',
+          productId: null,
+          error: 'cart-restore-failed: ' + (err && err.message ? err.message : err),
+        });
+      }
+    }
+    result.failed = Math.max(0, result.requested - result.measured);
+    result.ok = result.requested > 0 && result.failed === 0 && result.errors.length === 0;
   }
 
   return result;

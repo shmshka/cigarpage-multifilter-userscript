@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.2.3
+// @version      4.3.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -37,12 +37,22 @@ const TAB_CONFIG = [
 const RANGE_CONFIG = [
   {
     id: 'price',
-    label: 'Price',
+    label: 'Price per Package',
     dataKey: 'price',
     minKey: 'priceMin',
     maxKey: 'priceMax',
     stateKey: 'priceRange',
     step: 0.25,
+    format: value => '$' + value.toFixed(2),
+  },
+  {
+    id: 'pricePerStick',
+    label: 'Price per Stick',
+    dataKey: 'pricePerStick',
+    minKey: 'pricePerStickMin',
+    maxKey: 'pricePerStickMax',
+    stateKey: 'pricePerStickRange',
+    step: 0.05,
     format: value => '$' + value.toFixed(2),
   },
   {
@@ -119,6 +129,11 @@ function derivePackFromName(name) {
   if (isBox) return count !== null ? 'Box of ' + count : 'Box';
   if (count !== null) return count + ' Cigars';
   return '';
+}
+
+function packCountFromPack(raw) {
+  const match = String(raw == null ? '' : raw).match(/\d+/);
+  return match ? parseInt(match[0], 10) : null;
 }
 
 // "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge. A mixed
@@ -3635,6 +3650,24 @@ async function addLine(cartId, line) {
   return body;
 }
 
+// One request for every line the bulk probe needs. The storefront accepts a
+// lineItems array, so a page's worth of measurements costs one write instead of
+// one per row.
+async function addLines(cartId, lines) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId) + '/items', {
+    method: 'POST',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ lineItems: lines }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    throw new Error(detail);
+  }
+  return body;
+}
+
 async function removeLine(cartId, itemId) {
   const response = await fetch(
     CART_API + '/carts/' + encodeURIComponent(cartId) + '/items/' + encodeURIComponent(itemId),
@@ -3719,16 +3752,17 @@ function cartLineById(cart, itemId) {
 // tuple, and one probe can remove the line the other is reading.
 let cartProbeChain = Promise.resolve();
 
-function probeCartPrice(request) {
-  const run = cartProbeChain.then(
-    () => probeCartPriceUnlocked(request),
-    () => probeCartPriceUnlocked(request)
-  );
-  cartProbeChain = run.then(
+function serializedCartRun(run) {
+  const queued = cartProbeChain.then(run, run);
+  cartProbeChain = queued.then(
     () => undefined,
     () => undefined
   );
-  return run;
+  return queued;
+}
+
+function probeCartPrice(request) {
+  return serializedCartRun(() => probeCartPriceUnlocked(request));
 }
 
 // Measure what the cart actually charges for one pack at one quantity.
@@ -3920,6 +3954,386 @@ async function probeCartPriceUnlocked(request) {
         result.error || 'cart-restore-failed: ' + (err && err.message ? err.message : err);
       result.ok = false;
     }
+  }
+
+  return result;
+}
+
+// --- bulk probe -------------------------------------------------------------
+
+// One visit to the cart for a whole page of rows. Every requested line is added
+// at quantity 1, adjusted once, and read from the real cart; cleanup then puts
+// the customer's cart back, deleting only lines the probe created.
+//
+// A row that cannot be added is reported and skipped, not fatal: the accepted
+// lines are still measured, and every accepted line is still removed or
+// restored.
+
+function probeItemKey(item) {
+  return normalizeSku(item && item.sku) || String((item && item.productId) || '');
+}
+
+function probeItemError(item, message) {
+  return {
+    sku: (item && item.sku) || '',
+    productId: item && item.productId != null ? String(item.productId) : null,
+    error: message,
+  };
+}
+
+// Rows can repeat on a listing, and two rows with the same normalised SKU are
+// the same cart line. Measuring it twice would merge the quantity or delete a
+// line another row still needs, so the batch keeps one entry per key.
+function normalizeProbeItems(items) {
+  const unique = [];
+  const errors = [];
+  const seen = new Set();
+  let requested = 0;
+
+  for (const raw of Array.isArray(items) ? items : []) {
+    if (!raw) continue;
+    const key = probeItemKey(raw);
+    if (!key) {
+      requested++;
+      errors.push(probeItemError(raw, 'missing-product-id'));
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    requested++;
+
+    const productId = Number(raw.productId);
+    if (!Number.isFinite(productId) || productId <= 0) {
+      errors.push(probeItemError(raw, 'missing-product-id'));
+      continue;
+    }
+    unique.push({
+      key,
+      sku: raw.sku || '',
+      productId: raw.productId,
+      optionSelections: Array.isArray(raw.optionSelections) ? raw.optionSelections : null,
+    });
+  }
+
+  return { requested, unique, errors };
+}
+
+function bulkLineFor(item) {
+  const line = { quantity: 1, productId: Number(item.productId) };
+  // Variant selection is mandatory for products with options.
+  if (item.optionSelections && item.optionSelections.length) {
+    line.optionSelections = item.optionSelections;
+  }
+  return line;
+}
+
+// The priming add can be refused for one row, so try the candidates until a
+// cart exists. The item that primed it is returned: that line is the probe's,
+// not the customer's, even though it is already in the cart.
+async function ensureBulkCart(items) {
+  let lastError = null;
+  for (const item of items) {
+    try {
+      const ensured = await ensureCartFor(item.productId, 1);
+      return { cart: ensured.cart, primed: ensured.primed, primeItem: item };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('no cart candidate');
+}
+
+// The storefront updates the cart asynchronously after accepting an add. Wait
+// for every accepted line once, rather than once per row.
+async function waitForProbeLines(records, cart) {
+  const missing = () =>
+    records.some(
+      record => !record.failed && !findCartLine(cart, record.item.sku, record.item.productId)
+    );
+  for (let attempt = 0; attempt < 6 && missing(); attempt++) {
+    await delay(250);
+    const next = await readCart();
+    if (next) cart = next;
+  }
+  for (const record of records) {
+    const line = findCartLine(cart, record.item.sku, record.item.productId);
+    if (line) record.lineId = line.id;
+  }
+  return cart;
+}
+
+async function runBulkProbe(normalized, state, result) {
+  if (!normalized.unique.length) return;
+
+  const ensured = await ensureBulkCart(normalized.unique);
+  const cart = ensured.cart;
+  if (!cart || !cart.id) throw new Error('cart read produced no id');
+
+  state.cartId = cart.id;
+  state.primed = !!ensured.primed;
+  state.before = cartLines(cart);
+  state.beforeQuantities = new Map();
+  for (const beforeLine of state.before) {
+    if (beforeLine && beforeLine.id != null) {
+      state.beforeQuantities.set(String(beforeLine.id), lineQuantity(beforeLine));
+    }
+  }
+
+  state.records = normalized.unique.map(item => ({
+    item,
+    lineId: null,
+    customerQuantity: null,
+    addAttempted: false,
+    failed: false,
+  }));
+
+  let current = cart;
+
+  // A primed cart's line belongs to the probe. Adopt it rather than adding a
+  // second copy, which the storefront would merge into the same line.
+  if (state.primed) {
+    const primeRecord = state.records.find(record => record.item === ensured.primeItem);
+    let primeLine = primeRecord
+      ? findCartLine(current, primeRecord.item.sku, primeRecord.item.productId)
+      : null;
+    for (let attempt = 0; !primeLine && attempt < 6; attempt++) {
+      await delay(250);
+      current = (await readCart()) || current;
+      primeLine = primeRecord
+        ? findCartLine(current, primeRecord.item.sku, primeRecord.item.productId)
+        : null;
+    }
+    if (primeRecord && !primeLine) {
+      primeRecord.failed = true;
+      result.errors.push(probeItemError(primeRecord.item, 'prime-line-not-visible'));
+    }
+  }
+
+  const pending = [];
+  for (const record of state.records) {
+    if (record.failed) continue;
+    const line = findCartLine(current, record.item.sku, record.item.productId);
+    if (!line) {
+      pending.push(record);
+      continue;
+    }
+    record.lineId = line.id;
+    // A primed cart was empty before the probe, so its line is the probe's and
+    // is removed later. Every other line is the customer's and goes back to its
+    // original quantity, never away.
+    if (!state.primed) record.customerQuantity = lineQuantity(line);
+    if (Number(line.quantity) !== 1) {
+      try {
+        await updateLine(state.cartId, line.id, 1, line.productId, line.variantId);
+        line.quantity = 1;
+      } catch (err) {
+        record.failed = true;
+        result.errors.push(
+          probeItemError(
+            record.item,
+            'quantity-update-failed: ' + (err && err.message ? err.message : err)
+          )
+        );
+      }
+    }
+  }
+
+  if (pending.length) {
+    for (const record of pending) record.addAttempted = true;
+    try {
+      const addedCart = await addLines(
+        state.cartId,
+        pending.map(record => bulkLineFor(record.item))
+      );
+      if (addedCart && cartLines(addedCart).length) current = addedCart;
+    } catch (_bulkError) {
+      // One refused line rejects the whole array. Retry one at a time so a bad
+      // row costs only its own price; every accepted line is still cleaned up.
+      for (const record of pending) {
+        try {
+          const addedCart = await addLine(state.cartId, bulkLineFor(record.item));
+          if (addedCart && cartLines(addedCart).length) current = addedCart;
+        } catch (err) {
+          record.failed = true;
+          result.errors.push(
+            probeItemError(record.item, err && err.message ? err.message : String(err))
+          );
+        }
+      }
+    }
+    current = await waitForProbeLines(state.records, current);
+  }
+
+  try {
+    await adjustCart(state.cartId);
+  } catch (err) {
+    for (const record of state.records) {
+      if (record.failed) continue;
+      record.failed = true;
+      result.errors.push(
+        probeItemError(
+          record.item,
+          'cart-adjust-failed: ' + (err && err.message ? err.message : err)
+        )
+      );
+    }
+    return;
+  }
+
+  current = (await readCart()) || current;
+  for (const record of state.records) {
+    if (record.failed) continue;
+    const line = findCartLine(current, record.item.sku, record.item.productId);
+    if (!line) {
+      record.failed = true;
+      result.errors.push(probeItemError(record.item, 'line-not-found-after-adjust'));
+      continue;
+    }
+    record.lineId = line.id;
+    const unitPrice = Number(line.salePrice);
+    if (!Number.isFinite(unitPrice)) {
+      record.failed = true;
+      result.errors.push(probeItemError(record.item, 'price-not-measured'));
+      continue;
+    }
+    result.prices.set(record.item.key, unitPrice);
+    result.measured++;
+  }
+  result.cartAmount = current.cartAmount;
+  result.adjustment = current.discountAmount;
+}
+
+// Cleanup is best effort per line: a failed delete must not strand every later
+// probe line in the customer's cart.
+async function restoreBulkProbe(state) {
+  const current = await readCart();
+  if (!current) throw new Error('cart disappeared');
+
+  const handled = new Set();
+  const failures = [];
+  for (const record of state.records) {
+    const line =
+      cartLineById(current, record.lineId) ||
+      findCartLine(current, record.item.sku, record.item.productId);
+    if (!line || handled.has(String(line.id))) continue;
+    handled.add(String(line.id));
+
+    try {
+      if (record.customerQuantity !== null) {
+        if (Number(line.quantity) !== record.customerQuantity) {
+          await updateLine(
+            state.cartId,
+            line.id,
+            record.customerQuantity,
+            line.productId,
+            line.variantId
+          );
+        }
+        continue;
+      }
+
+      const baseline = state.beforeQuantities.get(String(line.id));
+      if (baseline !== undefined && !state.primed) {
+        // An add merged into a line the customer already had even though the
+        // snapshot did not match it. Restore the quantity; never delete.
+        if (Number(line.quantity) !== baseline) {
+          await updateLine(state.cartId, line.id, baseline, line.productId, line.variantId);
+        }
+        continue;
+      }
+
+      await removeLine(state.cartId, line.id);
+    } catch (err) {
+      const label = record.item.sku || record.item.productId;
+      failures.push(label + ': ' + (err && err.message ? err.message : err));
+    }
+  }
+
+  // Repricing after the probe is not cosmetic: the customer's own lines were
+  // adjusted at the probe quantity, so they keep the probe tier until the deal
+  // service runs again with their real quantities back.
+  try {
+    if (!state.primed && state.before.length > 0) await adjustCart(state.cartId);
+  } catch (err) {
+    failures.push('reprice: ' + (err && err.message ? err.message : err));
+  }
+
+  if (failures.length) throw new Error(failures.join('; '));
+}
+
+function probeCartPrices(request) {
+  return serializedCartRun(() => probeCartPricesUnlocked(request));
+}
+
+// Panel-facing shape. The probe keeps a Map internally because that is what a
+// SKU lookup wants; the panel gets a plain object keyed by normalizeSku(sku).
+// `ok` means at least one price was measured: a batch with one refused row still
+// carries every price it did measure. `error` is set only when nothing was
+// measured; the counts and `errors` list carry the partial detail.
+async function decodeCartPrices(requests) {
+  const result = await probeCartPrices(requests);
+  const prices = {};
+  for (const [sku, unitPrice] of result.prices) prices[sku] = unitPrice;
+  const error =
+    result.measured > 0 ? null : result.errors.length ? result.errors[0].error : 'no-items';
+  const cleanupFailure = result.errors.find(entry => /cart-restore-failed/.test(entry.error));
+  return {
+    ok: result.measured > 0 && !cleanupFailure,
+    error: cleanupFailure ? cleanupFailure.error : error,
+    prices,
+    requested: result.requested,
+    measured: result.measured,
+    failed: result.failed,
+    errors: result.errors,
+    cartAmount: result.cartAmount,
+    adjustment: result.adjustment,
+  };
+}
+
+async function probeCartPricesUnlocked(request) {
+  const normalized = normalizeProbeItems(
+    Array.isArray(request) ? request : request && request.items
+  );
+  const result = {
+    ok: false,
+    prices: new Map(),
+    requested: normalized.requested,
+    measured: 0,
+    failed: 0,
+    errors: normalized.errors.slice(),
+    cartAmount: null,
+    adjustment: null,
+  };
+  const state = {
+    cartId: null,
+    primed: false,
+    before: [],
+    beforeQuantities: new Map(),
+    records: [],
+  };
+
+  try {
+    await runBulkProbe(normalized, state, result);
+  } catch (err) {
+    result.errors.push({
+      sku: '',
+      productId: null,
+      error: 'bulk-probe-failed: ' + (err && err.message ? err.message : err),
+    });
+  } finally {
+    if (state.cartId) {
+      try {
+        await restoreBulkProbe(state);
+      } catch (err) {
+        result.errors.push({
+          sku: '',
+          productId: null,
+          error: 'cart-restore-failed: ' + (err && err.message ? err.message : err),
+        });
+      }
+    }
+    result.failed = Math.max(0, result.requested - result.measured);
+    result.ok = result.requested > 0 && result.failed === 0 && result.errors.length === 0;
   }
 
   return result;
@@ -4138,18 +4552,68 @@ const PANEL_CSS = `
   justify-content: space-between;
   font-size: 10px;
   color: #666;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+}
+#cp-filter-panel .cp-range-only {
+  font-size: 10px;
+  color: #666;
+  margin-bottom: 4px;
 }
 #cp-filter-panel .cp-range-wrapper {
+  position: relative;
+  height: 22px;
+  margin: 2px 7px 6px;
+  touch-action: none;
+}
+#cp-filter-panel .cp-range-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 9px;
+  height: 4px;
+  border-radius: 2px;
+  background: #d5d5d5;
+  cursor: pointer;
+}
+#cp-filter-panel .cp-range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: #1E88E5;
+}
+#cp-filter-panel .cp-range-thumb {
+  position: absolute;
+  top: 4px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #1565C0;
+  background: #1E88E5;
+  cursor: ew-resize;
+  z-index: 2;
+}
+#cp-filter-panel .cp-range-min {
+  border-radius: 50% 0 0 50%;
+}
+#cp-filter-panel .cp-range-max {
+  border-radius: 0 50% 50% 0;
+  z-index: 3;
+}
+#cp-filter-panel .cp-range-thumb:hover,
+#cp-filter-panel .cp-range-thumb:focus-visible {
+  background: #1565C0;
+  outline: 2px solid rgba(30,136,229,0.35);
+  outline-offset: 1px;
+}
+#cp-filter-panel .cp-range-actions {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
 }
-#cp-filter-panel .cp-range-wrapper input[type="range"] {
-  width: 100%;
-}
-#cp-filter-panel .cp-range-section button {
-  margin-top: 3px;
+#cp-filter-panel .cp-range-actions button,
+#cp-filter-panel .cp-decode-btn {
   font-size: 10px;
   padding: 2px 6px;
   cursor: pointer;
@@ -4157,6 +4621,32 @@ const PANEL_CSS = `
   border: 1px solid #ccc;
   border-radius: 3px;
   color: #555;
+}
+#cp-filter-panel .cp-range-actions button:hover {
+  background: #e8e8e8;
+}
+#cp-filter-panel .cp-range-actions .cp-range-default {
+  margin-left: auto;
+}
+#cp-filter-panel .cp-range-actions button.cp-active {
+  background: #2e7d32;
+  border-color: #1b5e20;
+  color: #fff;
+}
+#cp-filter-panel .cp-decode-btn {
+  width: 100%;
+  margin-top: 6px;
+  background: #6A1B9A;
+  border-color: #4A148C;
+  color: #fff;
+  font-weight: 600;
+}
+#cp-filter-panel .cp-decode-btn:hover {
+  background: #4A148C;
+}
+#cp-filter-panel .cp-decode-btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 #cp-filter-panel .cp-no-data {
   padding: 10px;
@@ -4192,7 +4682,7 @@ const PANEL_CSS = `
   gap: 8px;
   padding: 5px 8px;
   border-top: 1px solid #ddd;
-  font-size: 10px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 #cp-filter-panel .cp-footer a {
@@ -4349,8 +4839,10 @@ const defaults = {
   // instead of "K5-CAB5056". Purely cosmetic: the SKU stays the identity.
   purgedSkuNames: {},
   priceRange: { min: null, max: null },
+  pricePerStickRange: { min: null, max: null },
   gaugeRange: { min: null, max: null },
   lengthRange: { min: null, max: null },
+  rangeDefaults: {},
   hideSoldOut: false,
   filtersEnabled: true,
   // Panel font-size scale as a percentage (100 = default).
@@ -4376,6 +4868,7 @@ let detailsExpanded = false;
 // shared status line cannot have.
 let probeClock = 0;
 let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
+let decodeInProgress = false;
 // Brand-level measurements: one pack measured, its percentage reduction applied
 // to every product of that brand. Kept apart from pack measurements so a direct
 // measurement always wins on its own row.
@@ -4466,9 +4959,20 @@ for (const key of Object.keys(state.purgedSkuNames)) {
   delete state.purgedSkuNames[key];
 }
 if (!state.purgedSkuNames || typeof state.purgedSkuNames !== 'object') state.purgedSkuNames = {};
-state.priceRange = { min: null, max: null };
-state.gaugeRange = { min: null, max: null };
-state.lengthRange = { min: null, max: null };
+if (!state.rangeDefaults || typeof state.rangeDefaults !== 'object') state.rangeDefaults = {};
+for (const config of RANGE_CONFIG) {
+  state[config.stateKey] = { min: null, max: null };
+  const saved = state.rangeDefaults[config.id];
+  if (!saved || typeof saved !== 'object') {
+    delete state.rangeDefaults[config.id];
+    continue;
+  }
+  const min = Number.isFinite(saved.min) ? saved.min : null;
+  const max = Number.isFinite(saved.max) ? saved.max : null;
+  if (min === null && max === null) delete state.rangeDefaults[config.id];
+  else state.rangeDefaults[config.id] = { min, max };
+}
+const appliedRangeDefaults = new Set();
 state.hideSoldOut = false;
 state.filtersEnabled = state.filtersEnabled !== false;
 if (!Number.isFinite(state.fontSize) || state.fontSize < 50 || state.fontSize > 200)
@@ -4632,11 +5136,32 @@ function scanRows() {
   return rowData.size > 0;
 }
 
+function rangeValueFor(entry, config) {
+  if (!entry || !entry.data) return NaN;
+  if (config.id === 'price' || config.id === 'pricePerStick') {
+    const measured = measuredPriceFor(entry);
+    const packagePrice = measured ? measured.unitPrice : entry.data.price;
+    if (config.id === 'price') return packagePrice;
+    return perStickPrice(packagePrice, packCountFromPack(entry.data.pack));
+  }
+  return entry.data[config.dataKey];
+}
+
+function boundedRange(config, which, value, range, minBound, maxBound) {
+  const current = range || { min: minBound, max: maxBound };
+  const min = Number.isFinite(current.min) ? current.min : minBound;
+  const max = Number.isFinite(current.max) ? current.max : maxBound;
+  if (!Number.isFinite(value)) return { min, max };
+  const rounded = roundRangeValue(value, config.step, which === 'min' ? 'down' : 'up');
+  if (which === 'min') return { min: Math.max(minBound, Math.min(rounded, max)), max };
+  return { min, max: Math.min(maxBound, Math.max(rounded, min)) };
+}
+
 function recomputeRanges() {
   const stats = new Map(RANGE_CONFIG.map(config => [config.id, { min: Infinity, max: -Infinity }]));
   for (const [, entry] of rowData) {
     for (const config of RANGE_CONFIG) {
-      const value = entry.data[config.dataKey];
+      const value = rangeValueFor(entry, config);
       if (!Number.isFinite(value)) continue;
       const bucket = stats.get(config.id);
       if (value < bucket.min) bucket.min = value;
@@ -4649,6 +5174,21 @@ function recomputeRanges() {
       bucket.min !== Infinity ? roundRangeValue(bucket.min, config.step, 'down') : null;
     state[config.maxKey] =
       bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
+    const saved = state.rangeDefaults[config.id];
+    if (
+      !appliedRangeDefaults.has(config.id) &&
+      saved &&
+      Number.isFinite(state[config.minKey]) &&
+      Number.isFinite(state[config.maxKey])
+    ) {
+      const min = Math.max(
+        state[config.minKey],
+        Math.min(saved.min ?? state[config.minKey], state[config.maxKey])
+      );
+      const max = Math.min(state[config.maxKey], Math.max(saved.max ?? state[config.maxKey], min));
+      state[config.stateKey] = { min, max };
+      appliedRangeDefaults.add(config.id);
+    }
   }
 }
 
@@ -4831,7 +5371,7 @@ function rowPassesFilters(entry, skipTabId) {
 
   for (const config of RANGE_CONFIG) {
     const range = state[config.stateKey];
-    const value = entry.data[config.dataKey];
+    const value = rangeValueFor(entry, config);
     if (!Number.isFinite(value)) continue;
     if (range.min !== null && value < range.min) return false;
     if (range.max !== null && value > range.max) return false;
@@ -5154,7 +5694,7 @@ async function awaitListingLoad() {
 // Cart prices are measured one product at a time, on request. A page with 500
 // rows cannot afford 500 cart writes, and an invented number is worse than an
 // honest "page price".
-async function probePriceFor(entry) {
+async function probePriceFor(entry, qtyOverride) {
   const row = entry.data;
   if (!row || !row.productId) {
     setProbeStatus(priceProbe, 'error', 'No product ID for this row');
@@ -5169,7 +5709,7 @@ async function probePriceFor(entry) {
   setProbeStatus(priceProbe, 'loading', 'Measuring cart price…');
 
   try {
-    const qty = measurementQuantity();
+    const qty = Number.isFinite(qtyOverride) ? qtyOverride : measurementQuantity();
     const result = await probeCartPrice({
       productId: row.productId,
       sku: row.sku,
@@ -5193,6 +5733,7 @@ async function probePriceFor(entry) {
         (result.qty > 1 ? ' ea @ ' + result.qty + '×' : '')
     );
     applyDecodedPrices();
+    refreshRangeFilters();
     return result;
   } catch (err) {
     setProbeStatus(priceProbe, 'error', err && err.message ? err.message : String(err));
@@ -5270,10 +5811,112 @@ async function probePriceForBrand(brand) {
       brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price')
     );
     applyDecodedPrices();
+    refreshRangeFilters();
     return brandPriceProbe.prices.get(brand);
   } catch (err) {
     setProbeStatus(brandPriceProbe, 'error', err && err.message ? err.message : String(err));
     return null;
+  }
+}
+
+function entryIsVisible(entry) {
+  const target = entry && (entry.hideTarget || entry.row);
+  if (!target) return true;
+  return !(
+    (target.classList && target.classList.contains(HIDDEN_CLASS)) ||
+    target.style.display === 'none'
+  );
+}
+
+function visibleDecodeRequests() {
+  const requests = [];
+  for (const [, entry] of rowData) {
+    if (!entryIsVisible(entry) || !canMeasureEntry(entry)) continue;
+    if (entry.data.soldOut) continue;
+    const pagePrice = Number(entry.data.price);
+    if (!Number.isFinite(pagePrice)) continue;
+    requests.push({
+      productId: entry.data.productId,
+      sku: skuOf(entry),
+      pagePrice,
+      optionSelections: entry.data.optionSelections,
+    });
+  }
+  return requests;
+}
+
+async function decodeVisiblePrices() {
+  if (decodeInProgress) return;
+  const button = panel && panel.querySelector('#cp-decode-prices-btn');
+  const requests = visibleDecodeRequests();
+  if (!requests.length) {
+    setProbeStatus(priceProbe, 'error', 'No visible in-stock packs can be decoded');
+    return;
+  }
+
+  decodeInProgress = true;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Decoding…';
+  }
+  setProbeStatus(priceProbe, 'loading', 'Decoding ' + requests.length + ' visible cart prices…');
+  try {
+    if (requests.length === 1) {
+      const request = requests[0];
+      const entry = [...rowData.values()].find(
+        candidate => normalizeSku(skuOf(candidate)) === normalizeSku(request.sku)
+      );
+      const result = entry ? await probePriceFor(entry, 1) : null;
+      if (!result || !result.ok) {
+        setProbeStatus(priceProbe, 'error', (result && result.error) || 'Cart decode failed');
+        return;
+      }
+      priceProbe.prices.set(
+        request.sku || request.productId,
+        Object.assign({}, result, { bulk: true })
+      );
+      setProbeStatus(priceProbe, 'ready', 'Decoded 1 of 1 visible cart prices');
+      applyDecodedPrices();
+      refreshRangeFilters();
+      return;
+    }
+
+    const result = await decodeCartPrices(requests);
+    if (!result || !result.ok) {
+      setProbeStatus(priceProbe, 'error', (result && result.error) || 'Cart decode failed');
+      return;
+    }
+    let decoded = 0;
+    for (const request of requests) {
+      const key = normalizeSku(request.sku);
+      const unitPrice = result.prices && result.prices[key];
+      if (!Number.isFinite(unitPrice)) continue;
+      priceProbe.prices.set(request.sku || request.productId, {
+        ok: true,
+        unitPrice,
+        qty: 1,
+        pagePrice: request.pagePrice,
+        measuredAt: Date.now(),
+        bulk: true,
+      });
+      decoded++;
+    }
+    setProbeStatus(
+      priceProbe,
+      'ready',
+      'Decoded ' + decoded + ' of ' + requests.length + ' visible cart prices'
+    );
+    applyDecodedPrices();
+    refreshRangeFilters();
+  } catch (err) {
+    setProbeStatus(priceProbe, 'error', err && err.message ? err.message : String(err));
+  } finally {
+    decodeInProgress = false;
+    const current = panel && panel.querySelector('#cp-decode-prices-btn');
+    if (current) {
+      current.disabled = false;
+      current.textContent = 'Decode Secret Prices';
+    }
   }
 }
 
@@ -5322,6 +5965,7 @@ function measuredPriceFor(entry) {
       pagePrice: Number.isFinite(direct.pagePrice) ? direct.pagePrice : entry.data.price,
       percentOff: percentOffFor(entry.data.price, direct.unitPrice),
       source: 'pack',
+      bulk: direct.bulk === true,
     };
   }
 
@@ -5432,6 +6076,29 @@ function showMeasuredPrice(entry, result) {
   // previous patch, or the struck-through text accumulates.
   if (entry.originalHtml) node.innerHTML = entry.originalHtml;
   else entry.originalHtml = node.innerHTML;
+  const originalText = node.textContent.trim();
+  const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
+  const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
+  const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
+
+  if (result.bulk) {
+    restorePriceLabel(entry);
+    if (!changed) {
+      // An identical cart price is not a deal. Leave the storefront copy alone.
+      resetPriceNode(entry);
+      return;
+    }
+    node.innerHTML =
+      '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
+      escapeHtml(originalText) +
+      '</span> ' +
+      '<strong style="color:#6A1B9A" title="Measured in cart">Cart Price: ' +
+      escapeHtml(measured) +
+      '</strong>';
+    node.classList.add('cp-price-patched');
+    return;
+  }
+
   // The row's own label ("Special Price:", "Member Price:") sits beside the price.
   // A measured price is a cart price, so that label becomes "Cart". A label that
   // is detached or off-screen is not the one the user sees.
@@ -5444,7 +6111,6 @@ function showMeasuredPrice(entry, result) {
   if (!entry.labelNode) {
     entry.originalLabel = rewritePriceLabel(entry, 'Cart');
   }
-  const originalText = node.textContent.trim();
   const label =
     result.source === 'brand'
       ? 'Brand cart price: ' +
@@ -5452,9 +6118,6 @@ function showMeasuredPrice(entry, result) {
         '% off, measured on ' +
         result.sampleSku
       : 'cart @ ' + result.qty + '×';
-  const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
-  const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
-  const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
   if (changed) {
     node.innerHTML =
       '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
@@ -5993,6 +6656,7 @@ function renderGeneralTab(body) {
 function renderRangeControl(config) {
   const section = document.createElement('div');
   section.className = 'cp-range-section';
+  section.dataset.rangeId = config.id;
 
   const minBound = state[config.minKey];
   const maxBound = state[config.maxKey];
@@ -6010,50 +6674,28 @@ function renderRangeControl(config) {
     return section;
   }
 
-  const range = state[config.stateKey];
-  const currentMin = range.min !== null ? range.min : minBound;
-  const currentMax = range.max !== null ? range.max : maxBound;
-
-  if (minBound === maxBound) {
-    const onlyValue = document.createElement('div');
-    onlyValue.className = 'cp-range-values';
-    onlyValue.textContent = 'Only: ' + config.format(minBound);
-    section.appendChild(onlyValue);
-    return section;
-  }
-
   const values = document.createElement('div');
   values.className = 'cp-range-values';
-  const wrapper = document.createElement('div');
-  wrapper.className = 'cp-range-wrapper';
+  section.appendChild(values);
 
-  const rangeMin = document.createElement('input');
-  rangeMin.type = 'range';
-  rangeMin.min = String(minBound);
-  rangeMin.max = String(maxBound);
-  rangeMin.step = String(config.step);
-  rangeMin.value = String(currentMin);
-  rangeMin.setAttribute('aria-label', config.label + ' minimum');
+  if (minBound !== maxBound) {
+    section.appendChild(buildRangeBar(config, minBound, maxBound, values));
+  } else {
+    const onlyValue = document.createElement('div');
+    onlyValue.className = 'cp-range-only';
+    onlyValue.textContent = 'Only: ' + config.format(minBound);
+    section.appendChild(onlyValue);
+  }
 
-  const rangeMax = document.createElement('input');
-  rangeMax.type = 'range';
-  rangeMax.min = String(minBound);
-  rangeMax.max = String(maxBound);
-  rangeMax.step = String(config.step);
-  rangeMax.value = String(currentMax);
-  rangeMax.setAttribute('aria-label', config.label + ' maximum');
+  section.appendChild(buildRangeActions(config, minBound, maxBound));
+  if (config.id === 'price') section.appendChild(buildDecodePricesButton());
+  updateRangeValues(config, values);
+  return section;
+}
 
-  rangeMin.addEventListener('input', () => {
-    handleRangeInput(config, 'min', parseFloat(rangeMin.value), rangeMin, rangeMax, values);
-  });
-  rangeMax.addEventListener('input', () => {
-    handleRangeInput(config, 'max', parseFloat(rangeMax.value), rangeMin, rangeMax, values);
-  });
-  rangeMin.addEventListener('change', applyRangeFilter);
-  rangeMax.addEventListener('change', applyRangeFilter);
-
-  wrapper.appendChild(rangeMin);
-  wrapper.appendChild(rangeMax);
+function buildRangeActions(config, minBound, maxBound) {
+  const actions = document.createElement('div');
+  actions.className = 'cp-range-actions';
 
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
@@ -6061,17 +6703,184 @@ function renderRangeControl(config) {
   clearBtn.addEventListener('click', () => {
     state[config.stateKey] = { min: null, max: null };
     saveState();
-    applyFilters();
-    updateAllCheckboxCounts();
-    updateBadgeText();
-    if (tabContents.general) renderTab('general');
+    refreshRangeFilters();
   });
 
-  section.appendChild(wrapper);
-  section.appendChild(values);
-  section.appendChild(clearBtn);
-  updateRangeValues(config, values);
-  return section;
+  const defaultBtn = document.createElement('button');
+  defaultBtn.type = 'button';
+  defaultBtn.className = 'cp-range-default';
+  defaultBtn.textContent = 'Set Default';
+  defaultBtn.title = 'Save this range and apply it automatically on future visits';
+  defaultBtn.addEventListener('click', () => {
+    const range = state[config.stateKey];
+    state.rangeDefaults[config.id] = {
+      min: range.min !== null ? range.min : minBound,
+      max: range.max !== null ? range.max : maxBound,
+    };
+    appliedRangeDefaults.add(config.id);
+    saveState();
+    defaultBtn.classList.add('cp-active');
+    defaultBtn.textContent = 'Default Set';
+    setTimeout(() => {
+      defaultBtn.classList.remove('cp-active');
+      defaultBtn.textContent = 'Set Default';
+    }, 900);
+  });
+
+  actions.appendChild(clearBtn);
+  actions.appendChild(defaultBtn);
+  return actions;
+}
+
+function buildDecodePricesButton() {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'cp-decode-prices-btn';
+  button.className = 'cp-decode-btn';
+  button.textContent = 'Decode Secret Prices';
+  button.title =
+    'Add visible in-stock packs to the cart at quantity 1, read their cart prices, then restore the cart';
+  if (adapter && adapter.layout === 'category') {
+    button.disabled = true;
+    button.classList.add('cp-unavailable');
+    button.title = 'Category cards do not identify a specific pack to decode';
+  }
+  button.addEventListener('click', decodeVisiblePrices);
+  return button;
+}
+
+function buildRangeBar(config, minBound, maxBound, valuesElement) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'cp-range-wrapper';
+
+  const track = document.createElement('div');
+  track.className = 'cp-range-track';
+  track.setAttribute('aria-hidden', 'true');
+  const fill = document.createElement('div');
+  fill.className = 'cp-range-fill';
+  track.appendChild(fill);
+
+  const minThumb = document.createElement('button');
+  minThumb.type = 'button';
+  minThumb.className = 'cp-range-thumb cp-range-min';
+  minThumb.setAttribute('role', 'slider');
+  minThumb.setAttribute('aria-label', config.label + ' minimum');
+  minThumb.setAttribute('aria-orientation', 'horizontal');
+
+  const maxThumb = document.createElement('button');
+  maxThumb.type = 'button';
+  maxThumb.className = 'cp-range-thumb cp-range-max';
+  maxThumb.setAttribute('role', 'slider');
+  maxThumb.setAttribute('aria-label', config.label + ' maximum');
+  maxThumb.setAttribute('aria-orientation', 'horizontal');
+
+  wrapper.appendChild(track);
+  wrapper.appendChild(minThumb);
+  wrapper.appendChild(maxThumb);
+
+  let activeWhich = null;
+  let activePointer = null;
+
+  const paint = () => {
+    const range = state[config.stateKey];
+    const min = range.min !== null ? range.min : minBound;
+    const max = range.max !== null ? range.max : maxBound;
+    const span = maxBound - minBound;
+    const minPercent = span ? ((min - minBound) / span) * 100 : 0;
+    const maxPercent = span ? ((max - minBound) / span) * 100 : 0;
+    minThumb.style.left = 'calc(' + minPercent + '% - 14px)';
+    maxThumb.style.left = maxPercent + '%';
+    fill.style.left = minPercent + '%';
+    fill.style.width = maxPercent - minPercent + '%';
+    minThumb.setAttribute('aria-valuemin', String(minBound));
+    minThumb.setAttribute('aria-valuemax', String(max));
+    minThumb.setAttribute('aria-valuenow', String(min));
+    minThumb.setAttribute('aria-valuetext', config.format(min));
+    maxThumb.setAttribute('aria-valuemin', String(min));
+    maxThumb.setAttribute('aria-valuemax', String(maxBound));
+    maxThumb.setAttribute('aria-valuenow', String(max));
+    maxThumb.setAttribute('aria-valuetext', config.format(max));
+  };
+
+  const setValue = (which, value) => {
+    state[config.stateKey] = boundedRange(
+      config,
+      which,
+      value,
+      state[config.stateKey],
+      minBound,
+      maxBound
+    );
+    paint();
+    updateRangeValues(config, valuesElement);
+  };
+
+  const valueAt = event => {
+    const rect = track.getBoundingClientRect();
+    const ratio = rect.width
+      ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+      : 0;
+    return minBound + ratio * (maxBound - minBound);
+  };
+
+  const start = (which, event, thumb) => {
+    activeWhich = which;
+    activePointer = event.pointerId;
+    try {
+      thumb.setPointerCapture(event.pointerId);
+    } catch (_) {
+      /* synthetic events may not own an active pointer */
+    }
+    setValue(which, valueAt(event));
+    event.preventDefault();
+  };
+
+  const move = event => {
+    if (event.pointerId !== activePointer || !activeWhich) return;
+    setValue(activeWhich, valueAt(event));
+    event.preventDefault();
+  };
+
+  const end = event => {
+    if (event.pointerId !== activePointer) return;
+    activeWhich = null;
+    activePointer = null;
+    applyRangeFilter();
+  };
+
+  const wireThumb = (which, thumb) => {
+    thumb.addEventListener('pointerdown', event => start(which, event, thumb));
+    thumb.addEventListener('pointermove', move);
+    thumb.addEventListener('pointerup', end);
+    thumb.addEventListener('pointercancel', end);
+    thumb.addEventListener('keydown', event => {
+      const range = state[config.stateKey];
+      const current = which === 'min' ? (range.min ?? minBound) : (range.max ?? maxBound);
+      let next = current;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next -= config.step;
+      else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next += config.step;
+      else if (event.key === 'Home') next = which === 'min' ? minBound : (range.min ?? minBound);
+      else if (event.key === 'End') next = which === 'min' ? (range.max ?? maxBound) : maxBound;
+      else return;
+      event.preventDefault();
+      setValue(which, next);
+      applyRangeFilter();
+    });
+  };
+
+  wireThumb('min', minThumb);
+  wireThumb('max', maxThumb);
+  track.addEventListener('pointerdown', event => {
+    const value = valueAt(event);
+    const range = state[config.stateKey];
+    const min = range.min ?? minBound;
+    const max = range.max ?? maxBound;
+    const which = Math.abs(value - min) <= Math.abs(value - max) ? 'min' : 'max';
+    start(which, event, which === 'min' ? minThumb : maxThumb);
+  });
+
+  paint();
+  return wrapper;
 }
 
 function updateRangeValues(config, valuesElement) {
@@ -6087,28 +6896,12 @@ function updateRangeValues(config, valuesElement) {
   valuesElement.appendChild(maxLabel);
 }
 
-function handleRangeInput(config, which, value, rangeMin, rangeMax, valuesElement) {
-  const range = state[config.stateKey];
-  const defaultMin = state[config.minKey];
-  const defaultMax = state[config.maxKey];
-  const otherValue =
-    which === 'min'
-      ? range.max !== null
-        ? range.max
-        : defaultMax
-      : range.min !== null
-        ? range.min
-        : defaultMin;
-
-  value = roundRangeValue(value, config.step, which === 'min' ? 'down' : 'up');
-  if (which === 'min') {
-    range.min = Math.min(value, otherValue);
-    rangeMin.value = String(range.min);
-  } else {
-    range.max = Math.max(value, otherValue);
-    rangeMax.value = String(range.max);
-  }
-  updateRangeValues(config, valuesElement);
+function refreshRangeFilters() {
+  recomputeRanges();
+  if (tabContents.general) renderTab('general');
+  applyFilters();
+  updateAllCheckboxCounts();
+  updateBadgeText();
 }
 
 function applyRangeFilter() {
@@ -6657,16 +7450,6 @@ function openMenu(target, x, y) {
     // pack still reads as an offer.
     const entry = target.entry;
     let actions = 0;
-
-    if (canMeasureEntry(entry)) {
-      menu.appendChild(
-        menuItem('\u{1F4B0} Measure cart price', () => {
-          closeMenu();
-          probePriceFor(entry);
-        })
-      );
-      actions++;
-    }
 
     const purgeKey = normalizeSku(target.sku);
     if (purgeKey) {

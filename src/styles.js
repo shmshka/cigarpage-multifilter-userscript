@@ -210,18 +210,68 @@ const PANEL_CSS = `
   justify-content: space-between;
   font-size: 10px;
   color: #666;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+}
+#cp-filter-panel .cp-range-only {
+  font-size: 10px;
+  color: #666;
+  margin-bottom: 4px;
 }
 #cp-filter-panel .cp-range-wrapper {
+  position: relative;
+  height: 22px;
+  margin: 2px 7px 6px;
+  touch-action: none;
+}
+#cp-filter-panel .cp-range-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 9px;
+  height: 4px;
+  border-radius: 2px;
+  background: #d5d5d5;
+  cursor: pointer;
+}
+#cp-filter-panel .cp-range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: #1E88E5;
+}
+#cp-filter-panel .cp-range-thumb {
+  position: absolute;
+  top: 4px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #1565C0;
+  background: #1E88E5;
+  cursor: ew-resize;
+  z-index: 2;
+}
+#cp-filter-panel .cp-range-min {
+  border-radius: 50% 0 0 50%;
+}
+#cp-filter-panel .cp-range-max {
+  border-radius: 0 50% 50% 0;
+  z-index: 3;
+}
+#cp-filter-panel .cp-range-thumb:hover,
+#cp-filter-panel .cp-range-thumb:focus-visible {
+  background: #1565C0;
+  outline: 2px solid rgba(30,136,229,0.35);
+  outline-offset: 1px;
+}
+#cp-filter-panel .cp-range-actions {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 6px;
 }
-#cp-filter-panel .cp-range-wrapper input[type="range"] {
-  width: 100%;
-}
-#cp-filter-panel .cp-range-section button {
-  margin-top: 3px;
+#cp-filter-panel .cp-range-actions button,
+#cp-filter-panel .cp-decode-btn {
   font-size: 10px;
   padding: 2px 6px;
   cursor: pointer;
@@ -229,6 +279,32 @@ const PANEL_CSS = `
   border: 1px solid #ccc;
   border-radius: 3px;
   color: #555;
+}
+#cp-filter-panel .cp-range-actions button:hover {
+  background: #e8e8e8;
+}
+#cp-filter-panel .cp-range-actions .cp-range-default {
+  margin-left: auto;
+}
+#cp-filter-panel .cp-range-actions button.cp-active {
+  background: #2e7d32;
+  border-color: #1b5e20;
+  color: #fff;
+}
+#cp-filter-panel .cp-decode-btn {
+  width: 100%;
+  margin-top: 6px;
+  background: #6A1B9A;
+  border-color: #4A148C;
+  color: #fff;
+  font-weight: 600;
+}
+#cp-filter-panel .cp-decode-btn:hover {
+  background: #4A148C;
+}
+#cp-filter-panel .cp-decode-btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 #cp-filter-panel .cp-no-data {
   padding: 10px;
@@ -264,7 +340,7 @@ const PANEL_CSS = `
   gap: 8px;
   padding: 5px 8px;
   border-top: 1px solid #ddd;
-  font-size: 10px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 #cp-filter-panel .cp-footer a {

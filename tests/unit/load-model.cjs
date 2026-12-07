@@ -50,6 +50,8 @@ const EXPORTS = [
   'loadCatalogue',
   'compareProductEntries',
   'normalizeSku',
+  'packCountFromPack',
+  'RANGE_CONFIG',
   'lineNameFor',
   'lineForParentName',
   'LINE_OVERRIDES',

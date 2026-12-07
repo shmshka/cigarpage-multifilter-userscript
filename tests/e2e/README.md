@@ -50,10 +50,11 @@ rate-limited). A skip is counted separately and never hides a failure.
   moved.
 
 - **live** — deal-list, deal-grid and category pages. Asserts the panel builds,
-  brands resolve, filters hide and restore rows, SKU, line and brand hiding
-  persist, category cards purge by catalogue line, panel collapse/font/position
-  state is saved, the Purged tab lists what is hidden, a recommendation carousel
-  is not mistaken for a listing, and the cart is unchanged afterwards.
+  brands resolve, range controls and defaults are present, filters hide and
+  restore rows, SKU, line and brand hiding persist, category cards purge by
+  catalogue line, panel collapse/font/position state is saved, the Purged tab
+  lists what is hidden, a recommendation carousel is not mistaken for a listing,
+  and the cart is unchanged afterwards.
 
   Sale pages are **discovered from the deals feed at run time**, never named:
   those pages rotate daily, and a stale slug reads as a product failure. A

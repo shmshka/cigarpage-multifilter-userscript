@@ -374,6 +374,46 @@ async function main() {
         suite.assert(ps.countInActions, 'overall count sits in the actions row');
         suite.assert(ps.countSameLine, 'overall count shares the buttons line');
         suite.assert(ps.countRightAligned, 'overall count stays right-aligned');
+        const general = asJson(
+          await client.evalJS(`(function(){
+          var sections = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-range-section'));
+          return JSON.stringify({
+            labels: sections.map(function(s){ return s.querySelector('.cp-range-title').textContent.trim(); }),
+            singleBars: sections.every(function(s){ return s.querySelectorAll('.cp-range-track').length <= 1; }),
+            thumbs: sections.map(function(s){ return s.querySelectorAll('.cp-range-thumb').length; }),
+            defaults: sections.every(function(s){ return !!s.querySelector('.cp-range-default'); }),
+            clears: sections.every(function(s){ return !!s.querySelector('.cp-range-actions button'); }),
+            decode: !!document.getElementById('cp-decode-prices-btn'),
+            footerSize: parseFloat(getComputedStyle(document.querySelector('.cp-footer')).fontSize)
+          });
+        })()`)
+        );
+        suite.sortedEq(
+          general.labels,
+          ['Price per Package', 'Price per Stick', 'Gauge', 'Length'],
+          'General tab has the four range filters'
+        );
+        suite.assert(general.singleBars, 'each range filter uses one bar');
+        suite.eq(general.thumbs, [2, 2, 2, 2], 'each range filter has two handles');
+        suite.assert(general.defaults, 'every range filter offers Set Default');
+        suite.assert(general.clears, 'every range filter keeps Clear Range');
+        suite.assert(general.decode, 'Price per Package offers Decode Secret Prices');
+        suite.assert(general.footerSize >= 11, 'footer links are slightly larger');
+        const handlesMeet = asJson(
+          await client.evalJS(`(function(){
+          var section = document.querySelector('.cp-range-section[data-range-id="gauge"]');
+          var min = section.querySelector('.cp-range-min');
+          var max = section.querySelector('.cp-range-max');
+          max.dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true}));
+          min.dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true}));
+          var a = min.getBoundingClientRect();
+          var b = max.getBoundingClientRect();
+          var clear = section.querySelector('.cp-range-actions button');
+          if (clear) clear.click();
+          return JSON.stringify({gap: Math.abs(a.right - b.left)});
+        })()`)
+        );
+        suite.assert(handlesMeet.gap < 1, 'range handles meet as one circle without crossing');
         suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging', 'Purged'], 'four tabs present');
         suite.assert(ps.footer, 'footer links present');
         suite.assert(
@@ -449,11 +489,12 @@ async function main() {
           )
         );
         suite.assert(info.visible, 'right-click opens a menu');
-        // The menu is three actions only: no heading, no product name, no SKU line.
+        // Product menus carry only row actions: no heading, product name, SKU line,
+        // or single-pack measurement.
         suite.assert(info.text.indexOf(sku) === -1, 'the menu does not print the SKU', info.text);
         suite.assert(
-          info.text.indexOf('Measure cart price') !== -1,
-          'the menu offers a measurement',
+          info.text.indexOf('Measure cart price') === -1,
+          'the menu no longer offers a single-pack measurement',
           info.text
         );
         suite.assert(/Hide This SKU/.test(info.text), 'the menu offers a SKU purge', info.text);

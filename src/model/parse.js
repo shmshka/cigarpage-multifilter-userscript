@@ -14,12 +14,22 @@ const TAB_CONFIG = [
 const RANGE_CONFIG = [
   {
     id: 'price',
-    label: 'Price',
+    label: 'Price per Package',
     dataKey: 'price',
     minKey: 'priceMin',
     maxKey: 'priceMax',
     stateKey: 'priceRange',
     step: 0.25,
+    format: value => '$' + value.toFixed(2),
+  },
+  {
+    id: 'pricePerStick',
+    label: 'Price per Stick',
+    dataKey: 'pricePerStick',
+    minKey: 'pricePerStickMin',
+    maxKey: 'pricePerStickMax',
+    stateKey: 'pricePerStickRange',
+    step: 0.05,
     format: value => '$' + value.toFixed(2),
   },
   {
@@ -96,6 +106,11 @@ function derivePackFromName(name) {
   if (isBox) return count !== null ? 'Box of ' + count : 'Box';
   if (count !== null) return count + ' Cigars';
   return '';
+}
+
+function packCountFromPack(raw) {
+  const match = String(raw == null ? '' : raw).match(/\d+/);
+  return match ? parseInt(match[0], 10) : null;
 }
 
 // "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge. A mixed

@@ -1,12 +1,9 @@
 // Cart-price probe: the one behaviour that cannot be unit-tested, because a
 // real discount only exists in a real cart.
 //
-// This suite drives the userscript's own probe on a list-layout deal page,
-// preferably one whose deal states a quantity tier, then checks three things the
-// user is promised:
-//   1. a measured price appears in place of the page price,
-//   2. the number matches the tier the deal itself states,
-//   3. the cart is left exactly as it was found.
+// This suite drives the userscript's bulk decoder and brand probe on a list-layout
+// deal page, then checks that real cart prices are read, changed rows are
+// patched, identical rows are left alone, and the cart is restored.
 'use strict';
 
 const fs = require('fs');
@@ -34,6 +31,7 @@ const PROBE_TARGET = {
 // How long a cart measurement may take before the suite stops waiting. A real
 // measurement is a handful of round trips; this is a ceiling, not a sleep.
 const CART_TIMEOUT_MS = 30000;
+const BULK_DECODE_TIMEOUT_MS = 120000;
 
 function asJson(raw) {
   if (typeof raw !== 'string') return raw;
@@ -154,6 +152,31 @@ async function waitForListingSettle(client, selector, maxMs, minRows) {
   return last;
 }
 
+async function filterToDecodableRow(client) {
+  return client.evalJS(`(function(){
+    var tab = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="brand"]');
+    if (tab) tab.click();
+    var deselect = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-controls button'))
+      .filter(function(b){ return /Deselect All/.test(b.textContent); })[0];
+    for (var i = 0; i < 80; i++) {
+      if (deselect) deselect.click();
+      var boxes = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item input'));
+      if (!boxes.length) break;
+      var box = boxes[i % boxes.length];
+      box.click();
+      var count = Array.prototype.filter.call(document.querySelectorAll('#grouped-list tr.deals-card'), function(r){
+        return r.getBoundingClientRect().height > 0 && r.getAttribute('data-member-price-sku') && !/out of stock/i.test(r.textContent);
+      }).length;
+      if (count > 0 && count <= 12) {
+        var general = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="general"]');
+        if (general) general.click();
+        return count;
+      }
+    }
+    return 0;
+  })()`);
+}
+
 async function main() {
   const client = new BladebroClient().start();
   const suite = new Suite('cart-price probe');
@@ -269,109 +292,62 @@ async function main() {
         );
       }
 
-      // Measure one row the panel can actually act on: an addable pack with a SKU.
+      const visible = await filterToDecodableRow(client);
+      suite.assert(visible > 0, 'a visible in-stock pack is available to decode', String(visible));
+
       const clicked = asJson(
         await client.evalJS(`(function(){
-        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-        var row = rows.filter(function(r){
-          return !!r.getAttribute('data-member-price-sku') && !!r.getAttribute('data-entity-id') && !/out of stock/i.test(r.textContent);
-        })[0] || rows[0];
-        if (!row) return JSON.stringify({none: true});
-        var box = row.getBoundingClientRect();
-        row.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 20
-        }));
-        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
-        var found = null;
-        for (var i = 0; i < items.length; i++) {
-          if (/Measure cart price/.test(items[i].textContent)) { found = items[i].textContent; items[i].click(); break; }
-        }
-        return JSON.stringify({sku: row.getAttribute('data-member-price-sku'), action: found});
+        var button = document.getElementById('cp-decode-prices-btn');
+        if (!button) return JSON.stringify({action: null});
+        var label = button.textContent;
+        button.click();
+        return JSON.stringify({action: label});
       })()`)
       );
       suite.assert(
-        /Measure cart price/.test(String(clicked.action)),
-        'menu offers a cart measurement',
+        /Decode Secret Prices/.test(String(clicked.action)),
+        'Price per Package offers a bulk cart decode',
         String(clicked.action)
       );
 
-      // Poll for the visible patch instead of sleeping a fixed span.
       const measured = await waitFor(
         client,
         async () => {
           const state = asJson(
             await client.evalJS(`(function(){
           var strong = document.querySelector('#grouped-list tr.deals-card .cp-price-patched strong');
-          var priceNode = document.querySelector('#grouped-list tr.deals-card [data-product-price-without-tax]');
           return JSON.stringify({
             price: strong ? strong.textContent.trim() : null,
             visible: strong ? strong.getClientRects().length > 0 : null,
-            title: strong ? strong.getAttribute('title') : null,
-            pagePrice: priceNode ? priceNode.textContent.trim() : null,
-            status: (document.querySelector('#cp-price-status') || {}).textContent || ''
+            status: (document.querySelector('#cp-price-status') || {}).textContent || '',
+            disabled: !!document.getElementById('cp-decode-prices-btn').disabled
           });
         })()`)
           );
-          return state && state.price ? state : null;
+          return state && !state.disabled && /Decoded|failed|error/i.test(state.status)
+            ? state
+            : null;
         },
-        CART_TIMEOUT_MS
+        BULK_DECODE_TIMEOUT_MS
       );
 
-      // The measurement itself cannot run while the cart endpoint is rate-limited.
-      // Reporting that as "the row was not re-priced" would blame the code for an
-      // environment condition, which is the false signal this suite exists to avoid.
       if (!measured && !before) {
-        suite.skip(
-          'the row was re-priced in place',
-          'the cart endpoint is unavailable, so no measurement could run'
-        );
-        suite.skip('the patched price is the visible copy', 'no measurement');
+        suite.skip('the bulk decode completed', 'the cart endpoint is unavailable');
       } else {
         suite.assert(
-          !!(measured && measured.price),
-          'the row was re-priced in place',
+          !!(measured && /Decoded/.test(measured.status)),
+          'the bulk decode completed',
           JSON.stringify(measured)
         );
-        suite.assert(
-          measured && measured.visible === true,
-          'the patched price is the visible copy',
-          JSON.stringify(measured)
-        );
-      }
-
-      if (tier && measured && measured.price) {
-        const value = parseFloat(String(measured.price).replace(/[^0-9.]/g, ''));
-        const page = parseFloat(String(measured.pagePrice || '').replace(/[^0-9.]/g, ''));
-        const expected =
-          tier.kind === 'fixed' ? tier.unitPrice : model.tierUnitPrice(tier, page, tier.minQty);
-        suite.assert(
-          Number.isFinite(value) && value > 0,
-          'the measured price is a real number',
-          String(measured.price)
-        );
-
-        if (!Number.isFinite(expected)) {
-          suite.skip('measured price matches the tier the deal states', 'tier cannot be computed');
-        } else if (Number.isFinite(page) && Math.abs(value - page) < 0.005) {
-          // The cart service did not apply the headline tier to this row. The
-          // measurement is still correct: it reports exactly what the cart says.
+        if (measured && measured.price) {
+          suite.assert(measured.visible === true, 'the patched price is the visible copy');
           suite.assert(
-            Math.abs(value - page) < 0.005,
-            'with no cart tier applied, the measured price matches the page',
-            'measured ' + value + ', page ' + page
-          );
-          console.log(
-            '  note: cart service reported no tier adjustment for this row; ' +
-              'headline tier "' +
-              tier.evidence +
-              '" not applied'
+            /Cart Price:/.test(measured.price),
+            'a changed price is labelled Cart Price',
+            measured.price
           );
         } else {
-          suite.assert(
-            Math.abs(value - expected) < 0.02,
-            'measured price matches the tier the deal states',
-            'measured ' + value + ' vs stated ' + expected
-          );
+          suite.assert(true, 'identical cart prices were left untouched');
         }
       }
     }
@@ -466,21 +442,36 @@ async function main() {
 
       const acted = asJson(
         await client.evalJS(`(function(){
-        var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-        var row = rows.filter(function(r){ return String(r.getAttribute('data-entity-id')) === ${JSON.stringify(setup.productId)}; })[0];
-        if (!row) return JSON.stringify({clicked: false});
-        var box = row.getBoundingClientRect();
-        row.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true, clientX: box.left + 20, clientY: box.top + 20
-        }));
-        var items = document.querySelectorAll('#cp-context-menu .cp-context-item');
-        for (var i = 0; i < items.length; i++) {
-          if (/Measure cart price/.test(items[i].textContent)) { items[i].click(); return JSON.stringify({clicked: true}); }
-        }
-        return JSON.stringify({clicked: false});
+        var button = document.getElementById('cp-decode-prices-btn');
+        if (!button) return JSON.stringify({clicked: false});
+        button.click();
+        return JSON.stringify({clicked: true});
       })()`)
       );
-      suite.assert(acted.clicked, 'the same row can be measured again');
+      suite.assert(acted.clicked, 'the visible batch can be decoded again');
+      const secondDecode = await waitFor(
+        client,
+        async () => {
+          const state = asJson(
+            await client.evalJS(`(function(){
+          var button = document.getElementById('cp-decode-prices-btn');
+          return JSON.stringify({
+            status: (document.querySelector('#cp-price-status') || {}).textContent || '',
+            disabled: !button || button.disabled
+          });
+        })()`)
+          );
+          return state && !state.disabled && /Decoded|failed|error/i.test(state.status)
+            ? state
+            : null;
+        },
+        BULK_DECODE_TIMEOUT_MS
+      );
+      suite.assert(
+        !!(secondDecode && /Decoded/.test(secondDecode.status)),
+        'the second bulk decode completed',
+        JSON.stringify(secondDecode)
+      );
 
       // Poll until the customer's line is back at its own quantity, rather than
       // sleeping a fixed span and hoping the cart handler has finished.

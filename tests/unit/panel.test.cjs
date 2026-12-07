@@ -20,6 +20,9 @@ const EXPOSE = [
   'percentOffFor',
   'measurementQuantity',
   'lineOf',
+  'rangeValueFor',
+  'boundedRange',
+  'recomputeRanges',
   'loadState',
   'freshUnchecked',
   'roundRangeValue',
@@ -235,6 +238,58 @@ test('ranges exclude rows outside them and keep unmeasured rows', async () => {
   // A row with no price is not a row cheap enough to include, and excluding it
   // would hide a product the user never filtered on.
   assert.strictEqual(api.rowPassesFilters(entry({ price: NaN }), null), true);
+});
+
+test('range handles may meet but never cross', async () => {
+  const api = await panel();
+  const config = { step: 1 };
+  assert.deepStrictEqual(api.boundedRange(config, 'min', 25, { min: 10, max: 20 }, 0, 30), {
+    min: 20,
+    max: 20,
+  });
+  assert.deepStrictEqual(api.boundedRange(config, 'max', 5, { min: 10, max: 20 }, 0, 30), {
+    min: 10,
+    max: 10,
+  });
+  assert.deepStrictEqual(api.boundedRange(config, 'min', 12, { min: 10, max: 20 }, 0, 30), {
+    min: 12,
+    max: 20,
+  });
+});
+
+test('saved range defaults load and clamp to the current catalogue bounds', async () => {
+  const api = await panel({
+    rangeDefaults: {
+      price: { min: 10, max: 20 },
+      pricePerStick: { min: 1, max: 3 },
+    },
+  });
+  const rows = [
+    entry({ sku: 'A', price: 5, pack: '10 Cigars', sizeGauge: 50, sizeLength: 5 }),
+    entry({ sku: 'B', price: 25, pack: '5 Cigars', sizeGauge: 60, sizeLength: 6 }),
+  ];
+  api.setRowData(new Map(rows.map(row => [row, row])));
+  api.recomputeRanges();
+  assert.deepStrictEqual(api.getState().priceRange, { min: 10, max: 20 });
+  assert.deepStrictEqual(api.getState().pricePerStickRange, { min: 1, max: 3 });
+});
+
+test('price per stick uses the pack count and a measured price when present', async () => {
+  const api = await panel();
+  const config = { id: 'pricePerStick' };
+  const row = entry({ sku: 'A', price: 20, pack: '10 Cigars' });
+  assert.strictEqual(api.rangeValueFor(row, config), 2);
+  api.getPriceProbe().prices.set('A', { ok: true, unitPrice: 15, qty: 1, pagePrice: 20 });
+  assert.strictEqual(api.rangeValueFor(row, config), 1.5);
+  assert.strictEqual(api.rangeValueFor(row, { id: 'price' }), 15);
+});
+
+test('price per stick filters packages by their unit cost', async () => {
+  const api = await panel();
+  applyState(api, { pricePerStickRange: { min: 1, max: 2 } });
+  assert.strictEqual(api.rowPassesFilters(entry({ price: 20, pack: '10 Cigars' }), null), true);
+  assert.strictEqual(api.rowPassesFilters(entry({ price: 30, pack: '10 Cigars' }), null), false);
+  assert.strictEqual(api.rowPassesFilters(entry({ price: 30, pack: '20 Cigars' }), null), true);
 });
 
 test('an unchecked value hides only rows that carry it', async () => {
@@ -1008,6 +1063,76 @@ test('a cached price node is re-resolved when its row was re-rendered', async ()
 
   assert.strictEqual(entry.elPrice, newPrice, 'the live node replaced the detached one');
   assert.match(newPrice.innerHTML, /\$8\.00/);
+});
+
+test('bulk decode inserts a purple Cart Price only when the price changed', async () => {
+  const price = {
+    innerHTML: '$10.00',
+    textContent: '$10.00',
+    title: '',
+    classList: { add: () => {}, remove: () => {} },
+    getClientRects: () => [{}],
+  };
+  const source = {
+    querySelector: () => null,
+    querySelectorAll: selector =>
+      String(selector).includes('data-product-price-without-tax') ? [price] : [],
+    contains: node => node === price,
+  };
+  const entry = {
+    data: { layout: 'deal-list', sku: 'SKU-1', price: 10, name: 'Row' },
+    row: source,
+    hideTarget: source,
+  };
+  const api = await loadSources({ expose: ['applyDecodedPrices'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(new Map([[{}, entry]]));
+  api.getPriceProbe().prices.set('SKU-1', {
+    ok: true,
+    unitPrice: 8,
+    qty: 1,
+    pagePrice: 10,
+    bulk: true,
+  });
+
+  api.applyDecodedPrices();
+  assert.match(price.innerHTML, /text-decoration:line-through/);
+  assert.match(price.innerHTML, /Cart Price: \$8\.00/);
+  assert.match(price.innerHTML, /#6A1B9A/);
+});
+
+test('bulk decode leaves an unchanged price untouched', async () => {
+  const price = {
+    innerHTML: '$10.00',
+    textContent: '$10.00',
+    title: '',
+    classList: { add: () => {}, remove: () => {} },
+    getClientRects: () => [{}],
+  };
+  const source = {
+    querySelector: () => null,
+    querySelectorAll: selector =>
+      String(selector).includes('data-product-price-without-tax') ? [price] : [],
+    contains: node => node === price,
+  };
+  const entry = {
+    data: { layout: 'deal-list', sku: 'SKU-1', price: 10, name: 'Row' },
+    row: source,
+    hideTarget: source,
+  };
+  const api = await loadSources({ expose: ['applyDecodedPrices'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(new Map([[{}, entry]]));
+  api.getPriceProbe().prices.set('SKU-1', {
+    ok: true,
+    unitPrice: 10,
+    qty: 1,
+    pagePrice: 10,
+    bulk: true,
+  });
+
+  api.applyDecodedPrices();
+  assert.strictEqual(price.innerHTML, '$10.00');
 });
 
 test('a measurement moves from a hidden price copy to the visible one', async () => {

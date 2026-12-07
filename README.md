@@ -4,7 +4,9 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 
 ## Features
 
-- Filter products by **price**, **gauge**, **length**, **brand**, and **packaging**
+- Filter products by **price per package**, **price per stick**, **gauge**,
+  **length**, **brand**, and **packaging**
+- Save any range as a **default** that loads automatically on future visits
 - **Loads the whole listing without moving the page** — the site shows 12 items
   at a time, and the panel fetches the remaining pages in the background, then
   reports the real total. This includes the pages before the one you opened: a
@@ -12,19 +14,18 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - Toggle to **hide sold-out** items
 - **Alphabetize** products by brand, then title
 - **One-click details** — injects each product's description under its row
-- **Cart prices on demand** — measure what the cart actually charges for one pack,
-  or measure one pack of a brand and apply that discount to every product of the
-  brand on the page. A measured price replaces the page price, shown in purple
-  with the label reading **Cart**. There is no page/cart switch: a measured price
-  is always shown.
+- **Cart prices on demand** — decode every visible in-stock pack in one cart
+  batch, or measure one pack of a brand and apply that discount to every product
+  of the brand. Changed prices show the original struck through and a purple
+  **Cart Price:**. Identical prices stay untouched.
 - Brands come from CigarPage's own brand data, so each product has one primary
   brand, and any brand the site publishes in lowercase or ALL CAPS is shown in
   proper case. Mixed multi-brand bundles also name their secondary brands.
 - Right-click a **product** to hide its exact pack or its **product line**;
   right-click a **brand** in the panel's Brand tab to measure or hide the brand
-- Panel position, collapsed state, hidden brands/lines/SKUs and font size persist
-  between visits. Checkbox and range filters reset
-  on each visit, so a page never opens with products silently missing.
+- Panel position, collapsed state, hidden brands/lines/SKUs, saved range defaults,
+  and font size persist between visits. Checkbox filters and unsaved range
+  adjustments reset on each visit.
 
 Filtering never removes a product from the page. Hidden rows stay in the DOM with
 a `cp-row-hidden` class and a `data-cp-hidden` attribute, so the storefront cannot
@@ -56,6 +57,13 @@ Sale slugs rotate daily, so those two examples are only that.
 A floating panel appears in the bottom-right corner of any CigarPage listing.
 Drag it, resize the panel font, and toggle filters to taste.
 
+### Range filters
+
+The General tab has one bar each for **Price per Package**, **Price per Stick**,
+**Gauge**, and **Length**. The left and right handles meet to form one circle and
+cannot cross. **Clear Range** removes the current adjustment; **Set Default**
+saves that range in local storage and applies it automatically on future visits.
+
 ### Hiding
 
 Right-click a product and the menu offers these actions, with no heading or
@@ -65,7 +73,6 @@ product name in the way:
 |---|---|
 | **Hide This SKU** | hides that exact pack |
 | **Hide This Line** | hides the product line that pack belongs to |
-| **Measure cart price** | measures that pack's real cart price |
 
 Right-click a **brand** in the panel's Brand tab to measure or hide the brand.
 
@@ -85,28 +92,19 @@ lines and SKUs, each with a Restore button.
 
 ### Cart prices
 
-CigarPage applies its quantity discounts in the cart, not on the page - a pack
-listed at $25 can ring up at $19.99 each once four are in the cart. A measurement
-therefore uses the quantity the sale advertises ("$19.99 on 4+" measures at 4),
-falling back to 4 when the page states no tier. Measuring at one unit would only
-ever report the page price.
-
-Right-click a product and choose **Measure cart price** to measure that one pack.
-The row is re-priced in place: the page price is struck through and the measured
-cart price appears in purple, with the price label reading **Cart**. Measurement
-is offered on a specific pack, not on a category card that represents a parent
-product with several packs.
+CigarPage applies its quantity discounts in the cart, not always on the page. The
+**Price per Package** filter includes **Decode Secret Prices**. It adds the
+currently visible, in-stock packs to the cart at quantity 1, asks the deal service
+for the real prices, then restores the cart. Changed rows keep the shown price
+struck through and gain a purple **Cart Price:**. Rows whose cart price matches
+the shown price are left untouched.
 
 Right-click a brand in the Brand tab and choose **Measure brand cart price** to
-measure one pack of that brand and apply its percentage reduction to every
-product of the brand on the page. One measurement describes the whole brand. The
-status line under the panel reports the measurement, or that the cart price
-matches the page price.
+measure one pack at the sale's advertised quantity and apply its percentage
+reduction to every product of that brand on the page.
 
-Every measurement adds a line to your cart or temporarily adjusts an existing
-matching line, reads the real price, then restores the original quantity and
-removes only what it added. The cart is left exactly as it was found, and the
-script never checks out.
+Every decode or measurement restores existing line quantities, removes only what
+it added, and re-prices the cart. The script never checks out.
 
 ### Details and copying
 
