@@ -124,7 +124,10 @@ async function panelState(client) {
       panel: !!p,
       collapsed: p ? p.classList.contains('cp-collapsed') : false,
       tabs: Array.prototype.map.call(document.querySelectorAll('.cp-tab'), function(t){ return t.textContent.trim(); }),
-      count: (document.querySelector('.cp-tab-count') || {}).textContent || '',
+      count: (document.querySelector('.cp-overall-count') || {}).textContent || '',
+      countInActions: !!document.querySelector('.cp-actions .cp-overall-count'),
+      countSameLine: (function(){ var a = document.querySelector('.cp-actions'); var c = document.querySelector('.cp-overall-count'); var b = a && a.querySelector('button'); return !!(c && b && Math.abs(c.getBoundingClientRect().top - b.getBoundingClientRect().top) < 1); })(),
+      countRightAligned: (function(){ var a = document.querySelector('.cp-actions'); var c = document.querySelector('.cp-overall-count'); return !!(a && c && Math.abs(a.getBoundingClientRect().right - c.getBoundingClientRect().right) <= 10); })(),
       mode: Array.prototype.map.call(document.querySelectorAll('.cp-mode-toggle button'), function(b){ return b.textContent.trim() + (b.classList.contains('cp-active') ? '*' : ''); }),
       priceStatus: !!document.getElementById('cp-price-status'),
       priceBars: document.querySelectorAll('.cp-price-bar').length,
@@ -368,6 +371,9 @@ async function main() {
 
         const ps = await panelState(client);
         suite.assert(ps.panel, 'panel built');
+        suite.assert(ps.countInActions, 'overall count sits in the actions row');
+        suite.assert(ps.countSameLine, 'overall count shares the buttons line');
+        suite.assert(ps.countRightAligned, 'overall count stays right-aligned');
         suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging', 'Purged'], 'four tabs present');
         suite.assert(ps.footer, 'footer links present');
         suite.assert(
@@ -1350,7 +1356,7 @@ async function main() {
         }
         return JSON.stringify({
           rows: document.querySelectorAll('#grouped-list tr.deals-card').length,
-          count: (document.querySelector('.cp-tab-count') || {}).textContent || ''
+          count: (document.querySelector('.cp-overall-count') || {}).textContent || ''
         });
       })()`)
         );
@@ -1521,7 +1527,7 @@ async function main() {
           unique: new Set(keys).size,
           unnamed: unnamed,
           backfilled: backfilled,
-          count: (document.querySelector('.cp-tab-count') || {}).textContent || '',
+          count: (document.querySelector('.cp-overall-count') || {}).textContent || '',
           fill: window.__cpListingFill || null
         });
       })()`)

@@ -113,9 +113,13 @@ const PANEL_CSS = `
   border-bottom: 2px solid transparent;
   transition: color 0.15s, border-color 0.15s;
 }
-#cp-filter-panel .cp-tab-count {
+#cp-filter-panel .cp-overall-count {
   margin-left: auto;
-  padding: 6px 10px;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 1.4;
   font-weight: 400;
   opacity: 0.7;
   white-space: nowrap;

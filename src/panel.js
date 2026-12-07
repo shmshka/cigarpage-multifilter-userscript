@@ -1329,9 +1329,6 @@ function buildTabBar() {
     tab.addEventListener('click', () => switchTab(cfg.id));
     tabBar.appendChild(tab);
   }
-  const overallCount = document.createElement('span');
-  overallCount.className = 'cp-tab-count';
-  tabBar.appendChild(overallCount);
   return tabBar;
 }
 
@@ -1396,6 +1393,10 @@ function buildActions() {
   actions.appendChild(alphaBtn);
   actions.appendChild(expandBtn);
   actions.appendChild(soldOutBtn);
+
+  const overallCount = document.createElement('span');
+  overallCount.className = 'cp-overall-count';
+  actions.appendChild(overallCount);
   return actions;
 }
 
@@ -1876,7 +1877,7 @@ function getOverallCounts() {
 
 function updateTabCounts() {
   if (!panel) return;
-  const countEl = panel.querySelector('.cp-tab-count');
+  const countEl = panel.querySelector('.cp-overall-count');
   if (!countEl) return;
   const counts = getOverallCounts();
   countEl.textContent = counts.visible + '/' + counts.total;

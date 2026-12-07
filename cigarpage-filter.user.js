@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.2.2
+// @version      4.2.3
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -4041,9 +4041,13 @@ const PANEL_CSS = `
   border-bottom: 2px solid transparent;
   transition: color 0.15s, border-color 0.15s;
 }
-#cp-filter-panel .cp-tab-count {
+#cp-filter-panel .cp-overall-count {
   margin-left: auto;
-  padding: 6px 10px;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 1.4;
   font-weight: 400;
   opacity: 0.7;
   white-space: nowrap;
@@ -5644,9 +5648,6 @@ function buildTabBar() {
     tab.addEventListener('click', () => switchTab(cfg.id));
     tabBar.appendChild(tab);
   }
-  const overallCount = document.createElement('span');
-  overallCount.className = 'cp-tab-count';
-  tabBar.appendChild(overallCount);
   return tabBar;
 }
 
@@ -5711,6 +5712,10 @@ function buildActions() {
   actions.appendChild(alphaBtn);
   actions.appendChild(expandBtn);
   actions.appendChild(soldOutBtn);
+
+  const overallCount = document.createElement('span');
+  overallCount.className = 'cp-overall-count';
+  actions.appendChild(overallCount);
   return actions;
 }
 
@@ -6191,7 +6196,7 @@ function getOverallCounts() {
 
 function updateTabCounts() {
   if (!panel) return;
-  const countEl = panel.querySelector('.cp-tab-count');
+  const countEl = panel.querySelector('.cp-overall-count');
   if (!countEl) return;
   const counts = getOverallCounts();
   countEl.textContent = counts.visible + '/' + counts.total;
