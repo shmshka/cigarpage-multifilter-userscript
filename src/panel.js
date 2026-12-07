@@ -362,11 +362,17 @@ function lineOf(entry) {
 // page states one.
 function parentNameOf(entry) {
   const row = entry.data || {};
-  // A category card is a parent product with no pack chosen, so the card's own
-  // name is the family.
-  if (row.layout === 'category' && row.name) return String(row.name);
+  // A category card is itself a parent product. Its card title can carry a size
+  // and pack, so the catalogue's parent name is the authority when the ID resolves.
+  if (row.layout === 'category') {
+    if (enrichment && row.productId && enrichment.productFor) {
+      const product = enrichment.productFor(row.productId);
+      if (product && product.name) return String(product.name);
+    }
+    return row.name ? String(row.name) : '';
+  }
   if (!enrichment || !row.sku) return '';
-  const parent = enrichment.productNameForSku(row.sku);
+  const parent = enrichment.productNameForSku(row.sku, row.name || '');
   return parent || '';
 }
 

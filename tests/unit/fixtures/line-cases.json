@@ -1,6 +1,6 @@
 {
-  "capturedAt": "2026-11-27T23:13:51.331Z",
-  "source": "SearchSpring catalogue, every parent product, reviewed one at a time",
+  "capturedAt": "2026-12-07T15:34:00.580Z",
+  "source": "SearchSpring catalogue; wrapper lines kept distinct unless reviewed as one family",
   "overrides": [
     {
       "parent": "1875 Romeo y Julieta",
@@ -159,7 +159,7 @@
     },
     {
       "parent": "Arturo Fuente Claro Candela",
-      "line": "Arturo Fuente",
+      "line": "Arturo Fuente Claro",
       "why": "merge"
     },
     {
@@ -168,24 +168,14 @@
       "why": "merge"
     },
     {
-      "parent": "Arturo Fuente Maduro",
-      "line": "Arturo Fuente",
-      "why": "merge"
-    },
-    {
       "parent": "Arturo Fuente Rosado Sungrown 52 Magnum R 52",
-      "line": "Arturo Fuente Magnum R",
+      "line": "Arturo Fuente Rosado Sungrown Magnum R",
       "why": "rename"
     },
     {
       "parent": "Arturo Fuente Seleccion Dor",
       "line": "Arturo Fuente Seleccion D'Oro",
       "why": "rename"
-    },
-    {
-      "parent": "Arturo Fuente Sun Grown",
-      "line": "Arturo Fuente",
-      "why": "merge"
     },
     {
       "parent": "Asylum 13 Connecticut",
@@ -243,11 +233,6 @@
       "why": "merge"
     },
     {
-      "parent": "Baccarat Maduro",
-      "line": "Baccarat",
-      "why": "merge"
-    },
-    {
       "parent": "Belstaff Shade",
       "line": "Belstaff Bugatti",
       "why": "merge"
@@ -258,23 +243,8 @@
       "why": "merge"
     },
     {
-      "parent": "Blackwatch Habano",
-      "line": "Blackwatch",
-      "why": "merge"
-    },
-    {
-      "parent": "Blackwatch Maduro",
-      "line": "Blackwatch",
-      "why": "merge"
-    },
-    {
       "parent": "Bolivar Cofradia Oscuro",
       "line": "Bolivar Cofradia",
-      "why": "merge"
-    },
-    {
-      "parent": "Brick House Maduro",
-      "line": "Brick House",
       "why": "merge"
     },
     {
@@ -304,12 +274,12 @@
     },
     {
       "parent": "Cain Nub Habano by Oliva",
-      "line": "Cain Nub",
+      "line": "Cain Nub Habano",
       "why": "merge"
     },
     {
       "parent": "Cain Nub Maduro by Oliva",
-      "line": "Cain Nub",
+      "line": "Cain Nub Maduro",
       "why": "merge"
     },
     {
@@ -373,11 +343,6 @@
       "why": "merge"
     },
     {
-      "parent": "Casa de Garcia Sumatra",
-      "line": "Casa de Garcia",
-      "why": "merge"
-    },
-    {
       "parent": "Casa Fernandez Miami Reserva Corojo",
       "line": "Casa Fernandez Miami Reserva",
       "why": "merge"
@@ -385,36 +350,6 @@
     {
       "parent": "Casa Fernandez Miami Reserva Maduro",
       "line": "Casa Fernandez Miami Reserva",
-      "why": "merge"
-    },
-    {
-      "parent": "Casa Magna Colorado",
-      "line": "Casa Magna",
-      "why": "merge"
-    },
-    {
-      "parent": "Casa Magna Connecticut",
-      "line": "Casa Magna",
-      "why": "merge"
-    },
-    {
-      "parent": "Casa Magna Maduro",
-      "line": "Casa Magna",
-      "why": "merge"
-    },
-    {
-      "parent": "Charter Oak Connecticut Broadleaf Maduro",
-      "line": "Charter Oak",
-      "why": "merge"
-    },
-    {
-      "parent": "Charter Oak Connecticut Shade",
-      "line": "Charter Oak",
-      "why": "merge"
-    },
-    {
-      "parent": "Charter Oak Habano",
-      "line": "Charter Oak",
       "why": "merge"
     },
     {
@@ -426,26 +361,6 @@
       "parent": "Class 34 Blend No. 06 Nicaraguan 4x60",
       "line": "Class 34 Blend No. 06 Nicaraguan",
       "why": "rename"
-    },
-    {
-      "parent": "CLE Connecticut",
-      "line": "CLE",
-      "why": "merge"
-    },
-    {
-      "parent": "CLE Corojo",
-      "line": "CLE",
-      "why": "merge"
-    },
-    {
-      "parent": "CLE Habano",
-      "line": "CLE",
-      "why": "merge"
-    },
-    {
-      "parent": "CLE Maduro",
-      "line": "CLE",
-      "why": "merge"
     },
     {
       "parent": "Costa Sunglasses",
@@ -526,16 +441,6 @@
       "parent": "Dentuso Original Folding Knife",
       "line": "",
       "why": "none"
-    },
-    {
-      "parent": "Diamond Crown Maduro",
-      "line": "Diamond Crown",
-      "why": "merge"
-    },
-    {
-      "parent": "Diamond Crown Natural",
-      "line": "Diamond Crown",
-      "why": "merge"
     },
     {
       "parent": "Diesel Vintage Series Maduro",
@@ -648,11 +553,6 @@
       "why": "merge"
     },
     {
-      "parent": "El Coto Habano",
-      "line": "El Coto",
-      "why": "merge"
-    },
-    {
       "parent": "El Galan Habano Campestre",
       "line": "El Galan Campestre",
       "why": "rename"
@@ -683,11 +583,6 @@
       "why": "merge"
     },
     {
-      "parent": "Espinosa Habano",
-      "line": "Espinosa",
-      "why": "merge"
-    },
-    {
       "parent": "Espinosa Knuckle Sandwich Connecticut",
       "line": "Espinosa Knuckle Sandwich",
       "why": "merge"
@@ -700,11 +595,6 @@
     {
       "parent": "Espinosa Knuckle Sandwich Maduro",
       "line": "Espinosa Knuckle Sandwich",
-      "why": "merge"
-    },
-    {
-      "parent": "Espinosa Sumatra",
-      "line": "Espinosa",
       "why": "merge"
     },
     {
@@ -763,16 +653,6 @@
       "why": "rename"
     },
     {
-      "parent": "Factory Throwouts Natural",
-      "line": "Factory Throwouts",
-      "why": "merge"
-    },
-    {
-      "parent": "Factory Throwouts Sweet",
-      "line": "Factory Throwouts",
-      "why": "merge"
-    },
-    {
       "parent": "Ferio Tego Metropolitan Connecticut",
       "line": "Ferio Tego Metropolitan",
       "why": "merge"
@@ -803,21 +683,6 @@
       "why": "merge"
     },
     {
-      "parent": "Flor de Oliva Corojo",
-      "line": "Flor de Oliva",
-      "why": "merge"
-    },
-    {
-      "parent": "Flor de Oliva Maduro",
-      "line": "Flor de Oliva",
-      "why": "merge"
-    },
-    {
-      "parent": "Florida Man Cameroon",
-      "line": "Florida Man",
-      "why": "merge"
-    },
-    {
       "parent": "Fugazi Cigar of the Year - Compare to Cuban Cohiba Behike",
       "line": "Fugazi Cigar of the Year",
       "why": "rename"
@@ -826,16 +691,6 @@
       "parent": "Game by Garcia y Vega Cigarillos",
       "line": "Game by Garcia y Vega",
       "why": "rename"
-    },
-    {
-      "parent": "Got Your 6 Habano",
-      "line": "Got Your 6",
-      "why": "merge"
-    },
-    {
-      "parent": "Gran Cantera Maduro",
-      "line": "Gran Cantera",
-      "why": "merge"
     },
     {
       "parent": "Grande y Gordo Nicaragua Connecticut",
@@ -1113,16 +968,6 @@
       "why": "rename"
     },
     {
-      "parent": "La Gloria Cubana Maduro",
-      "line": "La Gloria Cubana",
-      "why": "merge"
-    },
-    {
-      "parent": "La Gloria Cubana Natural",
-      "line": "La Gloria Cubana",
-      "why": "merge"
-    },
-    {
       "parent": "La Gloria Cubana Serie R Black Maduro",
       "line": "La Gloria Cubana Serie R Black",
       "why": "merge"
@@ -1178,11 +1023,6 @@
       "why": "merge"
     },
     {
-      "parent": "Les Deplorables Habano",
-      "line": "Les Deplorables",
-      "why": "merge"
-    },
-    {
       "parent": "Les Fines Lames Le Feu Brick",
       "line": "",
       "why": "none"
@@ -1209,53 +1049,38 @@
     },
     {
       "parent": "Ministry of Cigars: Alec Bradley Project 40 Robusto",
-      "line": "Ministry of Cigars: Alec Bradley Project 40",
+      "line": "",
       "why": "rename"
     },
     {
       "parent": "Ministry of Cigars: Blackened M81 Grip",
-      "line": "Blackened M81",
+      "line": "",
       "why": "rename"
     },
     {
       "parent": "Ministry of Cigars: Kristoff Vengeance Toro",
-      "line": "Ministry of Cigars: Kristoff Vengeance",
+      "line": "",
       "why": "rename"
     },
     {
       "parent": "Ministry of Cigars: The Natural Prime Grip",
-      "line": "Ministry of Cigars: The Natural",
+      "line": "",
       "why": "rename"
     },
     {
       "parent": "Ministry of Cigars: West Tampa Tobacco Co. Black Grip",
-      "line": "West Tampa Tobacco Co. Black",
+      "line": "",
       "why": "rename"
     },
     {
       "parent": "Montecristo 1935 Anniversary Edición Doble Diamante Red",
-      "line": "Montecristo 1935 Anniversary Doble Diamante",
+      "line": "Montecristo 1935 Anniversary Edición Doble Diamante",
       "why": "rename"
     },
     {
       "parent": "Montecristo White Toro",
       "line": "Montecristo White",
       "why": "rename"
-    },
-    {
-      "parent": "Montesino Gran Corona Maduro",
-      "line": "Montesino",
-      "why": "rename"
-    },
-    {
-      "parent": "Montesino Maduro",
-      "line": "Montesino",
-      "why": "merge"
-    },
-    {
-      "parent": "Montesino Natural",
-      "line": "Montesino",
-      "why": "merge"
     },
     {
       "parent": "NACSA Overruns Connecticut",
@@ -1318,11 +1143,6 @@
       "why": "none"
     },
     {
-      "parent": "Ojo de Buey Connecticut",
-      "line": "Ojo de Buey",
-      "why": "merge"
-    },
-    {
       "parent": "Oliva 2nds Habano 2HAB",
       "line": "Oliva 2nds",
       "why": "rename"
@@ -1360,16 +1180,6 @@
     {
       "parent": "Oliveros Gran Retorno Maduro",
       "line": "Oliveros Gran Retorno",
-      "why": "merge"
-    },
-    {
-      "parent": "Olmec Claro",
-      "line": "Olmec",
-      "why": "merge"
-    },
-    {
-      "parent": "Olmec Maduro",
-      "line": "Olmec",
       "why": "merge"
     },
     {
@@ -1444,7 +1254,7 @@
     },
     {
       "parent": "Penn Standard Double Standard",
-      "line": "Penn Standard",
+      "line": "",
       "why": "rename"
     },
     {
@@ -1558,21 +1368,6 @@
       "why": "merge"
     },
     {
-      "parent": "Perla del Mar Corojo",
-      "line": "Perla del Mar",
-      "why": "merge"
-    },
-    {
-      "parent": "Perla del Mar Maduro",
-      "line": "Perla del Mar",
-      "why": "merge"
-    },
-    {
-      "parent": "Perla del Mar Shade",
-      "line": "Perla del Mar",
-      "why": "merge"
-    },
-    {
       "parent": "Pichardo Clasico Maduro",
       "line": "Pichardo Clasico",
       "why": "merge"
@@ -1585,11 +1380,6 @@
     {
       "parent": "Pichardo Clasico Sumatra",
       "line": "Pichardo Clasico",
-      "why": "merge"
-    },
-    {
-      "parent": "Pirate's Gold Maduro",
-      "line": "Pirate's Gold",
       "why": "merge"
     },
     {
@@ -1650,16 +1440,6 @@
     {
       "parent": "Rocky Patel Catch 22 Connecticut",
       "line": "Rocky Patel Catch 22",
-      "why": "merge"
-    },
-    {
-      "parent": "Rocky Patel Seed to Smoke Classic",
-      "line": "Rocky Patel Seed to Smoke",
-      "why": "merge"
-    },
-    {
-      "parent": "Rocky Patel Seed to Smoke Shade",
-      "line": "Rocky Patel Seed to Smoke",
       "why": "merge"
     },
     {
@@ -1743,11 +1523,6 @@
       "why": "merge"
     },
     {
-      "parent": "Saint Luis Rey Maduro",
-      "line": "Saint Luis Rey",
-      "why": "merge"
-    },
-    {
       "parent": "Saint Luis Rey Serie G Maduro",
       "line": "Saint Luis Rey Serie G",
       "why": "merge"
@@ -1756,21 +1531,6 @@
       "parent": "Saint Luis Rey Serie G Natural",
       "line": "Saint Luis Rey Serie G",
       "why": "merge"
-    },
-    {
-      "parent": "Scratch Blends El Titan de Bronze LE #2 San Andres Toro",
-      "line": "Scratch Blends El Titan de Bronze",
-      "why": "rename"
-    },
-    {
-      "parent": "Scratch Blends El Titan de Bronze LE #4 Habano Oscuro Toro",
-      "line": "Scratch Blends El Titan de Bronze",
-      "why": "rename"
-    },
-    {
-      "parent": "Scratch Blends El Titan de Bronze LE #5 Habano Claro Robusto",
-      "line": "Scratch Blends El Titan de Bronze",
-      "why": "rename"
     },
     {
       "parent": "Scratch Blends Retrohale Serie",
@@ -1908,11 +1668,6 @@
       "why": "merge"
     },
     {
-      "parent": "The Tabernacle Broadleaf Maduro",
-      "line": "The Tabernacle",
-      "why": "merge"
-    },
-    {
       "parent": "The Wise Man Corojo",
       "line": "The Wise Man",
       "why": "merge"
@@ -1926,16 +1681,6 @@
       "parent": "Tres Amigos Habano Dirty Dozen Pack",
       "line": "Tres Amigos Habano",
       "why": "rename"
-    },
-    {
-      "parent": "Unclaimed Habano",
-      "line": "Unclaimed",
-      "why": "merge"
-    },
-    {
-      "parent": "Unclaimed Maduro",
-      "line": "Unclaimed",
-      "why": "merge"
     },
     {
       "parent": "Vector Guardian",
@@ -1971,9 +1716,284 @@
       "parent": "Yeti Rambler Tumbler",
       "line": "",
       "why": "none"
+    },
+    {
+      "parent": "Alec Bradley Texas Lancero",
+      "line": "Alec Bradley Texas",
+      "why": "reviewed correction"
+    },
+    {
+      "parent": "Flor de Oliva Gigante",
+      "line": "Flor de Oliva",
+      "why": "reviewed correction"
+    },
+    {
+      "parent": "Montecristo Espada Conquistador",
+      "line": "Montecristo Espada",
+      "why": "reviewed correction"
+    },
+    {
+      "parent": "Penn Standard LE Stars &amp; Stripes Salamone",
+      "line": "Penn Standard LE Stars & Stripes",
+      "why": "reviewed correction"
     }
   ],
   "passthrough": [
+    {
+      "parent": "Arturo Fuente Maduro",
+      "line": "Arturo Fuente Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Arturo Fuente Sun Grown",
+      "line": "Arturo Fuente Sun Grown",
+      "why": "parent"
+    },
+    {
+      "parent": "Baccarat Maduro",
+      "line": "Baccarat Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Blackwatch Habano",
+      "line": "Blackwatch Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "Blackwatch Maduro",
+      "line": "Blackwatch Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Brick House Maduro",
+      "line": "Brick House Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Casa de Garcia Sumatra",
+      "line": "Casa de Garcia Sumatra",
+      "why": "parent"
+    },
+    {
+      "parent": "Casa Magna Colorado",
+      "line": "Casa Magna Colorado",
+      "why": "parent"
+    },
+    {
+      "parent": "Casa Magna Connecticut",
+      "line": "Casa Magna Connecticut",
+      "why": "parent"
+    },
+    {
+      "parent": "Casa Magna Maduro",
+      "line": "Casa Magna Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Charter Oak Connecticut Broadleaf Maduro",
+      "line": "Charter Oak Connecticut Broadleaf Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Charter Oak Connecticut Shade",
+      "line": "Charter Oak Connecticut Shade",
+      "why": "parent"
+    },
+    {
+      "parent": "Charter Oak Habano",
+      "line": "Charter Oak Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "CLE Connecticut",
+      "line": "CLE Connecticut",
+      "why": "parent"
+    },
+    {
+      "parent": "CLE Corojo",
+      "line": "CLE Corojo",
+      "why": "parent"
+    },
+    {
+      "parent": "CLE Habano",
+      "line": "CLE Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "CLE Maduro",
+      "line": "CLE Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Diamond Crown Maduro",
+      "line": "Diamond Crown Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Diamond Crown Natural",
+      "line": "Diamond Crown Natural",
+      "why": "parent"
+    },
+    {
+      "parent": "El Coto Habano",
+      "line": "El Coto Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "Espinosa Habano",
+      "line": "Espinosa Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "Espinosa Sumatra",
+      "line": "Espinosa Sumatra",
+      "why": "parent"
+    },
+    {
+      "parent": "Factory Throwouts Natural",
+      "line": "Factory Throwouts Natural",
+      "why": "parent"
+    },
+    {
+      "parent": "Factory Throwouts Sweet",
+      "line": "Factory Throwouts Sweet",
+      "why": "parent"
+    },
+    {
+      "parent": "Flor de Oliva Corojo",
+      "line": "Flor de Oliva Corojo",
+      "why": "parent"
+    },
+    {
+      "parent": "Flor de Oliva Maduro",
+      "line": "Flor de Oliva Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Florida Man Cameroon",
+      "line": "Florida Man Cameroon",
+      "why": "parent"
+    },
+    {
+      "parent": "Got Your 6 Habano",
+      "line": "Got Your 6 Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "Gran Cantera Maduro",
+      "line": "Gran Cantera Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "La Gloria Cubana Maduro",
+      "line": "La Gloria Cubana Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "La Gloria Cubana Natural",
+      "line": "La Gloria Cubana Natural",
+      "why": "parent"
+    },
+    {
+      "parent": "Les Deplorables Habano",
+      "line": "Les Deplorables Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "Montesino Gran Corona Maduro",
+      "line": "Montesino Gran Corona Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Montesino Maduro",
+      "line": "Montesino Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Montesino Natural",
+      "line": "Montesino Natural",
+      "why": "parent"
+    },
+    {
+      "parent": "Ojo de Buey Connecticut",
+      "line": "Ojo de Buey Connecticut",
+      "why": "parent"
+    },
+    {
+      "parent": "Olmec Claro",
+      "line": "Olmec Claro",
+      "why": "parent"
+    },
+    {
+      "parent": "Olmec Maduro",
+      "line": "Olmec Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Perla del Mar Corojo",
+      "line": "Perla del Mar Corojo",
+      "why": "parent"
+    },
+    {
+      "parent": "Perla del Mar Maduro",
+      "line": "Perla del Mar Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Perla del Mar Shade",
+      "line": "Perla del Mar Shade",
+      "why": "parent"
+    },
+    {
+      "parent": "Pirate's Gold Maduro",
+      "line": "Pirate's Gold Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Rocky Patel Seed to Smoke Classic",
+      "line": "Rocky Patel Seed to Smoke Classic",
+      "why": "parent"
+    },
+    {
+      "parent": "Rocky Patel Seed to Smoke Shade",
+      "line": "Rocky Patel Seed to Smoke Shade",
+      "why": "parent"
+    },
+    {
+      "parent": "Saint Luis Rey Maduro",
+      "line": "Saint Luis Rey Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Scratch Blends El Titan de Bronze LE #2 San Andres Toro",
+      "line": "Scratch Blends El Titan de Bronze LE #2 San Andres Toro",
+      "why": "parent"
+    },
+    {
+      "parent": "Scratch Blends El Titan de Bronze LE #4 Habano Oscuro Toro",
+      "line": "Scratch Blends El Titan de Bronze LE #4 Habano Oscuro Toro",
+      "why": "parent"
+    },
+    {
+      "parent": "Scratch Blends El Titan de Bronze LE #5 Habano Claro Robusto",
+      "line": "Scratch Blends El Titan de Bronze LE #5 Habano Claro Robusto",
+      "why": "parent"
+    },
+    {
+      "parent": "The Tabernacle Broadleaf Maduro",
+      "line": "The Tabernacle Broadleaf Maduro",
+      "why": "parent"
+    },
+    {
+      "parent": "Unclaimed Habano",
+      "line": "Unclaimed Habano",
+      "why": "parent"
+    },
+    {
+      "parent": "Unclaimed Maduro",
+      "line": "Unclaimed Maduro",
+      "why": "parent"
+    },
     {
       "parent": "Gurkha San Miguel",
       "line": "Gurkha San Miguel",

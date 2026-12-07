@@ -13,6 +13,7 @@ function createEnrichmentIndex() {
   const productsById = new Map();
   const productsBySku = new Map();
   const variantsBySku = new Map();
+  const productNamesBySku = new Map();
   const unresolved = new Set();
   let complete = false;
   let expected = 0;
@@ -46,6 +47,15 @@ function createEnrichmentIndex() {
         optionValue: variant.optionValue,
         optionLabel: variant.optionLabel,
       });
+      // A few catalogue SKUs are shared by two parents. Keep every candidate so
+      // the row title can choose the right family instead of load order deciding.
+      const key = normalizeSku(variant.sku);
+      if (!key) continue;
+      if (!productNamesBySku.has(key)) productNamesBySku.set(key, []);
+      const candidates = productNamesBySku.get(key);
+      if (!candidates.some(candidate => candidate.productId === product.productId)) {
+        candidates.push({ productId: product.productId, name: product.name });
+      }
     }
     return true;
   }
@@ -93,15 +103,40 @@ function createEnrichmentIndex() {
     return productsById.get(String(productId)) || null;
   }
 
-  // The parent product a pack SKU belongs to, or null.
+  // The parent product a pack SKU belongs to, or '' when it cannot be identified.
+  // When a SKU is shared, the row title chooses between the candidate parents.
   //
   // The parent's `name` is the storefront's own title for the product family —
   // "Oliva Serie V Melanio" — which is what a shopper calls the line. A row's own
   // title carries the size and packaging on top of it, so the family name is the
   // better authority when the catalogue knows the pack.
-  function productNameForSku(sku) {
+  function productNameForSku(sku, title) {
     const key = normalizeSku(sku);
     if (!key) return '';
+    const candidates = productNamesBySku.get(key) || [];
+    if (candidates.length === 1) return candidates[0].name || '';
+    if (candidates.length > 1) {
+      const titleKey = brandKey(title);
+      if (!titleKey) return '';
+      let best = null;
+      let bestScore = 0;
+      for (const candidate of candidates) {
+        const nameKey = brandKey(candidate.name);
+        if (!nameKey) continue;
+        const score =
+          titleKey === nameKey
+            ? nameKey.length + 1
+            : titleKey.startsWith(nameKey + ' ')
+              ? nameKey.length
+              : 0;
+        if (score > bestScore) {
+          best = candidate;
+          bestScore = score;
+        }
+      }
+      // An ambiguous SKU with no matching title is not evidence for any parent.
+      return best && best.name ? best.name : '';
+    }
     const variant = variantsBySku.get(key);
     if (variant && variant.name) return variant.name;
     const product = productsBySku.get(key);

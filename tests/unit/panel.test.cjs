@@ -482,12 +482,84 @@ test('a category card is its own family, so it has a line', async () => {
   assert.strictEqual(entry.line, 'oliva serie v melanio');
 });
 
+test('a category card uses the catalogue parent name, not its sized title', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  api.setEnrichment({
+    productNameForSku: () => '',
+    productFor: id => (id === 'uid-1' ? { name: 'Oliva Serie V Melanio' } : null),
+    resolve: () => ({ brand: null, sku: null, source: 'none' }),
+  });
+  const entry = {
+    data: {
+      layout: 'category',
+      productId: 'uid-1',
+      name: 'Oliva Serie V Melanio Natural No. 4 5pk',
+    },
+  };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, 'Oliva Serie V Melanio');
+  assert.strictEqual(entry.line, 'oliva serie v melanio');
+});
+
+test('a category card applies the reviewed line to its catalogue parent', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  api.setEnrichment({
+    productNameForSku: () => '',
+    productFor: id => (id === 'uid-2' ? { name: 'Rocky Patel The Edge Habano' } : null),
+    resolve: () => ({ brand: null, sku: null, source: 'none' }),
+  });
+  const entry = {
+    data: { layout: 'category', productId: 'uid-2', name: 'Rocky Patel The Edge Habano' },
+  };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, 'Rocky Patel The Edge');
+});
+
+test('a category card without a catalogue hit still loses packaging', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  api.setEnrichment({
+    productNameForSku: () => '',
+    productFor: () => null,
+    resolve: () => ({ brand: null, sku: null, source: 'none' }),
+  });
+  const entry = {
+    data: { layout: 'category', productId: 'uid-3', name: 'Oliva Serie V Melanio 5pk' },
+  };
+  api.lineOf(entry);
+  assert.strictEqual(entry.lineName, 'Oliva Serie V Melanio');
+});
+
 test('a pack the catalogue does not know falls back to reading the title', async () => {
   const api = await loadSources({ expose: ['lineOf', 'lineNameFor'] });
   api.setEnrichment(fakeEnrichment({}));
   const entry = { data: { layout: 'deal-list', sku: 'UNKNOWN-SKU', name: 'Montecristo Robusto' } };
   api.lineOf(entry);
   assert.strictEqual(entry.lineName, api.lineNameFor('Montecristo Robusto'));
+});
+
+test('a shared sku passes the row title to the catalogue lookup', async () => {
+  const api = await loadSources({ expose: ['lineOf'] });
+  let seen;
+  api.setEnrichment({
+    productNameForSku: (sku, title) => {
+      seen = { sku, title };
+      return 'Flor de Oliva Gigante';
+    },
+    resolve: () => ({ brand: 'Oliva', sku: 'KB-OLE5060', source: 'dom' }),
+  });
+  const entry = {
+    data: {
+      layout: 'deal-list',
+      sku: 'KB-OLE5060',
+      name: 'Flor de Oliva Gigante 860 [mazo/8]',
+    },
+  };
+  api.lineOf(entry);
+  assert.deepStrictEqual(seen, {
+    sku: 'KB-OLE5060',
+    title: 'Flor de Oliva Gigante 860 [mazo/8]',
+  });
+  assert.strictEqual(entry.lineName, 'Flor de Oliva');
 });
 
 test('a line is resolved once and cached on the entry', async () => {

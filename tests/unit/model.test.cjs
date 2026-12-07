@@ -571,6 +571,31 @@ test('index reports completeness only when told', () => {
   assert.strictEqual(index.expected, 2537);
 });
 
+test('a shared sku uses the row title to choose its parent line', () => {
+  const index = m.createEnrichmentIndex();
+  const add = (productId, name, sku) =>
+    index.addHit({
+      productId,
+      sku,
+      name,
+      brand: 'Oliva',
+      categories: [],
+      variants: [{ sku, optionLabel: name }],
+    });
+  add('uid-flor', 'Flor de Oliva', 'KB-OLE5060');
+  add('uid-gigante', 'Flor de Oliva Gigante', 'KB-OLE5060');
+
+  assert.strictEqual(
+    index.productNameForSku('KB-OLE5060', 'Flor de Oliva Gigante 860 [mazo/8]'),
+    'Flor de Oliva Gigante'
+  );
+  assert.strictEqual(
+    index.productNameForSku('KB-OLE5060', 'Flor de Oliva Corojo Robusto 5pk'),
+    'Flor de Oliva'
+  );
+  assert.strictEqual(index.productNameForSku('KB-OLE5060'), '', 'no arbitrary parent');
+});
+
 // --- cart arithmetic --------------------------------------------------------
 
 test('findCartLine matches on normalised sku before product id', () => {

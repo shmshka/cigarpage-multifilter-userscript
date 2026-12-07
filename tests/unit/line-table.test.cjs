@@ -80,6 +80,102 @@ test('a wrapper that names the line is not folded away', () => {
   assert.strictEqual(m.lineForParentName('Ashton Aged Maduro'), 'Ashton Aged Maduro');
 });
 
+test('a line is not collapsed into a brand with other lines', () => {
+  // These are marketed lines, not wrapper aliases for the bare house. Collapsing
+  // them made "Hide This Line" behave like "Hide Brand" and hid unrelated cigars.
+  const cases = [
+    ['Arturo Fuente Claro Candela', 'Arturo Fuente Claro'],
+    ['Arturo Fuente Maduro', 'Arturo Fuente Maduro'],
+    ['Arturo Fuente Sun Grown', 'Arturo Fuente Sun Grown'],
+    ['CLE Connecticut', 'CLE Connecticut'],
+    ['CLE Corojo', 'CLE Corojo'],
+    ['CLE Habano', 'CLE Habano'],
+    ['CLE Maduro', 'CLE Maduro'],
+    ['Blackwatch Habano', 'Blackwatch Habano'],
+    ['Blackwatch Maduro', 'Blackwatch Maduro'],
+    ['Cain Nub Habano by Oliva', 'Cain Nub Habano'],
+    ['Cain Nub Maduro by Oliva', 'Cain Nub Maduro'],
+    ['Casa Magna Colorado', 'Casa Magna Colorado'],
+    ['Casa Magna Connecticut', 'Casa Magna Connecticut'],
+    ['Casa Magna Maduro', 'Casa Magna Maduro'],
+    ['Flor de Oliva Maduro', 'Flor de Oliva Maduro'],
+    ['Flor de Oliva Corojo', 'Flor de Oliva Corojo'],
+    ['Perla del Mar Shade', 'Perla del Mar Shade'],
+    ['Perla del Mar Corojo', 'Perla del Mar Corojo'],
+    ['Perla del Mar Maduro', 'Perla del Mar Maduro'],
+  ];
+  for (const [parent, expected] of cases) {
+    assert.strictEqual(m.lineForParentName(parent), expected, parent);
+  }
+});
+
+test('limited editions and distinct wrapper lines keep their own names', () => {
+  const cases = [
+    'Rocky Patel Seed to Smoke Shade',
+    'Rocky Patel Seed to Smoke Classic',
+    'Scratch Blends El Titan de Bronze LE #2 San Andres Toro',
+    'Scratch Blends El Titan de Bronze LE #4 Habano Oscuro Toro',
+    'Scratch Blends El Titan de Bronze LE #5 Habano Claro Robusto',
+    'The Tabernacle Broadleaf Maduro',
+    'Olmec Claro',
+    'Olmec Maduro',
+    'Factory Throwouts Natural',
+    'Factory Throwouts Sweet',
+    'Unclaimed Habano',
+    'Unclaimed Maduro',
+  ];
+  for (const parent of cases) assert.strictEqual(m.lineForParentName(parent), parent, parent);
+  assert.strictEqual(m.lineForParentName('Vega Magna'), 'Casa Magna Vega');
+  assert.strictEqual(m.lineForParentName('Vega Magna Toro'), 'Casa Magna Vega');
+  assert.strictEqual(m.lineForParentName('Belstaff Shade'), 'Belstaff Bugatti');
+  assert.strictEqual(m.lineForParentName('Belstaff Sun Grown'), 'Belstaff Bugatti');
+  assert.strictEqual(m.lineForParentName('Partagas'), 'Partagas Classic');
+  assert.strictEqual(m.lineForParentName('Partagas Maduro'), 'Partagas Classic');
+});
+
+test('a parent name loses packaging and size decorations', () => {
+  assert.strictEqual(
+    m.lineForParentName('Oliva Serie V Melanio (5.5"x44)'),
+    'Oliva Serie V Melanio'
+  );
+  assert.strictEqual(m.lineForParentName('Oliva Serie V Melanio 5pk'), 'Oliva Serie V Melanio');
+  assert.strictEqual(
+    m.lineForParentName('Oliva Serie V Melanio [Mazo/25]'),
+    'Oliva Serie V Melanio'
+  );
+});
+
+test('a stated vitola at the end of a parent name is not part of the line', () => {
+  assert.strictEqual(
+    m.lineForParentName('Penn Standard LE Stars &amp; Stripes Salamone'),
+    'Penn Standard LE Stars & Stripes'
+  );
+  assert.strictEqual(m.lineForParentName('Montecristo Espada Conquistador'), 'Montecristo Espada');
+  assert.strictEqual(m.lineForParentName('Flor de Oliva Gigante'), 'Flor de Oliva');
+  assert.strictEqual(m.lineForParentName('Alec Bradley Texas Lancero'), 'Alec Bradley Texas');
+});
+
+test('a one-off Ministry of Cigars product has no line', () => {
+  assert.strictEqual(m.lineForParentName('Ministry of Cigars: Kristoff Vengeance Toro'), '');
+  assert.strictEqual(
+    m.lineForParentName('Ministry of Cigars: Alec Bradley Project 40 Robusto'),
+    ''
+  );
+  assert.strictEqual(m.lineForParentName('Ministry of Cigars: The Natural Prime Grip'), '');
+});
+
+test('storefront wording is corrected without dropping series words', () => {
+  assert.strictEqual(
+    m.lineForParentName('Montecristo 1935 Anniversary Edición Doble Diamante Red'),
+    'Montecristo 1935 Anniversary Edición Doble Diamante'
+  );
+  assert.strictEqual(
+    m.lineForParentName('Arturo Fuente Rosado Sungrown 52 Magnum R 52'),
+    'Arturo Fuente Rosado Sungrown Magnum R'
+  );
+  assert.strictEqual(m.lineForParentName('Illusione Classic Cruzado'), 'Illusione Cruzado');
+});
+
 test('storefront typos are corrected', () => {
   assert.strictEqual(m.lineForParentName('M by Macanduo Espresso'), 'M by Macanudo Espresso');
   assert.strictEqual(m.lineForParentName('Havana Q by Quorom'), 'Havana Q by Quorum');
