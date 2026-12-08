@@ -435,6 +435,13 @@ async function probeCartPriceUnlocked(request) {
 // A row that cannot be added is reported and skipped, not fatal: the accepted
 // lines are still measured, and every accepted line is still removed or
 // restored.
+//
+// The Storefront cart loses updates when mutations run concurrently (verified
+// live for both adds and deletes), so chunks and cleanup stay sequential. Live
+// tests accepted both a 50-item and a 100-item bulk add with HTTP 200 in about a
+// second each; 50 halves the request count of a 20 chunk while keeping a
+// rejected chunk's per-item fallback bounded.
+const BULK_ADD_CHUNK_SIZE = 50;
 
 function probeItemKey(item) {
   return normalizeSku(item && item.sku) || String((item && item.productId) || '');
@@ -607,24 +614,33 @@ async function runBulkProbe(normalized, state, result) {
 
   if (pending.length) {
     for (const record of pending) record.addAttempted = true;
-    try {
-      const addedCart = await addLines(
-        state.cartId,
-        pending.map(record => bulkLineFor(record.item))
-      );
-      if (addedCart && cartLines(addedCart).length) current = addedCart;
-    } catch (_bulkError) {
-      // One refused line rejects the whole array. Retry one at a time so a bad
-      // row costs only its own price; every accepted line is still cleaned up.
-      for (const record of pending) {
-        try {
-          const addedCart = await addLine(state.cartId, bulkLineFor(record.item));
-          if (addedCart && cartLines(addedCart).length) current = addedCart;
-        } catch (err) {
-          record.failed = true;
-          result.errors.push(
-            probeItemError(record.item, err && err.message ? err.message : String(err))
-          );
+    for (let offset = 0; offset < pending.length; offset += BULK_ADD_CHUNK_SIZE) {
+      const chunk = pending.slice(offset, offset + BULK_ADD_CHUNK_SIZE);
+      result.bulkAdds++;
+      try {
+        const addedCart = await addLines(
+          state.cartId,
+          chunk.map(record => bulkLineFor(record.item))
+        );
+        if (addedCart && cartLines(addedCart).length) current = addedCart;
+      } catch (bulkError) {
+        // Keep the real batch failure visible. One bad row rejects its chunk;
+        // only this chunk falls back to sequential single adds.
+        result.bulkErrors.push({
+          size: chunk.length,
+          error: bulkError && bulkError.message ? bulkError.message : String(bulkError),
+        });
+        for (const record of chunk) {
+          try {
+            const addedCart = await addLine(state.cartId, bulkLineFor(record.item));
+            result.singleAdds++;
+            if (addedCart && cartLines(addedCart).length) current = addedCart;
+          } catch (err) {
+            record.failed = true;
+            result.errors.push(
+              probeItemError(record.item, err && err.message ? err.message : String(err))
+            );
+          }
         }
       }
     }
@@ -752,6 +768,9 @@ async function decodeCartPrices(requests) {
     measured: result.measured,
     failed: result.failed,
     errors: result.errors,
+    bulkAdds: result.bulkAdds,
+    singleAdds: result.singleAdds,
+    bulkErrors: result.bulkErrors,
     cartAmount: result.cartAmount,
     adjustment: result.adjustment,
   };
@@ -768,6 +787,9 @@ async function probeCartPricesUnlocked(request) {
     measured: 0,
     failed: 0,
     errors: normalized.errors.slice(),
+    bulkAdds: 0,
+    singleAdds: 0,
+    bulkErrors: [],
     cartAmount: null,
     adjustment: null,
   };

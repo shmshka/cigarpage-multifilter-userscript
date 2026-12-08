@@ -355,6 +355,16 @@ async function main() {
         } else {
           suite.assert(true, 'identical cart prices were left untouched');
         }
+        const cached = asJson(
+          await client.evalJS(`(function(){
+          var raw = localStorage.getItem('cigarpage-decoded-prices');
+          if (!raw) return JSON.stringify({ entries: 0 });
+          var data = JSON.parse(raw);
+          var sale = data.sales && data.sales[location.origin + location.pathname];
+          return JSON.stringify({ entries: sale && sale.entries ? Object.keys(sale.entries).length : 0 });
+        })()`)
+        );
+        suite.assert(cached.entries > 0, 'decoded prices are cached for this sale page');
       }
     }
 

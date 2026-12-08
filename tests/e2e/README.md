@@ -71,8 +71,9 @@ rate-limited). A skip is counted separately and never hides a failure.
   with 484 backfilled.
 
 - **probe** — runs the purple **Decode Secret Prices** action on a narrowed
-  visible set, checks the status and any changed-price patch, confirms a
-  customer's existing cart line survives, and verifies the cart is restored.
+  visible set, checks the status and any changed-price patch, confirms the decoded
+  prices were cached for that sale page, confirms a customer's existing cart line
+  survives, and verifies the cart is restored.
 
   It snapshots the cart first and removes **only the lines it added**; it never
   clears the cart. If the cart cannot be read, the probe skips instead of mutating

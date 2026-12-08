@@ -983,6 +983,7 @@ async function decodeVisiblePrices() {
         request.sku || request.productId,
         Object.assign({}, result, { bulk: true })
       );
+      cacheDecodedPrices([request], { [normalizePriceCacheSku(request.sku)]: result.unitPrice });
       setProbeStatus(priceProbe, 'ready', 'Decoded 1 of 1 visible cart prices');
       applyDecodedPrices();
       refreshRangeFilters();
@@ -1009,10 +1010,14 @@ async function decodeVisiblePrices() {
       });
       decoded++;
     }
+    cacheDecodedPrices(requests, result.prices);
+    const fallback = result.singleAdds
+      ? '; ' + result.singleAdds + ' item(s) retried individually'
+      : '';
     setProbeStatus(
       priceProbe,
       'ready',
-      'Decoded ' + decoded + ' of ' + requests.length + ' visible cart prices'
+      'Decoded ' + decoded + ' of ' + requests.length + ' visible cart prices' + fallback
     );
     applyDecodedPrices();
     refreshRangeFilters();
@@ -1078,13 +1083,60 @@ function applyDecodedPrices() {
   for (const [, entry] of rowData) applyDecodedPrice(entry);
 }
 
+// Decoded prices belong to the sale URL that produced them. The same SKU can
+// carry a different secret price on another sale, so the cache key includes the
+// page path and a cached measurement is ignored when the shown price changes.
+function restoreDecodedPriceCache() {
+  const cached = readPriceCache(localStorage, location, Date.now());
+  let restored = 0;
+  for (const [sku, entry] of Object.entries(cached)) {
+    if (priceProbe.prices.has(sku)) continue;
+    priceProbe.prices.set(sku, {
+      ok: true,
+      unitPrice: entry.unitPrice,
+      qty: entry.qty,
+      pagePrice: entry.pagePrice,
+      measuredAt: entry.timestamp,
+      bulk: true,
+      cached: true,
+    });
+    restored++;
+  }
+  return restored;
+}
+
+function cacheDecodedPrices(requests, prices) {
+  const measurements = {};
+  const now = Date.now();
+  for (const request of requests) {
+    const sku = normalizePriceCacheSku(request.sku);
+    const unitPrice = prices && prices[sku];
+    if (!sku || !Number.isFinite(unitPrice)) continue;
+    measurements[sku] = {
+      unitPrice,
+      pagePrice: Number(request.pagePrice),
+      qty: 1,
+      timestamp: now,
+    };
+  }
+  return mergePriceCache(localStorage, location, measurements, now);
+}
+
 // The best price known for a row, or null.
 //
 // A price is shown only after the bulk decoder measured that exact pack.
 function measuredPriceFor(entry) {
   const key = entry.data.sku || entry.data.productId;
-  const direct = priceProbe.prices.get(key);
+  const direct = priceProbe.prices.get(key) || priceProbe.prices.get(normalizeSku(key));
   if (!direct || !direct.ok) return null;
+  if (
+    direct.cached &&
+    Number.isFinite(direct.pagePrice) &&
+    Number.isFinite(Number(entry.data.price)) &&
+    Math.round(direct.pagePrice * 100) !== Math.round(Number(entry.data.price) * 100)
+  ) {
+    return null;
+  }
   return {
     unitPrice: direct.unitPrice,
     qty: direct.qty,

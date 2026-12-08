@@ -47,6 +47,7 @@ function makeShop(options) {
     failAdjust: !!opts.failAdjust,
     failBulk: !!opts.failBulk,
     failDelete: !!opts.failDelete,
+    bulkFailuresRemaining: opts.failBulkOnce ? 1 : 0,
   };
 
   shop.priceFor = line => {
@@ -113,8 +114,13 @@ function makeShop(options) {
         const body = JSON.parse(init.body);
         const requested = body.lineItems || [];
         const rejected = requested.find(line => shop.reject.has(String(line.productId)));
-        if (requested.length > 1) shop.bulkAdds++;
-        else shop.singleAdds++;
+        if (requested.length > 1) {
+          shop.bulkAdds++;
+          if (shop.bulkFailuresRemaining > 0) {
+            shop.bulkFailuresRemaining--;
+            return jsonResponse({ detail: 'bulk batch rejected' }, 400);
+          }
+        } else shop.singleAdds++;
         if (shop.failBulk || rejected) return jsonResponse({ detail: 'not available' }, 400);
         for (const line of requested) shop.add(line.productId, Number(line.quantity) || 1);
         return jsonResponse(shop.cart());
@@ -311,6 +317,73 @@ test('emptyCart is a clean no-op when there is no cart', async () => {
 
   assert.strictEqual(result.ok, true);
   assert.strictEqual(result.removed, 0);
+});
+
+test('bulk adds are chunked sequentially and avoid individual fallback', async () => {
+  const skus = {};
+  const prices = {};
+  const requests = [];
+  for (let i = 1; i <= 120; i++) {
+    const sku = 'K5-' + i;
+    skus[i] = sku;
+    prices[sku] = { one: 10 + i };
+    requests.push({ sku, productId: i, pagePrice: 20 + i });
+  }
+  const shop = makeShop({ skus, prices });
+  const api = await cartApi(shop);
+
+  const result = await api.decodeCartPrices(requests);
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.measured, 120);
+  assert.strictEqual(result.bulkAdds, 3, '120 items use 50/50/20 chunks after priming');
+  assert.strictEqual(result.singleAdds, 0);
+  assert.deepStrictEqual(shop.lines, [], 'cleanup removes every probe line');
+});
+
+test('a 100-item decode stays in sequential 50-item chunks', async () => {
+  const skus = {};
+  const prices = {};
+  const requests = [];
+  for (let i = 1; i <= 100; i++) {
+    const sku = 'K5-' + i;
+    skus[i] = sku;
+    prices[sku] = { one: 10 + i };
+    requests.push({ sku, productId: i, pagePrice: 20 + i });
+  }
+  const shop = makeShop({ skus, prices });
+  const api = await cartApi(shop);
+
+  const result = await api.decodeCartPrices(requests);
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.measured, 100);
+  assert.strictEqual(result.bulkAdds, 2, '100 items use two 50-item chunks after priming');
+  assert.strictEqual(result.singleAdds, 0);
+  assert.deepStrictEqual(shop.lines, []);
+});
+
+test('a rejected bulk chunk retries only that chunk individually', async () => {
+  const skus = {};
+  const prices = {};
+  const requests = [];
+  for (let i = 1; i <= 120; i++) {
+    const sku = 'K5-' + i;
+    skus[i] = sku;
+    prices[sku] = { one: 10 + i };
+    requests.push({ sku, productId: i, pagePrice: 20 + i });
+  }
+  const shop = makeShop({ skus, prices, failBulkOnce: true });
+  const api = await cartApi(shop);
+
+  const result = await api.decodeCartPrices(requests);
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.measured, 120);
+  assert.strictEqual(result.bulkAdds, 3);
+  assert.strictEqual(result.singleAdds, 50, 'only the first 50-item chunk falls back');
+  assert.strictEqual(result.bulkErrors.length, 1);
+  assert.deepStrictEqual(shop.lines, []);
 });
 
 test('a refused row costs only its own price, and every accepted line is restored', async () => {

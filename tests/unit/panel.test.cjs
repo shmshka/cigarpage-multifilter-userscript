@@ -350,6 +350,66 @@ test('a direct measurement is the only price source', async () => {
   );
 });
 
+test('decoded price cache is scoped to the sale URL and current page price', async () => {
+  const now = Date.now();
+  const storage = {
+    'cigarpage-decoded-prices': JSON.stringify({
+      version: 1,
+      sales: {
+        'https://www.cigarpage.com/sale-a': {
+          at: now,
+          entries: {
+            'K5-AAA': { unitPrice: 8, pagePrice: 10, qty: 1, timestamp: now },
+          },
+        },
+        'https://www.cigarpage.com/sale-b': {
+          at: now,
+          entries: {
+            'K5-AAA': { unitPrice: 7, pagePrice: 10, qty: 1, timestamp: now },
+          },
+        },
+      },
+    }),
+  };
+  const api = await loadSources({
+    expose: ['restoreDecodedPriceCache', 'measuredPriceFor'],
+    storage,
+    href: 'https://www.cigarpage.com/sale-a',
+    pathname: '/sale-a',
+  });
+  api.setBrandIndex(passthroughBrandIndex());
+
+  assert.strictEqual(api.restoreDecodedPriceCache(), 1);
+  assert.strictEqual(api.measuredPriceFor(entry({ sku: 'K5-AAA-QARR', price: 10 })).unitPrice, 8);
+  assert.strictEqual(api.measuredPriceFor(entry({ sku: 'K5-AAA', price: 12 })), null);
+});
+
+test('decoded prices are written under the current sale URL only', async () => {
+  const api = await loadSources({
+    expose: ['cacheDecodedPrices'],
+    storage: {},
+    href: 'https://www.cigarpage.com/sale-a',
+    pathname: '/sale-a',
+  });
+  api.cacheDecodedPrices([{ sku: 'K5-AAA', pagePrice: 10 }], { 'K5-AAA': 8 });
+  api.env.location.pathname = '/sale-b';
+  api.cacheDecodedPrices([{ sku: 'K5-AAA', pagePrice: 10 }], { 'K5-AAA': 7 });
+
+  const stored = JSON.parse(api.env.store.getItem('cigarpage-decoded-prices'));
+  assert.deepStrictEqual(Object.keys(stored.sales).sort(), [
+    'https://www.cigarpage.com/sale-a',
+    'https://www.cigarpage.com/sale-b',
+  ]);
+  assert.strictEqual(
+    stored.sales['https://www.cigarpage.com/sale-a'].entries['K5-AAA'].unitPrice,
+    8
+  );
+  assert.strictEqual(
+    stored.sales['https://www.cigarpage.com/sale-b'].entries['K5-AAA'].unitPrice,
+    7
+  );
+});
+
 test('no measurement means no price, never an invented one', async () => {
   const api = await panel();
   applyState(api, {});

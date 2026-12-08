@@ -96,9 +96,14 @@ lines and SKUs, each with a Restore button.
 CigarPage applies its quantity discounts in the cart, not always on the page. The
 **Price per Package** filter includes **Decode Secret Prices**. It adds the
 currently visible, in-stock packs to the cart at quantity 1, asks the deal service
-for the real prices, then restores the cart. Changed rows keep the shown price
-struck through and gain a purple **Cart Price:**. Rows whose cart price matches
-the shown price are left untouched.
+for the real prices, then restores the cart. Adds use sequential 50-item chunks;
+only a rejected chunk falls back to individual adds. Changed rows keep the shown
+price struck through and gain a purple **Cart Price:**. Rows whose cart price
+matches the shown price are left untouched.
+
+Decoded prices are cached for the current sale URL for 12 hours. Returning to
+that sale restores them without another cart write. The same SKU on another sale
+does not reuse the cache, and a changed page price invalidates the old entry.
 
 Every decode restores existing line quantities, removes only what it added, and
 re-prices the cart. The script never checks out.
@@ -220,9 +225,11 @@ which Safari rejects outside a user gesture.
   seen at, and a test checks the record and the line it produces.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
-  storefront calls. The bulk decoder adds every visible, in-stock pack at quantity
-  1 in one request, adjusts once, and reads each measured price before restoring
-  the cart. A price is only ever displayed after that measurement.
+  storefront calls. The bulk decoder adds visible, in-stock packs at quantity 1
+  in sequential 50-item chunks, adjusts once, and reads each measured price before
+  restoring the cart. Concurrent cart mutations were verified to lose updates,
+  so adds, deletes, and cleanup stay sequential. Prices are cached per sale URL
+  for 12 hours and reused only while the row's page price still matches.
 
 ## Versioning
 
@@ -278,6 +285,7 @@ without a network or a browser:
 | File | Covers |
 |---|---|
 | `model.test.cjs` | parsers, brand identity, tier arithmetic, sorting, line naming |
+| `price-cache.test.cjs` | sale-URL scoping, expiry, page-price invalidation, quota pruning |
 | `catalogue.test.cjs` | catalogue pagination, normalisation, and cache-shaped input |
 | `line-table.test.cjs` | reviewed parent-to-line corrections and no-line products |
 | `panel.test.cjs` | the hide rule, brand-price inference, measurement quantity, saved-state migration, the Safari clipboard path |

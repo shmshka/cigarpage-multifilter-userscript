@@ -312,6 +312,7 @@ function shouldDisableSitePaging(summary, layout) {
 async function startSession() {
   brandIndex = createBrandIndex([]);
   scanRows();
+  restoreDecodedPriceCache();
 
   if (adapter.rows().length > 0) bootstrapPanel();
 

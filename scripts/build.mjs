@@ -36,6 +36,7 @@ export const FILES = [
   'src/model/brand.js',
   'src/model/lines.js',
   'src/model/price.js',
+  'src/model/price-cache.js',
   'src/model/sort.js',
   'src/model/index.js',
   'src/adapters/dealList.js',
