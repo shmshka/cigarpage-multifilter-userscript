@@ -118,7 +118,7 @@ async function loadEnrichmentIndex() {
         if (!panel) return;
         const status = panel.querySelector('#cp-price-status');
         // Only while nothing else is reporting: a measurement in flight owns it.
-        if (status && priceProbe.status === 'idle' && brandPriceProbe.status === 'idle') {
+        if (status && priceProbe.status === 'idle') {
           status.style.display = '';
           status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
         }
@@ -144,7 +144,7 @@ async function loadEnrichmentIndex() {
   }
 
   // Indexing is progress, not a result: it must not outlive the work it describes.
-  if (panel && priceProbe.status === 'idle' && brandPriceProbe.status === 'idle') {
+  if (panel && priceProbe.status === 'idle') {
     const status = panel.querySelector('#cp-price-status');
     if (status) {
       status.textContent = '';

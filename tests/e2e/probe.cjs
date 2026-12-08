@@ -1,7 +1,7 @@
 // Cart-price probe: the one behaviour that cannot be unit-tested, because a
 // real discount only exists in a real cart.
 //
-// This suite drives the userscript's bulk decoder and brand probe on a list-layout
+// This suite drives the userscript's bulk decoder on a list-layout deal page,
 // deal page, then checks that real cart prices are read, changed rows are
 // patched, identical rows are left alone, and the cart is restored.
 'use strict';
@@ -301,13 +301,19 @@ async function main() {
         if (!button) return JSON.stringify({action: null});
         var label = button.textContent;
         button.click();
-        return JSON.stringify({action: label});
+        return JSON.stringify({action: label, disabled: button.disabled, animation: getComputedStyle(button, '::after').animationName});
       })()`)
       );
       suite.assert(
         /Decode Secret Prices/.test(String(clicked.action)),
         'Price per Package offers a bulk cart decode',
         String(clicked.action)
+      );
+      suite.assert(clicked.disabled === true, 'the decode button disables while running');
+      suite.assert(
+        clicked.animation === 'cp-decode-spin',
+        'the decode button shows its loading animation',
+        String(clicked.animation)
       );
 
       const measured = await waitFor(
@@ -532,145 +538,6 @@ async function main() {
         suite.assert(
           !!finalCount && before && finalCount.count === before.ids.length,
           'the cart is back to the line count it started with',
-          'start=' + before.ids.length + ' end=' + (finalCount && finalCount.count)
-        );
-      }
-    }
-
-    suite.section('one brand measurement re-prices the whole brand');
-    if (!before) {
-      suite.skip(
-        'one brand measurement re-prices the whole brand',
-        'the cart endpoint is unavailable, so no measurement can run'
-      );
-    } else {
-      // Right-click a brand in the Brand tab, measure it, and check that every
-      // product of that brand on the page now shows a cart price — and that no
-      // other brand's rows were touched.
-      const setup = asJson(
-        await client.evalJS(`(function(){
-        var tab = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="brand"]');
-        if (tab) tab.click();
-        var items = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item'));
-        // Pick a brand with several rows so "applies to each item" is meaningful.
-        // A brand with a zero visible count has nothing to re-price.
-        var best = null;
-        var bestCount = 0;
-        items.forEach(function(item){
-          var countText = (item.querySelector('.filter-count') || {}).textContent || '0';
-          var visible = parseInt(String(countText).split('/')[0] || '0', 10);
-          if (visible > bestCount) { best = item; bestCount = visible; }
-        });
-        if (!best) return JSON.stringify({ok: false});
-        var brand = best.querySelector('.cp-value-label').textContent.trim();
-        var box = best.getBoundingClientRect();
-        best.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.top + 5
-        }));
-        var menu = document.getElementById('cp-context-menu');
-        var text = menu ? menu.textContent.replace(/\\s+/g, ' ').trim() : '';
-        var items = menu ? menu.querySelectorAll('.cp-context-item') : [];
-        for (var i = 0; i < items.length; i++) {
-          if (/Measure brand cart price/.test(items[i].textContent)) { items[i].click(); break; }
-        }
-        return JSON.stringify({ok: true, brand: brand, menu: text});
-      })()`)
-      );
-      suite.assert(setup.ok, 'a brand row was found to measure', JSON.stringify(setup));
-
-      if (setup.ok) {
-        // Poll for every row of the brand to carry the patch.
-        const applied = await waitFor(
-          client,
-          async () => {
-            const state = asJson(
-              await client.evalJS(`(function(){
-          var brand = ${JSON.stringify(setup.brand || '')};
-          var labelNode = Array.prototype.filter.call(
-            document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item'),
-            function(item){
-              var l = item.querySelector('.cp-value-label');
-              return l && l.textContent.trim() === brand;
-            }
-          )[0];
-          var countText = labelNode && labelNode.querySelector('.filter-count')
-            ? labelNode.querySelector('.filter-count').textContent : '';
-          var total = parseInt(String(countText).split('/')[1] || '0', 10);
-          var rows = Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
-          // data-cp-brand is the canonical brand the panel resolved; the raw
-          // attribute under-reports rows whose sub-brand folds into this house.
-          var owned = rows.filter(function(r){ return r.getAttribute('data-cp-brand') === brand; });
-          var patched = owned.filter(function(r){ return !!r.querySelector('.cp-price-patched'); });
-          var firstPatched = patched[0];
-          var labels = firstPatched
-            ? Array.prototype.map.call(
-              firstPatched.querySelectorAll('.price-now-label, .price-label, .member-price-label, [data-special-price-label]'),
-              function(n){ return { text: n.textContent.trim(), visible: n.getClientRects().length > 0 }; }
-            )
-            : [];
-          var visibleLabel = labels.filter(function(l){ return l.visible; })[0] || null;
-          return JSON.stringify({
-            brandTotal: total,
-            ownedRows: owned.length,
-            patchedRows: patched.length,
-            status: (document.querySelector('#cp-price-status') || {}).textContent || '',
-            labelText: visibleLabel ? visibleLabel.text : null
-          });
-          })()`)
-            );
-            return state && state.brandTotal > 0 && state.patchedRows === state.brandTotal
-              ? state
-              : null;
-          },
-          CART_TIMEOUT_MS
-        );
-
-        suite.assert(
-          !!applied,
-          'the brand re-prices every product it owns',
-          JSON.stringify(applied)
-        );
-        if (applied) {
-          suite.assert(
-            applied.ownedRows === applied.brandTotal,
-            'the brand owns exactly the rows the panel counts',
-            applied.ownedRows + '/' + applied.brandTotal
-          );
-          suite.assert(
-            /off|matches the page price/.test(applied.status),
-            'the status line reports the measurement',
-            applied.status
-          );
-          if (applied.labelText !== null) {
-            suite.assert(
-              applied.labelText === 'Cart',
-              'the visible price label reads "Cart"',
-              applied.labelText
-            );
-          }
-        }
-      }
-    }
-
-    suite.section('cart stays clean after a brand measurement');
-    {
-      const finalCount = await waitFor(
-        client,
-        async () => {
-          const count = await cartLineCount(client);
-          return count === null ? null : { count };
-        },
-        CART_TIMEOUT_MS
-      );
-      if (!before) {
-        suite.skip(
-          'the brand measurement left the cart as it found it',
-          'no cart snapshot to compare against'
-        );
-      } else {
-        suite.assert(
-          !!finalCount && finalCount.count === before.ids.length,
-          'the brand measurement left the cart as it found it',
           'start=' + before.ids.length + ' end=' + (finalCount && finalCount.count)
         );
       }

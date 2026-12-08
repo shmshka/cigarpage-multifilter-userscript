@@ -304,7 +304,6 @@ async function loadSources(options) {
       setLastListingFill(value) { lastListingFill = value; },
       setSitePaginationBlocked(value) { sitePaginationBlocked = value; },
       getPriceProbe() { return priceProbe; },
-      getBrandPriceProbe() { return brandPriceProbe; },
       getRowData() { return rowData; },
       setRowData(value) { rowData = value; },
       voidSet: __set,

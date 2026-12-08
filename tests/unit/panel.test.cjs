@@ -336,28 +336,18 @@ test('skipping a tab lets its own counts ignore that tab', async () => {
 
 // --- measuredPriceFor -------------------------------------------------------
 
-test('a direct measurement wins over a brand inference', async () => {
+test('a direct measurement is the only price source', async () => {
   const api = await panel();
   applyState(api, {});
 
-  api.getBrandPriceProbe().prices.set('Oliva', {
-    percentOff: 20,
-    qty: 4,
-    unitPrice: 16,
-    pagePrice: 20,
-    sku: 'SAMPLE',
-    measuredAt: 1,
-  });
-  const inferred = api.measuredPriceFor(entry({ brand: 'Oliva', sku: 'SKU-1', price: 25 }));
-  assert.strictEqual(inferred.source, 'brand');
-  assert.strictEqual(inferred.unitPrice, 20);
-  assert.strictEqual(inferred.sampleSku, 'SAMPLE');
-
-  // The pack's own measurement is the better fact and must override the ratio.
-  api.getPriceProbe().prices.set('SKU-1', { ok: true, unitPrice: 10, qty: 4, pagePrice: 25 });
+  api.getPriceProbe().prices.set('SKU-1', { ok: true, unitPrice: 10, qty: 1, pagePrice: 25 });
   const direct = api.measuredPriceFor(entry({ brand: 'Oliva', sku: 'SKU-1', price: 25 }));
   assert.strictEqual(direct.source, 'pack');
   assert.strictEqual(direct.unitPrice, 10);
+  assert.strictEqual(
+    api.measuredPriceFor(entry({ brand: 'Oliva', sku: 'OTHER', price: 25 })),
+    null
+  );
 });
 
 test('no measurement means no price, never an invented one', async () => {
@@ -367,28 +357,22 @@ test('no measurement means no price, never an invented one', async () => {
 });
 
 // --- the status line --------------------------------------------------------
-//
-// One line is shared by the pack probe and the brand probe. It must describe the
-// most recent thing that happened: a stale failure masked a later success, so a
-// brand measurement that re-priced 50 rows still read as an error.
 
-test('the status line reports the probe that spoke last', async () => {
-  const api = await loadSources({ expose: ['setProbeStatus', 'latestProbe'] });
+test('the status line tracks the latest decode state', async () => {
+  const api = await loadSources({ expose: ['setProbeStatus'] });
 
   api.setProbeStatus(api.getPriceProbe(), 'error', 'line-vanished-after-adjust');
-  assert.deepStrictEqual(api.latestProbe().probe.status, 'error');
+  assert.strictEqual(api.getPriceProbe().status, 'error');
+  assert.strictEqual(api.getPriceProbe().message, 'line-vanished-after-adjust');
 
-  // A later success must win, or the failure is the only thing ever shown.
-  api.setProbeStatus(api.getBrandPriceProbe(), 'ready', 'Gurkha 20.0% off');
-  const latest = api.latestProbe();
-  assert.strictEqual(latest.name, 'brand');
-  assert.strictEqual(latest.probe.status, 'ready');
-  assert.strictEqual(latest.probe.message, 'Gurkha 20.0% off');
+  api.setProbeStatus(api.getPriceProbe(), 'ready', 'Decoded 12 cart prices');
+  assert.strictEqual(api.getPriceProbe().status, 'ready');
+  assert.strictEqual(api.getPriceProbe().message, 'Decoded 12 cart prices');
 });
 
 test('an idle panel has no status to show', async () => {
-  const api = await loadSources({ expose: ['latestProbe'] });
-  assert.strictEqual(api.latestProbe(), null);
+  const api = await loadSources({ expose: [] });
+  assert.strictEqual(api.getPriceProbe().status, 'idle');
 });
 
 // --- row scanning -----------------------------------------------------------
@@ -936,18 +920,28 @@ test('two probes never interleave their cart writes', async () => {
   assert.strictEqual(quantity, 1, 'the second probe also restores the customer quantity');
 });
 
-test('a brand probe waits for the listing fill before touching the cart', async () => {
+test('bulk decode waits for the listing fill before touching the cart', async () => {
   let fetches = 0;
   let release;
   const fetch = async () => {
     fetches++;
     return jsonResponse({}, 500);
   };
-  const api = await loadSources({ expose: ['probePriceForBrand'], fetch });
+  const api = await loadSources({ expose: ['decodeVisiblePrices'], fetch });
   api.setBrandIndex(passthroughBrandIndex());
   api.setRowData(
     new Map([
-      [{}, { data: { brand: 'Oliva', sku: 'SKU-1', productId: '1', price: 10, name: 'Row' } }],
+      [
+        {},
+        {
+          data: { brand: 'Oliva', sku: 'SKU-1', productId: '1', price: 10, name: 'Row' },
+          hideTarget: {
+            style: {},
+            classList: { contains: () => false },
+            querySelector: () => null,
+          },
+        },
+      ],
     ])
   );
   api.setListingLoad(
@@ -956,11 +950,11 @@ test('a brand probe waits for the listing fill before touching the cart', async 
     })
   );
 
-  const probe = api.probePriceForBrand('Oliva');
+  const decoding = api.decodeVisiblePrices();
   assert.strictEqual(fetches, 0, 'no cart read before the fill resolves');
   release();
-  await probe;
-  assert.ok(fetches > 0, 'the probe continues after the fill resolves');
+  await decoding;
+  assert.ok(fetches > 0, 'the decode continues after the fill resolves');
 });
 
 test('a successful pack measurement leaves a visible status message', async () => {

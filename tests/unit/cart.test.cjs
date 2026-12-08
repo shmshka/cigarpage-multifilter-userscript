@@ -146,7 +146,7 @@ function makeShop(options) {
 
 async function cartApi(shop) {
   return loadSources({
-    expose: ['probeCartPrices', 'probeCartPrice', 'decodeCartPrices'],
+    expose: ['probeCartPrices', 'probeCartPrice', 'decodeCartPrices', 'emptyCart'],
     fetch: shop.fetch,
   });
 }
@@ -285,6 +285,32 @@ test('a partial batch still returns the prices it measured', async () => {
   assert.strictEqual(result.error, null);
   assert.strictEqual(result.errors.length, 1);
   assert.deepStrictEqual([result.requested, result.measured, result.failed], [2, 1, 1]);
+});
+
+test('emptyCart removes every line and reports the count', async () => {
+  const shop = makeShop({
+    lines: [
+      { sku: 'K5-AAA', productId: 1, quantity: 2 },
+      { sku: 'K5-BBB', productId: 2, quantity: 1 },
+    ],
+  });
+  const api = await cartApi(shop);
+
+  const result = await api.emptyCart();
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.removed, 2);
+  assert.deepStrictEqual(shop.lines, []);
+});
+
+test('emptyCart is a clean no-op when there is no cart', async () => {
+  const shop = makeShop({ hasCart: false });
+  const api = await cartApi(shop);
+
+  const result = await api.emptyCart();
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.removed, 0);
 });
 
 test('a refused row costs only its own price, and every accepted line is restored', async () => {

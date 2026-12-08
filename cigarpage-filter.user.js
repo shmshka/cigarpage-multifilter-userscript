@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.3.0
+// @version      4.4.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -3680,6 +3680,42 @@ async function removeLine(cartId, itemId) {
   return true;
 }
 
+// Empty the session cart through the same Storefront API the probes use. The
+// operation is serialized with probes so a decode cannot restore a line after
+// the customer has deliberately removed it.
+async function emptyCart() {
+  return serializedCartRun(async () => {
+    const cart = await readCart();
+    if (!cart || !cart.id) return { ok: true, removed: 0, error: null };
+    const lines = cartLines(cart);
+    const errors = [];
+    let removed = 0;
+    for (const line of lines) {
+      if (!line || line.id == null) continue;
+      try {
+        await removeLine(cart.id, line.id);
+        removed++;
+      } catch (err) {
+        errors.push(
+          (line.sku || line.productId || line.id) + ': ' + (err && err.message ? err.message : err)
+        );
+      }
+    }
+    if (removed) {
+      try {
+        await adjustCart(cart.id);
+      } catch (err) {
+        errors.push('reprice: ' + (err && err.message ? err.message : err));
+      }
+    }
+    return {
+      ok: errors.length === 0,
+      removed,
+      error: errors.length ? errors.join('; ') : null,
+    };
+  });
+}
+
 async function updateLine(cartId, itemId, quantity, productId, variantId) {
   // BigCommerce rejects a line update without productId ("Missing required
   // fields: productId"), so every update sends the identity back with the
@@ -4399,6 +4435,7 @@ const PANEL_CSS = `
 }
 #cp-filter-panel .cp-collapse-btn,
 #cp-filter-panel .cp-copy-btn,
+#cp-filter-panel .cp-cart-btn,
 #cp-filter-panel .cp-action-btn,
 #cp-filter-panel .cp-font-btn {
   cursor: pointer;
@@ -4413,6 +4450,7 @@ const PANEL_CSS = `
 }
 #cp-filter-panel .cp-collapse-btn:hover,
 #cp-filter-panel .cp-copy-btn:hover,
+#cp-filter-panel .cp-cart-btn:hover,
 #cp-filter-panel .cp-action-btn:hover,
 #cp-filter-panel .cp-font-btn:hover {
   background: #e8e8e8;
@@ -4633,20 +4671,40 @@ const PANEL_CSS = `
   border-color: #1b5e20;
   color: #fff;
 }
-#cp-filter-panel .cp-decode-btn {
-  width: 100%;
-  margin-top: 6px;
+#cp-filter-panel .cp-range-actions .cp-decode-btn {
+  margin-left: auto;
+  position: relative;
+  padding-right: 22px;
   background: #6A1B9A;
   border-color: #4A148C;
   color: #fff;
   font-weight: 600;
 }
-#cp-filter-panel .cp-decode-btn:hover {
+#cp-filter-panel .cp-decode-btn:hover:not(:disabled) {
   background: #4A148C;
 }
 #cp-filter-panel .cp-decode-btn:disabled {
   cursor: wait;
-  opacity: 0.65;
+  opacity: 0.8;
+}
+#cp-filter-panel .cp-decode-btn:disabled::after {
+  content: '';
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border: 2px solid rgba(255,255,255,0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: cp-decode-spin 0.8s linear infinite;
+}
+@keyframes cp-decode-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #cp-filter-panel .cp-decode-btn:disabled::after { animation: none; }
 }
 #cp-filter-panel .cp-no-data {
   padding: 10px;
@@ -4863,16 +4921,10 @@ let previewBrand = null;
 let contextMenu = null;
 let alphabeticalOrder = null;
 let detailsExpanded = false;
-// One counter for both probes, so "who spoke last" is unambiguous. Two separate
-// counters both reach 1 after one report each, which is exactly the ambiguity the
-// shared status line cannot have.
+// Status updates share one sequence number.
 let probeClock = 0;
 let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 let decodeInProgress = false;
-// Brand-level measurements: one pack measured, its percentage reduction applied
-// to every product of that brand. Kept apart from pack measurements so a direct
-// measurement always wins on its own row.
-let brandPriceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 // Set while the background listing fetch is running. A cart measurement waits for
 // it, because the storefront's own cart handlers run during that window and can
 // leave the cart empty between the probe's add and its read.
@@ -5316,10 +5368,8 @@ function refreshResolvedBrands() {
     delete entry.line;
     delete entry.lineName;
   }
-  // A preview and a measured brand ratio are both keyed by canonical name, so a
-  // resolver change orphans them. Dropping them re-derives both from the rows.
+  // A preview is keyed by canonical name, so a resolver change orphans it.
   previewBrand = null;
-  brandPriceProbe.prices.clear();
 }
 
 // --- filtering --------------------------------------------------------------
@@ -5733,88 +5783,9 @@ async function probePriceFor(entry, qtyOverride) {
         (result.qty > 1 ? ' ea @ ' + result.qty + '×' : '')
     );
     applyDecodedPrices();
-    refreshRangeFilters();
     return result;
   } catch (err) {
     setProbeStatus(priceProbe, 'error', err && err.message ? err.message : String(err));
-    return null;
-  }
-}
-
-// Measure one pack of a brand, then apply that pack's reduction to the brand.
-//
-// One cart write answers the whole brand: the reduction is a ratio, so it can be
-// applied to every other price of the same brand without measuring each one.
-// Only rows whose brand and page price are known qualify; those are the rows the
-// overlay can actually update.
-async function probePriceForBrand(brand) {
-  const candidates = [];
-  for (const [, entry] of rowData) {
-    if (brandOf(entry) !== brand) continue;
-    if (!Number.isFinite(Number(entry.data.price))) continue;
-    if (!canMeasureEntry(entry)) continue;
-    candidates.push(entry);
-  }
-
-  if (!candidates.length) {
-    setProbeStatus(
-      brandPriceProbe,
-      'error',
-      'No ' + brand + ' product on this page can be measured'
-    );
-    return null;
-  }
-
-  // Measure the most expensive pack: it is the one a percentage is most visible
-  // on, and a bigger price gives a finer measurement.
-  candidates.sort((a, b) => Number(b.data.price) - Number(a.data.price));
-  const sample = candidates[0];
-
-  if (listingLoad) {
-    setProbeStatus(brandPriceProbe, 'loading', 'Waiting for the listing to finish loading…');
-    await awaitListingLoad();
-  }
-
-  setProbeStatus(brandPriceProbe, 'loading', 'Measuring ' + brand + ' cart price…');
-
-  try {
-    const result = await probeCartPrice({
-      productId: sample.data.productId,
-      sku: sample.data.sku,
-      qty: measurementQuantity(),
-      pagePrice: sample.data.price,
-      optionSelections: [],
-    });
-
-    if (!result.ok) {
-      setProbeStatus(brandPriceProbe, 'error', result.error || 'Probe failed');
-      return null;
-    }
-
-    const percentOff = percentOffFor(sample.data.price, result.unitPrice);
-    if (!Number.isFinite(percentOff)) {
-      setProbeStatus(brandPriceProbe, 'error', 'Measured price could not be compared to the page');
-      return null;
-    }
-
-    brandPriceProbe.prices.set(brand, {
-      percentOff,
-      qty: result.qty,
-      unitPrice: result.unitPrice,
-      pagePrice: Number(sample.data.price),
-      sku: sample.data.sku || sample.data.productId,
-      measuredAt: Date.now(),
-    });
-    setProbeStatus(
-      brandPriceProbe,
-      'ready',
-      brand + ' ' + (percentOff > 0.05 ? percentOff.toFixed(1) + '% off' : 'matches the page price')
-    );
-    applyDecodedPrices();
-    refreshRangeFilters();
-    return brandPriceProbe.prices.get(brand);
-  } catch (err) {
-    setProbeStatus(brandPriceProbe, 'error', err && err.message ? err.message : String(err));
     return null;
   }
 }
@@ -5858,6 +5829,10 @@ async function decodeVisiblePrices() {
   if (button) {
     button.disabled = true;
     button.textContent = 'Decoding…';
+  }
+  if (listingLoad) {
+    setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
+    await awaitListingLoad();
   }
   setProbeStatus(priceProbe, 'loading', 'Decoding ' + requests.length + ' visible cart prices…');
   try {
@@ -5920,6 +5895,26 @@ async function decodeVisiblePrices() {
   }
 }
 
+async function emptyCartFromPanel(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  if (typeof window.confirm !== 'function' || !window.confirm('Empty your CigarPage cart?')) return;
+  const button = event && event.currentTarget;
+  if (button) button.disabled = true;
+  setProbeStatus(priceProbe, 'loading', 'Emptying cart…');
+  try {
+    const result = await emptyCart();
+    setProbeStatus(
+      priceProbe,
+      result.ok ? 'ready' : 'error',
+      result.ok ? 'Cart emptied' : result.error || 'Could not empty the cart'
+    );
+  } catch (err) {
+    setProbeStatus(priceProbe, 'error', err && err.message ? err.message : String(err));
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 // Probe status is shown in one small line under the panel, so the user can see
 // what is happening without a mode switch.
 function setProbeStatus(probe, status, message) {
@@ -5952,35 +5947,18 @@ function applyDecodedPrices() {
 
 // The best price known for a row, or null.
 //
-// A directly measured pack wins. Failing that, a brand measurement applies its
-// measured percentage reduction, which is what lets one probe describe a whole
-// brand on the page without one cart write per row.
+// A price is shown only after the bulk decoder measured that exact pack.
 function measuredPriceFor(entry) {
   const key = entry.data.sku || entry.data.productId;
   const direct = priceProbe.prices.get(key);
-  if (direct && direct.ok) {
-    return {
-      unitPrice: direct.unitPrice,
-      qty: direct.qty,
-      pagePrice: Number.isFinite(direct.pagePrice) ? direct.pagePrice : entry.data.price,
-      percentOff: percentOffFor(entry.data.price, direct.unitPrice),
-      source: 'pack',
-      bulk: direct.bulk === true,
-    };
-  }
-
-  const brand = brandOf(entry);
-  const brandResult = brandPriceProbe.prices.get(brand);
-  if (!brandResult) return null;
-  const pagePrice = Number(entry.data.price);
-  if (!Number.isFinite(pagePrice) || !Number.isFinite(brandResult.percentOff)) return null;
+  if (!direct || !direct.ok) return null;
   return {
-    unitPrice: roundMoney(pagePrice * (1 - brandResult.percentOff / 100)),
-    qty: brandResult.qty,
-    pagePrice,
-    percentOff: brandResult.percentOff,
-    source: 'brand',
-    sampleSku: brandResult.sku,
+    unitPrice: direct.unitPrice,
+    qty: direct.qty,
+    pagePrice: Number.isFinite(direct.pagePrice) ? direct.pagePrice : entry.data.price,
+    percentOff: percentOffFor(entry.data.price, direct.unitPrice),
+    source: 'pack',
+    bulk: direct.bulk === true,
   };
 }
 
@@ -6111,13 +6089,7 @@ function showMeasuredPrice(entry, result) {
   if (!entry.labelNode) {
     entry.originalLabel = rewritePriceLabel(entry, 'Cart');
   }
-  const label =
-    result.source === 'brand'
-      ? 'Brand cart price: ' +
-        result.percentOff.toFixed(1) +
-        '% off, measured on ' +
-        result.sampleSku
-      : 'cart @ ' + result.qty + '×';
+  const label = 'cart @ ' + result.qty + '×';
   if (changed) {
     node.innerHTML =
       '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
@@ -6265,6 +6237,13 @@ function buildDragHandle() {
   enabledBtn.title = 'Toggle all filters on/off';
   enabledBtn.addEventListener('click', toggleFilters);
 
+  const cartBtn = document.createElement('button');
+  cartBtn.className = 'cp-cart-btn';
+  cartBtn.textContent = '\u{1F6D2}';
+  cartBtn.title = 'Empty cart';
+  cartBtn.setAttribute('aria-label', 'Empty cart');
+  cartBtn.addEventListener('click', emptyCartFromPanel);
+
   const previewChip = document.createElement('span');
   previewChip.className = 'cp-preview-chip';
   previewChip.title = 'Exit preview (Esc)';
@@ -6293,6 +6272,7 @@ function buildDragHandle() {
   dragHandle.appendChild(fontControls);
   dragHandle.appendChild(spacer);
   dragHandle.appendChild(enabledBtn);
+  dragHandle.appendChild(cartBtn);
   dragHandle.appendChild(previewChip);
   dragHandle.appendChild(copyBtn);
   dragHandle.appendChild(collapseBtn);
@@ -6418,34 +6398,16 @@ function renderPriceStatus() {
   const status = panel.querySelector('#cp-price-status');
   if (!status) return;
 
-  // Two probes share one line, so it must describe the most recent thing that
-  // happened rather than report both. A stale failure from an earlier attempt used
-  // to mask a later success: a brand measurement that re-priced 50 rows still
-  // showed "line-vanished-after-adjust" from the row measured before it, which
-  // reads as the brand measurement having failed.
-  const latest = latestProbe();
-  const loading = latest ? latest.probe.status === 'loading' : false;
-  status.classList.toggle('cp-price-error', latest ? latest.probe.status === 'error' : false);
+  const loading = priceProbe.status === 'loading';
+  status.classList.toggle('cp-price-error', priceProbe.status === 'error');
 
   let message = '';
-  if (latest && latest.probe.status === 'error') message = latest.probe.message;
-  else if (loading) message = latest.probe.message || 'Measuring…';
-  // A success is shown too: a measurement that merely matched the page price
-  // would otherwise leave no evidence that it ran.
-  else if (latest && latest.probe.status === 'ready') message = latest.probe.message;
+  if (priceProbe.status === 'error') message = priceProbe.message;
+  else if (loading) message = priceProbe.message || 'Decoding…';
+  else if (priceProbe.status === 'ready') message = priceProbe.message;
 
   status.textContent = message;
   status.style.display = message ? '' : 'none';
-}
-
-// Which probe reported last. `seq` is stamped by setProbeStatus.
-function latestProbe() {
-  const packAt = Number(priceProbe.seq) || 0;
-  const brandAt = Number(brandPriceProbe.seq) || 0;
-  if (!packAt && !brandAt) return null;
-  return brandAt > packAt
-    ? { name: 'brand', probe: brandPriceProbe }
-    : { name: 'pack', probe: priceProbe };
 }
 
 function buildFooterLinks() {
@@ -6657,6 +6619,7 @@ function renderRangeControl(config) {
   const section = document.createElement('div');
   section.className = 'cp-range-section';
   section.dataset.rangeId = config.id;
+  section.dataset.step = String(config.step);
 
   const minBound = state[config.minKey];
   const maxBound = state[config.maxKey];
@@ -6688,7 +6651,6 @@ function renderRangeControl(config) {
   }
 
   section.appendChild(buildRangeActions(config, minBound, maxBound));
-  if (config.id === 'price') section.appendChild(buildDecodePricesButton());
   updateRangeValues(config, values);
   return section;
 }
@@ -6705,6 +6667,13 @@ function buildRangeActions(config, minBound, maxBound) {
     saveState();
     refreshRangeFilters();
   });
+
+  actions.appendChild(clearBtn);
+
+  if (config.id === 'price') {
+    actions.appendChild(buildDecodePricesButton());
+    return actions;
+  }
 
   const defaultBtn = document.createElement('button');
   defaultBtn.type = 'button';
@@ -6727,7 +6696,6 @@ function buildRangeActions(config, minBound, maxBound) {
     }, 900);
   });
 
-  actions.appendChild(clearBtn);
   actions.appendChild(defaultBtn);
   return actions;
 }
@@ -7502,13 +7470,6 @@ function openMenu(target, x, y) {
   const hiddenBrand = isBrandPurged(brand);
 
   menu.appendChild(
-    menuItem('\u{1F4B0} Measure brand cart price', () => {
-      closeMenu();
-      probePriceForBrand(brand);
-    })
-  );
-
-  menu.appendChild(
     menuItem('\u{1F50D} Focus', () => {
       closeMenu();
       startPreview(brand);
@@ -7668,7 +7629,7 @@ async function loadEnrichmentIndex() {
         if (!panel) return;
         const status = panel.querySelector('#cp-price-status');
         // Only while nothing else is reporting: a measurement in flight owns it.
-        if (status && priceProbe.status === 'idle' && brandPriceProbe.status === 'idle') {
+        if (status && priceProbe.status === 'idle') {
           status.style.display = '';
           status.textContent = 'Indexing catalog ' + fetched + '/' + total + '…';
         }
@@ -7694,7 +7655,7 @@ async function loadEnrichmentIndex() {
   }
 
   // Indexing is progress, not a result: it must not outlive the work it describes.
-  if (panel && priceProbe.status === 'idle' && brandPriceProbe.status === 'idle') {
+  if (panel && priceProbe.status === 'idle') {
     const status = panel.querySelector('#cp-price-status');
     if (status) {
       status.textContent = '';

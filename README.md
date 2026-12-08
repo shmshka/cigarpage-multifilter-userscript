@@ -15,14 +15,13 @@ A userscript that adds a floating filter panel to [cigarpage.com](https://www.ci
 - **Alphabetize** products by brand, then title
 - **One-click details** — injects each product's description under its row
 - **Cart prices on demand** — decode every visible in-stock pack in one cart
-  batch, or measure one pack of a brand and apply that discount to every product
-  of the brand. Changed prices show the original struck through and a purple
+  batch. Changed prices show the original struck through and a purple
   **Cart Price:**. Identical prices stay untouched.
 - Brands come from CigarPage's own brand data, so each product has one primary
   brand, and any brand the site publishes in lowercase or ALL CAPS is shown in
   proper case. Mixed multi-brand bundles also name their secondary brands.
 - Right-click a **product** to hide its exact pack or its **product line**;
-  right-click a **brand** in the panel's Brand tab to measure or hide the brand
+  right-click a **brand** in the panel's Brand tab to focus or hide the brand
 - Panel position, collapsed state, hidden brands/lines/SKUs, saved range defaults,
   and font size persist between visits. Checkbox filters and unsaved range
   adjustments reset on each visit.
@@ -55,14 +54,16 @@ Sale slugs rotate daily, so those two examples are only that.
 ## Usage
 
 A floating panel appears in the bottom-right corner of any CigarPage listing.
-Drag it, resize the panel font, and toggle filters to taste.
+Drag it, resize the panel font, and toggle filters to taste. The **🛒** button
+right of **ON/OFF** empties the cart after confirmation.
 
 ### Range filters
 
 The General tab has one bar each for **Price per Package**, **Price per Stick**,
 **Gauge**, and **Length**. The left and right handles meet to form one circle and
-cannot cross. **Clear Range** removes the current adjustment; **Set Default**
-saves that range in local storage and applies it automatically on future visits.
+cannot cross. **Clear Range** removes the current adjustment. **Set Default**
+saves a range in local storage and applies it automatically on future visits;
+Price per Package uses **Decode Secret Prices** in that slot instead.
 
 ### Hiding
 
@@ -99,12 +100,8 @@ for the real prices, then restores the cart. Changed rows keep the shown price
 struck through and gain a purple **Cart Price:**. Rows whose cart price matches
 the shown price are left untouched.
 
-Right-click a brand in the Brand tab and choose **Measure brand cart price** to
-measure one pack at the sale's advertised quantity and apply its percentage
-reduction to every product of that brand on the page.
-
-Every decode or measurement restores existing line quantities, removes only what
-it added, and re-prices the cart. The script never checks out.
+Every decode restores existing line quantities, removes only what it added, and
+re-prices the cart. The script never checks out.
 
 ### Details and copying
 
@@ -223,9 +220,9 @@ which Safari rejects outside a user gesture.
   seen at, and a test checks the record and the line it produces.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
-  storefront calls. A price is only ever displayed after it has been measured.
-  A brand measurement applies a measured percentage to the brand's other packs,
-  which is inference from one real measurement, not a second cart write.
+  storefront calls. The bulk decoder adds every visible, in-stock pack at quantity
+  1 in one request, adjusts once, and reads each measured price before restoring
+  the cart. A price is only ever displayed after that measurement.
 
 ## Versioning
 

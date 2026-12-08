@@ -111,6 +111,42 @@ async function removeLine(cartId, itemId) {
   return true;
 }
 
+// Empty the session cart through the same Storefront API the probes use. The
+// operation is serialized with probes so a decode cannot restore a line after
+// the customer has deliberately removed it.
+async function emptyCart() {
+  return serializedCartRun(async () => {
+    const cart = await readCart();
+    if (!cart || !cart.id) return { ok: true, removed: 0, error: null };
+    const lines = cartLines(cart);
+    const errors = [];
+    let removed = 0;
+    for (const line of lines) {
+      if (!line || line.id == null) continue;
+      try {
+        await removeLine(cart.id, line.id);
+        removed++;
+      } catch (err) {
+        errors.push(
+          (line.sku || line.productId || line.id) + ': ' + (err && err.message ? err.message : err)
+        );
+      }
+    }
+    if (removed) {
+      try {
+        await adjustCart(cart.id);
+      } catch (err) {
+        errors.push('reprice: ' + (err && err.message ? err.message : err));
+      }
+    }
+    return {
+      ok: errors.length === 0,
+      removed,
+      error: errors.length ? errors.join('; ') : null,
+    };
+  });
+}
+
 async function updateLine(cartId, itemId, quantity, productId, variantId) {
   // BigCommerce rejects a line update without productId ("Missing required
   // fields: productId"), so every update sends the identity back with the

@@ -70,12 +70,9 @@ rate-limited). A skip is counted separately and never hides a failure.
   reached the end. Measured directly, a two-page cap produced the full 508 rows
   with 484 backfilled.
 
-- **probe** — reads the deal headline from the deals feed, measures a real cart
-  price through the panel's own menu action, checks the visible copy was patched,
-  compares against the stated tier when the cart actually applies one, confirms a
-  customer's existing cart line survives the measurement, and measures a brand
-  once to check every product of that brand is re-priced. A list-layout sale is
-  enough; when no headline states a tier, only the tier comparison skips.
+- **probe** — runs the purple **Decode Secret Prices** action on a narrowed
+  visible set, checks the status and any changed-price patch, confirms a
+  customer's existing cart line survives, and verifies the cart is restored.
 
   It snapshots the cart first and removes **only the lines it added**; it never
   clears the cart. If the cart cannot be read, the probe skips instead of mutating

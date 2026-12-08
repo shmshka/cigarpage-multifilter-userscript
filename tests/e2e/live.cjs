@@ -128,6 +128,8 @@ async function panelState(client) {
       countInActions: !!document.querySelector('.cp-actions .cp-overall-count'),
       countSameLine: (function(){ var a = document.querySelector('.cp-actions'); var c = document.querySelector('.cp-overall-count'); var b = a && a.querySelector('button'); return !!(c && b && Math.abs(c.getBoundingClientRect().top - b.getBoundingClientRect().top) < 1); })(),
       countRightAligned: (function(){ var a = document.querySelector('.cp-actions'); var c = document.querySelector('.cp-overall-count'); return !!(a && c && Math.abs(a.getBoundingClientRect().right - c.getBoundingClientRect().right) <= 10); })(),
+      cartButton: !!document.querySelector('.cp-cart-btn'),
+      cartRightOfOn: (function(){ var on=document.querySelector('.cp-enabled-btn'); var cart=document.querySelector('.cp-cart-btn'); return !!(on&&cart&&cart.getBoundingClientRect().left>=on.getBoundingClientRect().right&&Math.abs(cart.getBoundingClientRect().top-on.getBoundingClientRect().top)<1); })(),
       mode: Array.prototype.map.call(document.querySelectorAll('.cp-mode-toggle button'), function(b){ return b.textContent.trim() + (b.classList.contains('cp-active') ? '*' : ''); }),
       priceStatus: !!document.getElementById('cp-price-status'),
       priceBars: document.querySelectorAll('.cp-price-bar').length,
@@ -371,9 +373,20 @@ async function main() {
 
         const ps = await panelState(client);
         suite.assert(ps.panel, 'panel built');
+        suite.assert(ps.cartButton, 'the header has an empty-cart button beside ON');
+        suite.assert(ps.cartRightOfOn, 'the empty-cart button sits right of ON');
         suite.assert(ps.countInActions, 'overall count sits in the actions row');
         suite.assert(ps.countSameLine, 'overall count shares the buttons line');
         suite.assert(ps.countRightAligned, 'overall count stays right-aligned');
+        let earlyFillComplete = false;
+        for (let attempt = 0; attempt < 180; attempt++) {
+          earlyFillComplete = !!(await client.evalJS(
+            `!!(window.__cpListingFill && window.__cpListingFill.complete)`
+          ));
+          if (earlyFillComplete) break;
+          await client.sleep(1000);
+        }
+        suite.assert(earlyFillComplete, 'the listing fill completed before filter checks');
         const general = asJson(
           await client.evalJS(`(function(){
           var sections = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-range-section'));
@@ -381,9 +394,10 @@ async function main() {
             labels: sections.map(function(s){ return s.querySelector('.cp-range-title').textContent.trim(); }),
             singleBars: sections.every(function(s){ return s.querySelectorAll('.cp-range-track').length <= 1; }),
             thumbs: sections.map(function(s){ return s.querySelectorAll('.cp-range-thumb').length; }),
-            defaults: sections.every(function(s){ return !!s.querySelector('.cp-range-default'); }),
+            defaults: sections.filter(function(s){ return s.dataset.rangeId !== 'price'; }).every(function(s){ return !!s.querySelector('.cp-range-default'); }),
+            priceDefault: !!document.querySelector('.cp-range-section[data-range-id="price"] .cp-range-default'),
             clears: sections.every(function(s){ return !!s.querySelector('.cp-range-actions button'); }),
-            decode: !!document.getElementById('cp-decode-prices-btn'),
+            decode: !!document.querySelector('.cp-range-section[data-range-id="price"] .cp-range-actions .cp-decode-btn'),
             footerSize: parseFloat(getComputedStyle(document.querySelector('.cp-footer')).fontSize)
           });
         })()`)
@@ -395,7 +409,8 @@ async function main() {
         );
         suite.assert(general.singleBars, 'each range filter uses one bar');
         suite.eq(general.thumbs, [2, 2, 2, 2], 'each range filter has two handles');
-        suite.assert(general.defaults, 'every range filter offers Set Default');
+        suite.assert(general.defaults, 'non-price range filters offer Set Default');
+        suite.assert(!general.priceDefault, 'Price per Package replaces Set Default with Decode');
         suite.assert(general.clears, 'every range filter keeps Clear Range');
         suite.assert(general.decode, 'Price per Package offers Decode Secret Prices');
         suite.assert(general.footerSize >= 11, 'footer links are slightly larger');
@@ -414,6 +429,51 @@ async function main() {
         })()`)
         );
         suite.assert(handlesMeet.gap < 1, 'range handles meet as one circle without crossing');
+
+        const filterResults = asJson(
+          await client.evalJS(`(function(){
+          function field(row,label){
+            var nodes=Array.prototype.slice.call(row.querySelectorAll('.product-custom-field'));
+            var n=nodes.filter(function(n){return new RegExp('^'+label+':','i').test((n.querySelector('strong')||{}).textContent||'');})[0];
+            return n?n.textContent.replace(/\\s+/g,' ').trim():'';
+          }
+          function value(row,id){
+            var p=row.querySelector('[data-product-price-without-tax]');
+            var price=p?parseFloat(p.textContent.replace(/[^0-9.]/g,'')):NaN;
+            if(id==='price')return price;
+            if(id==='pricePerStick'){var m=(field(row,'Pack').match(/\\d+/)||[])[0];return m?price/Number(m):NaN;}
+            var s=field(row,'Size').match(/(\\d+(?:\\.\\d+)?)\\s*x\\s*(\\d+)/i);
+            return s?(id==='length'?Number(s[1]):Number(s[2])):NaN;
+          }
+          var ids=['price','pricePerStick','gauge','length'];
+          return JSON.stringify(ids.map(function(id){
+            var section=document.querySelector('.cp-range-section[data-range-id="'+id+'"]');
+            var min=section.querySelector('.cp-range-min'),max=section.querySelector('.cp-range-max');
+            var step=Number(section.dataset.step);
+            var rows=Array.prototype.slice.call(document.querySelectorAll('#grouped-list tr.deals-card'));
+            var first=rows.map(function(r){return value(r,id);}).filter(function(v){return Number.isFinite(v);})[0];
+            if(!Number.isFinite(first))return {id:id,skipped:true};
+            var low=Math.floor(first/step)*step, high=Math.ceil(first/step)*step;
+            max.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
+            for(var i=0;i<3000&&Number(max.getAttribute('aria-valuenow'))<high-0.001;i++){max.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));}
+            min.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));
+            for(var j=0;j<3000&&Number(min.getAttribute('aria-valuenow'))<low-0.001;j++){min.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));}
+            var visible=Array.prototype.filter.call(document.querySelectorAll('#grouped-list tr.deals-card'),function(r){return r.getBoundingClientRect().height>0;});
+            var bad=visible.filter(function(r){var v=value(r,id);return Number.isFinite(v)&&(v<low-0.011||v>high+0.011);}).map(function(r){return r.getAttribute('data-name');});
+            var clear=section.querySelector('.cp-range-actions button');if(clear)clear.click();
+            return {id:id,low:low,high:high,visible:visible.length,bad:bad.slice(0,5)};
+          }));
+        })()`)
+        );
+        for (const result of filterResults) {
+          if (result.skipped) continue;
+          suite.assert(
+            result.visible > 0,
+            result.id + ' filter keeps matching rows',
+            JSON.stringify(result)
+          );
+          suite.eq(result.bad, [], result.id + ' filter hides every row outside its range');
+        }
         suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging', 'Purged'], 'four tabs present');
         suite.assert(ps.footer, 'footer links present');
         suite.assert(
@@ -648,8 +708,8 @@ async function main() {
           menu.text
         );
         suite.assert(
-          menu.text.indexOf('Measure brand cart price') !== -1,
-          'the brand menu offers a brand-wide measurement',
+          menu.text.indexOf('Measure brand cart price') === -1,
+          'the brand menu no longer offers a measurement',
           menu.text
         );
         suite.assert(
