@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.8.1
+// @version      4.8.2
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1508,15 +1508,17 @@ function createBrandIndex(entries) {
 // smoker would use.
 //
 // The storefront publishes one parent product per wrapper variation, so the same
-// line appears several times: "Rocky Patel The Edge Habano", "...Maduro",
-// "...Corojo" and "...Connecticut" are one line, The Edge. This table records
-// that decision per parent name, verified one product at a time against the
-// catalogue (see tests/unit/line-table.test.cjs).
+// family appears several times: "Rocky Patel The Edge Habano", "...Maduro",
+// "...Corojo" and "...Connecticut". Wrapper variants are discrete lines, so a
+// stated wrapper word stays part of the line (see lineForParentName). This table
+// records the remaining reviewed decisions per parent name, verified one product
+// at a time against the catalogue (see tests/unit/line-table.test.cjs).
 //
 // A key is the parent name exactly as the storefront writes it; the value is the
-// line. Keys are compared with brandKey, so casing and punctuation drift cannot
-// silently disable an entry. Names that are not listed use their own name after
-// packaging and size decorations are removed.
+// line before any stated wrapper word is kept. Keys are compared with brandKey,
+// so casing and punctuation drift cannot silently disable an entry. Names that
+// are not listed use their own name after packaging and size decorations are
+// removed.
 //
 // Entries also fix the storefront's own typos: "Macanduo" -> "Macanudo",
 // "Quorom" -> "Quorum", "Swisher Sweet" -> "Swisher Sweets".
@@ -1878,21 +1880,74 @@ const LINE_OVERRIDE_BY_KEY = (() => {
   return map;
 })();
 
-// The line for a parent product name: the reviewed correction when there is one,
-// otherwise the storefront's own name for the product family.
-function lineForParentName(parentName) {
+// Words that name a wrapper, normalised the way nameTokens below reads them.
+// WRAPPER_WORDS lives in parse.js, which the build ships first; the guard keeps
+// this file readable on its own if it is ever loaded outside that order.
+const WRAPPER_TOKEN_SET = new Set(
+  (typeof WRAPPER_WORDS !== 'undefined' ? WRAPPER_WORDS : []).map(word =>
+    String(word)
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+  )
+);
+
+function nameTokens(text) {
+  return String(text == null ? '' : text)
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
+}
+
+// Wrapper words the parent states that the reviewed line dropped, in the order
+// the parent states them. "Oliva Serie G Maduro" reviewed as "Oliva Serie G"
+// becomes "Oliva Serie G Maduro" again: the Maduro is a different line from the
+// bare Serie G, and the title fallback (lineNameFor) already kept it that way.
+function withWrapperWords(parentName, line) {
+  if (!line) return line;
+  const kept = new Set(nameTokens(line).map(token => token.toLowerCase()));
+  const missing = [];
+  for (const token of nameTokens(parentName)) {
+    const key = token.toLowerCase();
+    if (!WRAPPER_TOKEN_SET.has(key) || kept.has(key)) continue;
+    kept.add(key);
+    // Canonical case, so a lower-cased or shouted parent name does not leak
+    // into the line ("Rocky Patel The Edge habano").
+    missing.push(key.charAt(0).toUpperCase() + key.slice(1));
+  }
+  return missing.length ? line + ' ' + missing.join(' ') : line;
+}
+
+function resolveParentLine(parentName, keepWrapperWords) {
   const raw = cleanBrand(String(parentName == null ? '' : parentName))
     .replace(/\s+/g, ' ')
     .trim();
   if (!raw) return '';
   // Check the stated name before stripping packaging. Some reviewed decisions are
   // "no line" precisely because the name says "Samplers" or "Tins".
-  const direct = LINE_OVERRIDE_BY_KEY.get(brandKey(raw));
-  if (direct !== undefined) return direct;
   const name = stripNameDecorations(raw);
   if (!name) return '';
-  const override = LINE_OVERRIDE_BY_KEY.get(brandKey(name));
-  return override === undefined ? name : override;
+  const direct = LINE_OVERRIDE_BY_KEY.get(brandKey(raw));
+  const line =
+    direct !== undefined
+      ? direct
+      : (() => {
+          const override = LINE_OVERRIDE_BY_KEY.get(brandKey(name));
+          return override === undefined ? name : override;
+        })();
+  return keepWrapperWords ? withWrapperWords(name, line) : line;
+}
+
+// The line for a parent product name: the reviewed correction when there is one,
+// otherwise the storefront's own name for the product family. A wrapper word the
+// parent states stays part of the line, so wrapper variants are discrete lines.
+function lineForParentName(parentName) {
+  return resolveParentLine(parentName, true);
+}
+
+// The same resolution without the wrapper word. Only the panel's legacy purge
+// check uses it, so a line hidden before wrapper variants were split stays
+// hidden instead of silently reappearing.
+function foldedLineForParentName(parentName) {
+  return resolveParentLine(parentName, false);
 }
 
   // ---- src/model/price.js ----
@@ -5835,7 +5890,21 @@ function lineOf(entry) {
   const lineName = parent ? lineForParentName(parent) : canReadTitle ? lineNameFor(name) : '';
   entry.lineName = lineName;
   entry.line = lineName ? lineKey(lineName) : '';
+  // The pre-split folded key, kept only so a line purge saved before wrapper
+  // variants became discrete lines still hides its variants.
+  const foldedName = parent ? foldedLineForParentName(parent) : lineName;
+  entry.foldedLine = foldedName ? lineKey(foldedName) : entry.line;
   return entry.line;
+}
+
+// Whether a saved line purge hides this entry, under its discrete key or under
+// the folded key a purge saved before wrapper variants were split.
+function lineIsPurged(entry) {
+  const line = lineOf(entry);
+  if (!line) return false;
+  if (state.purgedLines.indexOf(line) !== -1) return true;
+  const folded = entry.foldedLine;
+  return !!folded && folded !== line && state.purgedLines.indexOf(folded) !== -1;
 }
 
 // The product family a row belongs to, or '' when neither the catalogue nor the
@@ -5873,6 +5942,7 @@ function refreshResolvedBrands() {
     delete entry.resolved;
     delete entry.line;
     delete entry.lineName;
+    delete entry.foldedLine;
   }
   // A preview is keyed by canonical name, so a resolver change orphans it.
   previewBrand = null;
@@ -5921,9 +5991,9 @@ function rowPassesFilters(entry, skipTabId) {
 
   // A hidden line hides every product in that line, and only that line: the
   // key is the full text before the vitola, so a collaboration whose line has
-  // its own name stays visible.
-  const line = lineOf(entry);
-  if (line && state.purgedLines.indexOf(line) !== -1) return false;
+  // its own name stays visible. A purge saved under the old folded key (before
+  // wrapper variants were split) still hides every variant.
+  if (lineIsPurged(entry)) return false;
 
   for (const config of RANGE_CONFIG) {
     const range = state[config.stateKey];
@@ -8033,7 +8103,8 @@ function openMenu(target, x, y) {
 
     const lineKeyValue = entry ? lineOf(entry) : '';
     if (lineKeyValue) {
-      const lineHidden = state.purgedLines.indexOf(lineKeyValue) !== -1;
+      const foldedKeyValue = entry.foldedLine || lineKeyValue;
+      const lineHidden = lineIsPurged(entry);
       menu.appendChild(
         menuItem(
           lineHidden
@@ -8041,8 +8112,10 @@ function openMenu(target, x, y) {
             : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
           () => {
             closeMenu();
-            if (lineHidden) restoreLine(lineKeyValue);
-            else purgeLine(lineKeyValue, entry.lineName);
+            if (lineHidden) {
+              restoreLine(lineKeyValue);
+              if (foldedKeyValue !== lineKeyValue) restoreLine(foldedKeyValue);
+            } else purgeLine(lineKeyValue, entry.lineName);
           },
           'cp-context-danger'
         )

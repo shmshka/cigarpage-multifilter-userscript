@@ -82,11 +82,13 @@ the catalogue knows the pack, with reviewed corrections for wrapper-split parent
 Hiding the line of "Montecristo No. 3 (5.5"x44) - 5 Cigars" hides "Montecristo
 Robusto" but leaves "Montecristo Nicaragua by AJ Fernandez Robusto" visible,
 because that product's line is named differently. Wrapper and shade words are
-never treated as sizes. Some storefront wrapper variants are one reviewed line
-("Rocky Patel The Edge Habano" and "...Maduro"); distinct wrapper-named lines
-("CLE Connecticut" and "CLE Habano") stay separate. A size inside a house's own
-name is not a size, so hiding a line never cuts "El Titan de Bronze" down to
-"El". When neither the catalogue nor the title identifies a line, none is offered.
+never treated as sizes. Each wrapper variant is its own line ("Rocky Patel The
+Edge Habano" and "...Maduro", "CLE Connecticut" and "CLE Habano", "Oliva Serie
+G" and "Oliva Serie G Maduro"), so hiding a line hides only that wrapper. A size
+inside a house's own name is not a size, so hiding a line never cuts "El Titan de
+Bronze" down to "El". When neither the catalogue nor the title identifies a line,
+none is offered. Lines hidden before wrapper variants were split stay hidden
+under their old folded key until restored.
 
 Everything hidden is listed on the **Purged** tab, grouped into hidden brands,
 lines and SKUs, each with a Restore button.
@@ -204,8 +206,11 @@ which Safari rejects outside a user gesture.
   place rather than filing "ACID" under A while the panel lists it under Drew
   Estate.
 - **Product lines** use the catalogue's parent product name when the pack resolves,
-  with a reviewed table for wrapper-split parents, storefront typos, vitolas and
-  products that have no line. Category cards use the same parent name rather than
+  with a reviewed table for storefront typos, renames, vitolas at the end of a
+  parent name and products that have no line. A wrapper word the parent states
+  stays part of the line, so wrapper variants are discrete lines; the folded
+  (wrapper-less) key is still computed so purges saved before the split keep
+  hiding. Category cards use the same parent name rather than
   their sized card title. Only an unresolved pack falls back to stripping pack and
   size decorations from the title and cutting at the first recognised size
   qualifier ("Robusto", "Toro", "No. 3", a three-digit vitola code). A title with

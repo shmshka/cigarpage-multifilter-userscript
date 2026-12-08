@@ -54,6 +54,7 @@ const EXPORTS = [
   'RANGE_CONFIG',
   'lineNameFor',
   'lineForParentName',
+  'foldedLineForParentName',
   'LINE_OVERRIDES',
   'lineKey',
   'stripNameDecorations',

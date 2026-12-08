@@ -462,7 +462,21 @@ function lineOf(entry) {
   const lineName = parent ? lineForParentName(parent) : canReadTitle ? lineNameFor(name) : '';
   entry.lineName = lineName;
   entry.line = lineName ? lineKey(lineName) : '';
+  // The pre-split folded key, kept only so a line purge saved before wrapper
+  // variants became discrete lines still hides its variants.
+  const foldedName = parent ? foldedLineForParentName(parent) : lineName;
+  entry.foldedLine = foldedName ? lineKey(foldedName) : entry.line;
   return entry.line;
+}
+
+// Whether a saved line purge hides this entry, under its discrete key or under
+// the folded key a purge saved before wrapper variants were split.
+function lineIsPurged(entry) {
+  const line = lineOf(entry);
+  if (!line) return false;
+  if (state.purgedLines.indexOf(line) !== -1) return true;
+  const folded = entry.foldedLine;
+  return !!folded && folded !== line && state.purgedLines.indexOf(folded) !== -1;
 }
 
 // The product family a row belongs to, or '' when neither the catalogue nor the
@@ -500,6 +514,7 @@ function refreshResolvedBrands() {
     delete entry.resolved;
     delete entry.line;
     delete entry.lineName;
+    delete entry.foldedLine;
   }
   // A preview is keyed by canonical name, so a resolver change orphans it.
   previewBrand = null;
@@ -548,9 +563,9 @@ function rowPassesFilters(entry, skipTabId) {
 
   // A hidden line hides every product in that line, and only that line: the
   // key is the full text before the vitola, so a collaboration whose line has
-  // its own name stays visible.
-  const line = lineOf(entry);
-  if (line && state.purgedLines.indexOf(line) !== -1) return false;
+  // its own name stays visible. A purge saved under the old folded key (before
+  // wrapper variants were split) still hides every variant.
+  if (lineIsPurged(entry)) return false;
 
   for (const config of RANGE_CONFIG) {
     const range = state[config.stateKey];
@@ -2660,7 +2675,8 @@ function openMenu(target, x, y) {
 
     const lineKeyValue = entry ? lineOf(entry) : '';
     if (lineKeyValue) {
-      const lineHidden = state.purgedLines.indexOf(lineKeyValue) !== -1;
+      const foldedKeyValue = entry.foldedLine || lineKeyValue;
+      const lineHidden = lineIsPurged(entry);
       menu.appendChild(
         menuItem(
           lineHidden
@@ -2668,8 +2684,10 @@ function openMenu(target, x, y) {
             : '\u{1F6AB} Hide This Line (' + (entry.lineName || lineKeyValue) + ')',
           () => {
             closeMenu();
-            if (lineHidden) restoreLine(lineKeyValue);
-            else purgeLine(lineKeyValue, entry.lineName);
+            if (lineHidden) {
+              restoreLine(lineKeyValue);
+              if (foldedKeyValue !== lineKeyValue) restoreLine(foldedKeyValue);
+            } else purgeLine(lineKeyValue, entry.lineName);
           },
           'cp-context-danger'
         )

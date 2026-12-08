@@ -2,9 +2,12 @@
 //
 // The line a purge uses must be the product family a shopper names. The storefront
 // publishes one parent product per wrapper variation ("Rocky Patel The Edge
-// Habano", "...Maduro", "...Corojo"), so a line is only right once those are folded
-// back together. `tests/unit/fixtures/line-cases.json` is every parent product,
-// reviewed one at a time, with the line it must resolve to.
+// Habano", "...Maduro", "...Corojo"), and each wrapper variant is its own line:
+// hiding Oliva Serie G must not hide Oliva Serie G Maduro. A wrapper word the
+// parent states stays in the line; the reviewed table still governs typos,
+// renames and products that have no line. `tests/unit/fixtures/line-cases.json`
+// is every parent product, reviewed one at a time, with the line it must
+// resolve to.
 'use strict';
 
 const test = require('node:test');
@@ -58,24 +61,52 @@ test('a parent that was reviewed as its own line passes through unchanged', () =
   assert.deepStrictEqual(broken, []);
 });
 
-test('wrapper splits fold into one line', () => {
-  // The storefront sells each wrapper as its own product. These must be one line,
-  // or hiding The Edge hides only one of its five wrappers.
-  assert.strictEqual(m.lineForParentName('Rocky Patel The Edge Habano'), 'Rocky Patel The Edge');
-  assert.strictEqual(m.lineForParentName('Rocky Patel The Edge Maduro'), 'Rocky Patel The Edge');
-  assert.strictEqual(m.lineForParentName('Rocky Patel The Edge Corojo'), 'Rocky Patel The Edge');
+test('wrapper splits are discrete lines', () => {
+  // The storefront sells each wrapper as its own product, and each is its own
+  // line: hiding one wrapper must not hide the others.
+  assert.strictEqual(
+    m.lineForParentName('Rocky Patel The Edge Habano'),
+    'Rocky Patel The Edge Habano'
+  );
+  assert.strictEqual(
+    m.lineForParentName('Rocky Patel The Edge Maduro'),
+    'Rocky Patel The Edge Maduro'
+  );
+  assert.strictEqual(
+    m.lineForParentName('Rocky Patel The Edge Corojo'),
+    'Rocky Patel The Edge Corojo'
+  );
   assert.strictEqual(
     m.lineForParentName('Rocky Patel The Edge Connecticut'),
-    'Rocky Patel The Edge'
+    'Rocky Patel The Edge Connecticut'
   );
-  assert.strictEqual(m.lineForParentName('Rocky Patel The Edge Sumatra'), 'Rocky Patel The Edge');
-  assert.strictEqual(m.lineForParentName('Oliva Serie V Maduro'), 'Oliva Serie V');
-  assert.strictEqual(m.lineForParentName('Gurkha Ghost Connecticut'), 'Gurkha Ghost');
-  // The same key, so one purge covers the whole family.
   assert.strictEqual(
+    m.lineForParentName('Rocky Patel The Edge Sumatra'),
+    'Rocky Patel The Edge Sumatra'
+  );
+  assert.strictEqual(m.lineForParentName('Oliva Serie V Maduro'), 'Oliva Serie V Maduro');
+  assert.strictEqual(m.lineForParentName('Gurkha Ghost Connecticut'), 'Gurkha Ghost Connecticut');
+  assert.strictEqual(m.lineForParentName('Oliva Serie G'), 'Oliva Serie G');
+  assert.strictEqual(m.lineForParentName('Oliva Serie G Maduro'), 'Oliva Serie G Maduro');
+  // Different keys, so a purge covers only the wrapper it named.
+  assert.notStrictEqual(
     m.lineKey(m.lineForParentName('Rocky Patel The Edge Habano')),
     m.lineKey(m.lineForParentName('Rocky Patel The Edge Corojo'))
   );
+  assert.notStrictEqual(
+    m.lineKey(m.lineForParentName('Oliva Serie G')),
+    m.lineKey(m.lineForParentName('Oliva Serie G Maduro'))
+  );
+});
+
+test('the folded line is still available for purges saved before the split', () => {
+  assert.strictEqual(m.foldedLineForParentName('Oliva Serie G Maduro'), 'Oliva Serie G');
+  assert.strictEqual(
+    m.foldedLineForParentName('Rocky Patel The Edge Habano'),
+    'Rocky Patel The Edge'
+  );
+  assert.strictEqual(m.foldedLineForParentName('Oliva Serie G'), 'Oliva Serie G');
+  assert.strictEqual(m.foldedLineForParentName('Ministry of Cigars'), '');
 });
 
 test('a wrapper that names the line is not folded away', () => {
@@ -90,7 +121,7 @@ test('a line is not collapsed into a brand with other lines', () => {
   // These are marketed lines, not wrapper aliases for the bare house. Collapsing
   // them made "Hide This Line" behave like "Hide Brand" and hid unrelated cigars.
   const cases = [
-    ['Arturo Fuente Claro Candela', 'Arturo Fuente Claro'],
+    ['Arturo Fuente Claro Candela', 'Arturo Fuente Claro Candela'],
     ['Arturo Fuente Maduro', 'Arturo Fuente Maduro'],
     ['Arturo Fuente Sun Grown', 'Arturo Fuente Sun Grown'],
     ['CLE Connecticut', 'CLE Connecticut'],
@@ -133,10 +164,10 @@ test('limited editions and distinct wrapper lines keep their own names', () => {
   for (const parent of cases) assert.strictEqual(m.lineForParentName(parent), parent, parent);
   assert.strictEqual(m.lineForParentName('Vega Magna'), 'Casa Magna Vega');
   assert.strictEqual(m.lineForParentName('Vega Magna Toro'), 'Casa Magna Vega');
-  assert.strictEqual(m.lineForParentName('Belstaff Shade'), 'Belstaff Bugatti');
-  assert.strictEqual(m.lineForParentName('Belstaff Sun Grown'), 'Belstaff Bugatti');
+  assert.strictEqual(m.lineForParentName('Belstaff Shade'), 'Belstaff Bugatti Shade');
+  assert.strictEqual(m.lineForParentName('Belstaff Sun Grown'), 'Belstaff Bugatti Sun Grown');
   assert.strictEqual(m.lineForParentName('Partagas'), 'Partagas Classic');
-  assert.strictEqual(m.lineForParentName('Partagas Maduro'), 'Partagas Classic');
+  assert.strictEqual(m.lineForParentName('Partagas Maduro'), 'Partagas Classic Maduro');
 });
 
 test('a parent name loses packaging and size decorations', () => {
@@ -233,14 +264,17 @@ test('a programme or an accessory offers no line', () => {
 
 test('casing and punctuation drift cannot disable an entry', () => {
   // Purges persist and names drift; the lookup uses the same comparator brands use.
-  assert.strictEqual(m.lineForParentName('rocky patel the edge habano'), 'Rocky Patel The Edge');
+  assert.strictEqual(
+    m.lineForParentName('rocky patel the edge habano'),
+    'Rocky Patel The Edge Habano'
+  );
   assert.strictEqual(
     m.lineForParentName('  ROCKY PATEL THE EDGE HABANO  '),
-    'Rocky Patel The Edge'
+    'Rocky Patel The Edge Habano'
   );
   assert.strictEqual(
     m.lineForParentName('Rocky  Patel  The  Edge  Habano'),
-    'Rocky Patel The Edge'
+    'Rocky Patel The Edge Habano'
   );
 });
 

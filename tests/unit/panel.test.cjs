@@ -227,6 +227,29 @@ test('a line purge is exact', async () => {
   );
 });
 
+test('a purge saved under the old folded key still hides every wrapper', async () => {
+  const api = await panel();
+  const parents = {
+    'SKU-HAB': 'Rocky Patel The Edge Habano',
+    'SKU-MAD': 'Rocky Patel The Edge Maduro',
+  };
+  api.setEnrichment({
+    productNameForSku: sku => parents[String(sku || '').trim()] || '',
+    productFor: () => null,
+    resolve: () => ({ brand: null, sku: null, source: 'none' }),
+  });
+  const habano = () => entry({ sku: 'SKU-HAB', name: 'Rocky Patel The Edge Habano Robusto' });
+  const maduro = () => entry({ sku: 'SKU-MAD', name: 'Rocky Patel The Edge Maduro Robusto' });
+
+  applyState(api, { purgedLines: ['rocky patel the edge'] });
+  assert.strictEqual(api.rowPassesFilters(habano(), null), false);
+  assert.strictEqual(api.rowPassesFilters(maduro(), null), false);
+
+  applyState(api, { purgedLines: ['rocky patel the edge habano'] });
+  assert.strictEqual(api.rowPassesFilters(habano(), null), false);
+  assert.strictEqual(api.rowPassesFilters(maduro(), null), true);
+});
+
 test('ranges exclude rows outside them and keep unmeasured rows', async () => {
   const api = await panel();
   applyState(api, { priceRange: { min: 10, max: 20 } });
@@ -578,7 +601,7 @@ test('a line comes from the catalogue family when the pack is known', async () =
   assert.strictEqual(entry.lineName, 'Oliva Serie V Melanio');
 });
 
-test('a reviewed family name is folded to its line', async () => {
+test('a reviewed family name keeps its wrapper as its line', async () => {
   const api = await loadSources({ expose: ['lineOf'] });
   api.setEnrichment(fakeEnrichment({ 'KB-LP94032-50': 'Rocky Patel The Edge Habano' }));
 
@@ -590,7 +613,9 @@ test('a reviewed family name is folded to its line', async () => {
     },
   };
   api.lineOf(entry);
-  assert.strictEqual(entry.lineName, 'Rocky Patel The Edge');
+  assert.strictEqual(entry.lineName, 'Rocky Patel The Edge Habano');
+  assert.strictEqual(entry.line, 'rocky patel the edge habano');
+  assert.strictEqual(entry.foldedLine, 'rocky patel the edge');
 });
 
 test('a category card is its own family, so it has a line', async () => {
@@ -633,7 +658,7 @@ test('a category card applies the reviewed line to its catalogue parent', async 
     data: { layout: 'category', productId: 'uid-2', name: 'Rocky Patel The Edge Habano' },
   };
   api.lineOf(entry);
-  assert.strictEqual(entry.lineName, 'Rocky Patel The Edge');
+  assert.strictEqual(entry.lineName, 'Rocky Patel The Edge Habano');
 });
 
 test('a category card without a catalogue hit still loses packaging', async () => {

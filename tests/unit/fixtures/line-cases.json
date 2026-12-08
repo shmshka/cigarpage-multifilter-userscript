@@ -1,6 +1,6 @@
 {
   "capturedAt": "2026-12-07T17:00:20.032Z",
-  "source": "SearchSpring catalogue; wrapper lines kept distinct unless reviewed as one family",
+  "source": "SearchSpring catalogue; wrapper words stated in the parent name stay part of the line",
   "overrides": [
     {
       "parent": "1875 Romeo y Julieta",
@@ -9,162 +9,162 @@
     },
     {
       "parent": "2012 by Oscar Corojo",
-      "line": "2012 by Oscar",
+      "line": "2012 by Oscar Corojo",
       "why": "merge"
     },
     {
       "parent": "2012 by Oscar Maduro",
-      "line": "2012 by Oscar",
+      "line": "2012 by Oscar Maduro",
       "why": "merge"
     },
     {
       "parent": "2012 by Oscar Sumatra",
-      "line": "2012 by Oscar",
+      "line": "2012 by Oscar Sumatra",
       "why": "merge"
     },
     {
       "parent": "ADVentura Blue Eyed Jack's Revenge Maduro",
-      "line": "ADVentura Blue Eyed Jack's Revenge",
+      "line": "ADVentura Blue Eyed Jack's Revenge Maduro",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf Aniversario Connecticut",
-      "line": "Aganorsa Leaf Aniversario",
+      "line": "Aganorsa Leaf Aniversario Connecticut",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf Aniversario Maduro",
-      "line": "Aganorsa Leaf Aniversario",
+      "line": "Aganorsa Leaf Aniversario Maduro",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf La Validacion Connecticut",
-      "line": "Aganorsa Leaf La Validacion",
+      "line": "Aganorsa Leaf La Validacion Connecticut",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf La Validacion Corojo",
-      "line": "Aganorsa Leaf La Validacion",
+      "line": "Aganorsa Leaf La Validacion Corojo",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf La Validacion Habano",
-      "line": "Aganorsa Leaf La Validacion",
+      "line": "Aganorsa Leaf La Validacion Habano",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf La Validacion Maduro",
-      "line": "Aganorsa Leaf La Validacion",
+      "line": "Aganorsa Leaf La Validacion Maduro",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf New Cuba Connecticut",
-      "line": "Aganorsa Leaf New Cuba",
+      "line": "Aganorsa Leaf New Cuba Connecticut",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf New Cuba Corojo",
-      "line": "Aganorsa Leaf New Cuba",
+      "line": "Aganorsa Leaf New Cuba Corojo",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf New Cuba Maduro",
-      "line": "Aganorsa Leaf New Cuba",
+      "line": "Aganorsa Leaf New Cuba Maduro",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf Rare Leaf Maduro",
-      "line": "Aganorsa Leaf Rare Leaf",
+      "line": "Aganorsa Leaf Rare Leaf Maduro",
       "why": "merge"
     },
     {
       "parent": "Aganorsa Leaf Signature Selection Maduro",
-      "line": "Aganorsa Leaf Signature Selection",
+      "line": "Aganorsa Leaf Signature Selection Maduro",
       "why": "merge"
     },
     {
       "parent": "Aging Room Core Connecticut",
-      "line": "Aging Room Core",
+      "line": "Aging Room Core Connecticut",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez Last Call Habano",
-      "line": "AJ Fernandez Last Call",
+      "line": "AJ Fernandez Last Call Habano",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez Last Call Maduro",
-      "line": "AJ Fernandez Last Call",
+      "line": "AJ Fernandez Last Call Maduro",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez New World Cameroon",
-      "line": "AJ Fernandez New World",
+      "line": "AJ Fernandez New World Cameroon",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez New World Connecticut",
-      "line": "AJ Fernandez New World",
+      "line": "AJ Fernandez New World Connecticut",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez New World Oscuro",
-      "line": "AJ Fernandez New World",
+      "line": "AJ Fernandez New World Oscuro",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez San Lotano Requiem Connecticut",
-      "line": "AJ Fernandez San Lotano Requiem",
+      "line": "AJ Fernandez San Lotano Requiem Connecticut",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez San Lotano Requiem Habano",
-      "line": "AJ Fernandez San Lotano Requiem",
+      "line": "AJ Fernandez San Lotano Requiem Habano",
       "why": "merge"
     },
     {
       "parent": "AJ Fernandez San Lotano Requiem Maduro",
-      "line": "AJ Fernandez San Lotano Requiem",
+      "line": "AJ Fernandez San Lotano Requiem Maduro",
       "why": "merge"
     },
     {
       "parent": "Aksum Claro",
-      "line": "Aksum",
+      "line": "Aksum Claro",
       "why": "merge"
     },
     {
       "parent": "Aksum Maduro",
-      "line": "Aksum",
+      "line": "Aksum Maduro",
       "why": "merge"
     },
     {
       "parent": "Alec Bradley Chunk Maduro",
-      "line": "Alec Bradley Chunk",
+      "line": "Alec Bradley Chunk Maduro",
       "why": "rename"
     },
     {
       "parent": "Alec Bradley Project 40 Maduro",
-      "line": "Alec Bradley Project 40",
+      "line": "Alec Bradley Project 40 Maduro",
       "why": "merge"
     },
     {
       "parent": "All Saints Dedicacion Habano",
-      "line": "All Saints Dedicacion",
+      "line": "All Saints Dedicacion Habano",
       "why": "merge"
     },
     {
       "parent": "Arturo Fuente Chateau Natural",
-      "line": "Arturo Fuente Chateau",
+      "line": "Arturo Fuente Chateau Natural",
       "why": "merge"
     },
     {
       "parent": "Arturo Fuente Claro Candela",
-      "line": "Arturo Fuente Claro",
+      "line": "Arturo Fuente Claro Candela",
       "why": "merge"
     },
     {
       "parent": "Arturo Fuente Hemingway Maduro",
-      "line": "Arturo Fuente Hemingway",
+      "line": "Arturo Fuente Hemingway Maduro",
       "why": "merge"
     },
     {
@@ -179,12 +179,12 @@
     },
     {
       "parent": "Asylum 13 Medulla Maduro",
-      "line": "Asylum 13 Medulla",
+      "line": "Asylum 13 Medulla Maduro",
       "why": "merge"
     },
     {
       "parent": "Asylum 13 Oblongata Maduro",
-      "line": "Asylum 13 Oblongata",
+      "line": "Asylum 13 Oblongata Maduro",
       "why": "merge"
     },
     {
@@ -194,47 +194,47 @@
     },
     {
       "parent": "Asylum Insanity Later Maduro",
-      "line": "Asylum Insanity Later",
+      "line": "Asylum Insanity Later Maduro",
       "why": "merge"
     },
     {
       "parent": "Asylum Insidious Connecticut",
-      "line": "Asylum Insidious",
+      "line": "Asylum Insidious Connecticut",
       "why": "merge"
     },
     {
       "parent": "Asylum Insidious Maduro",
-      "line": "Asylum Insidious",
+      "line": "Asylum Insidious Maduro",
       "why": "merge"
     },
     {
       "parent": "Asylum Schizo Maduro",
-      "line": "Asylum Schizo",
+      "line": "Asylum Schizo Maduro",
       "why": "merge"
     },
     {
       "parent": "Asylum Schizo Natural",
-      "line": "Asylum Schizo",
+      "line": "Asylum Schizo Natural",
       "why": "merge"
     },
     {
       "parent": "Asylum Serenity Now Connecticut",
-      "line": "Asylum Serenity Now",
+      "line": "Asylum Serenity Now Connecticut",
       "why": "merge"
     },
     {
       "parent": "Belstaff Shade",
-      "line": "Belstaff Bugatti",
+      "line": "Belstaff Bugatti Shade",
       "why": "merge"
     },
     {
       "parent": "Belstaff Sun Grown",
-      "line": "Belstaff Bugatti",
+      "line": "Belstaff Bugatti Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Bolivar Cofradia Oscuro",
-      "line": "Bolivar Cofradia",
+      "line": "Bolivar Cofradia Oscuro",
       "why": "merge"
     },
     {
@@ -269,77 +269,77 @@
     },
     {
       "parent": "Caldwell 22 Minutes to Midnight Connecticut",
-      "line": "Caldwell 22 Minutes to Midnight",
+      "line": "Caldwell 22 Minutes to Midnight Connecticut",
       "why": "merge"
     },
     {
       "parent": "Caldwell 22 Minutes to Midnight Criollo",
-      "line": "Caldwell 22 Minutes to Midnight",
+      "line": "Caldwell 22 Minutes to Midnight Criollo",
       "why": "merge"
     },
     {
       "parent": "Caldwell 22 Minutes to Midnight Habano",
-      "line": "Caldwell 22 Minutes to Midnight",
+      "line": "Caldwell 22 Minutes to Midnight Habano",
       "why": "merge"
     },
     {
       "parent": "Caldwell 22 Minutes to Midnight Maduro",
-      "line": "Caldwell 22 Minutes to Midnight",
+      "line": "Caldwell 22 Minutes to Midnight Maduro",
       "why": "merge"
     },
     {
       "parent": "Caldwell Blind Man's Bluff Connecticut",
-      "line": "Caldwell Blind Man's Bluff",
+      "line": "Caldwell Blind Man's Bluff Connecticut",
       "why": "merge"
     },
     {
       "parent": "Caldwell Blind Man's Bluff Maduro",
-      "line": "Caldwell Blind Man's Bluff",
+      "line": "Caldwell Blind Man's Bluff Maduro",
       "why": "merge"
     },
     {
       "parent": "Caldwell Long Live the Queen Maduro",
-      "line": "Caldwell Long Live the Queen",
+      "line": "Caldwell Long Live the Queen Maduro",
       "why": "merge"
     },
     {
       "parent": "Caldwell Lost & Found Blue Collar Habano",
-      "line": "Caldwell Lost & Found Blue Collar",
+      "line": "Caldwell Lost & Found Blue Collar Habano",
       "why": "merge"
     },
     {
       "parent": "Caldwell Lost & Found Blue Collar Maduro",
-      "line": "Caldwell Lost & Found Blue Collar",
+      "line": "Caldwell Lost & Found Blue Collar Maduro",
       "why": "merge"
     },
     {
       "parent": "Camacho Scorpion Fumas Connecticut",
-      "line": "Camacho Scorpion Fumas",
+      "line": "Camacho Scorpion Fumas Connecticut",
       "why": "merge"
     },
     {
       "parent": "Camacho Scorpion Fumas Sungrown",
-      "line": "Camacho Scorpion Fumas",
+      "line": "Camacho Scorpion Fumas Sungrown",
       "why": "merge"
     },
     {
       "parent": "Casa 1910 Mexigars Colorado",
-      "line": "Casa 1910 Mexigars",
+      "line": "Casa 1910 Mexigars Colorado",
       "why": "merge"
     },
     {
       "parent": "Casa Fernandez Miami Reserva Corojo",
-      "line": "Casa Fernandez Miami Reserva",
+      "line": "Casa Fernandez Miami Reserva Corojo",
       "why": "merge"
     },
     {
       "parent": "Casa Fernandez Miami Reserva Maduro",
-      "line": "Casa Fernandez Miami Reserva",
+      "line": "Casa Fernandez Miami Reserva Maduro",
       "why": "merge"
     },
     {
       "parent": "Chillin' Moose Bull Moose Maduro",
-      "line": "Chillin' Moose Bull Moose",
+      "line": "Chillin' Moose Bull Moose Maduro",
       "why": "merge"
     },
     {
@@ -354,27 +354,27 @@
     },
     {
       "parent": "Crowned Heads Mil Dias Maduro",
-      "line": "Crowned Heads Mil Dias",
+      "line": "Crowned Heads Mil Dias Maduro",
       "why": "merge"
     },
     {
       "parent": "Crux Epicure Habano",
-      "line": "Crux Epicure",
+      "line": "Crux Epicure Habano",
       "why": "merge"
     },
     {
       "parent": "Crux Epicure Maduro",
-      "line": "Crux Epicure",
+      "line": "Crux Epicure Maduro",
       "why": "merge"
     },
     {
       "parent": "Crux Marblehead Maduro",
-      "line": "Crux Marblehead",
+      "line": "Crux Marblehead Maduro",
       "why": "merge"
     },
     {
       "parent": "Cuesta Rey Centenario Maduro",
-      "line": "Cuesta Rey Centenario",
+      "line": "Cuesta Rey Centenario Maduro",
       "why": "merge"
     },
     {
@@ -384,22 +384,22 @@
     },
     {
       "parent": "Dapper El Borracho Maduro",
-      "line": "Dapper El Borracho",
+      "line": "Dapper El Borracho Maduro",
       "why": "merge"
     },
     {
       "parent": "Dapper El Borracho Natural",
-      "line": "Dapper El Borracho",
+      "line": "Dapper El Borracho Natural",
       "why": "merge"
     },
     {
       "parent": "Dapper La Madrina Habano",
-      "line": "Dapper La Madrina",
+      "line": "Dapper La Madrina Habano",
       "why": "merge"
     },
     {
       "parent": "Dapper La Madrina Shade",
-      "line": "Dapper La Madrina",
+      "line": "Dapper La Madrina Shade",
       "why": "merge"
     },
     {
@@ -414,12 +414,12 @@
     },
     {
       "parent": "DBL El Final Cameroon",
-      "line": "DBL El Final",
+      "line": "DBL El Final Cameroon",
       "why": "merge"
     },
     {
       "parent": "DBL El Final Connecticut",
-      "line": "DBL El Final",
+      "line": "DBL El Final Connecticut",
       "why": "merge"
     },
     {
@@ -429,32 +429,32 @@
     },
     {
       "parent": "Diesel Vintage Series Maduro",
-      "line": "Diesel Vintage Series",
+      "line": "Diesel Vintage Series Maduro",
       "why": "merge"
     },
     {
       "parent": "Dominican Overruns Cameroon",
-      "line": "Dominican Overruns",
+      "line": "Dominican Overruns Cameroon",
       "why": "merge"
     },
     {
       "parent": "Dominican Overruns Connecticut",
-      "line": "Dominican Overruns",
+      "line": "Dominican Overruns Connecticut",
       "why": "merge"
     },
     {
       "parent": "Dominican Overruns Habano",
-      "line": "Dominican Overruns",
+      "line": "Dominican Overruns Habano",
       "why": "merge"
     },
     {
       "parent": "Dominican Overruns Maduro",
-      "line": "Dominican Overruns",
+      "line": "Dominican Overruns Maduro",
       "why": "merge"
     },
     {
       "parent": "Drew Estate Chateau Real Maduro",
-      "line": "Drew Estate Chateau Real",
+      "line": "Drew Estate Chateau Real Maduro",
       "why": "merge"
     },
     {
@@ -464,17 +464,17 @@
     },
     {
       "parent": "Drew Estate Factory Smokes Connecticut Shade",
-      "line": "Drew Estate Factory Smokes",
+      "line": "Drew Estate Factory Smokes Connecticut Shade",
       "why": "merge"
     },
     {
       "parent": "Drew Estate Factory Smokes Maduro Bundles",
-      "line": "Drew Estate Factory Smokes",
+      "line": "Drew Estate Factory Smokes Maduro",
       "why": "merge"
     },
     {
       "parent": "Drew Estate Factory Smokes Sun Grown",
-      "line": "Drew Estate Factory Smokes",
+      "line": "Drew Estate Factory Smokes Sun Grown",
       "why": "merge"
     },
     {
@@ -484,22 +484,22 @@
     },
     {
       "parent": "Drew Estate Isla Del Sol Maduro",
-      "line": "Drew Estate Isla Del Sol",
+      "line": "Drew Estate Isla Del Sol Maduro",
       "why": "merge"
     },
     {
       "parent": "Drew Estate Isla Del Sol Sun Grown",
-      "line": "Drew Estate Isla Del Sol",
+      "line": "Drew Estate Isla Del Sol Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Drew Estate Liga Undercrown Maduro",
-      "line": "Drew Estate Liga Undercrown",
+      "line": "Drew Estate Liga Undercrown Maduro",
       "why": "merge"
     },
     {
       "parent": "Drew Estate Liga Undercrown Shade",
-      "line": "Drew Estate Liga Undercrown",
+      "line": "Drew Estate Liga Undercrown Shade",
       "why": "merge"
     },
     {
@@ -519,112 +519,112 @@
     },
     {
       "parent": "E.P. Carrillo Essence Connecticut",
-      "line": "E.P. Carrillo Essence",
+      "line": "E.P. Carrillo Essence Connecticut",
       "why": "merge"
     },
     {
       "parent": "E.P. Carrillo Essence Maduro",
-      "line": "E.P. Carrillo Essence",
+      "line": "E.P. Carrillo Essence Maduro",
       "why": "merge"
     },
     {
       "parent": "E.P. Carrillo Essence Sumatra",
-      "line": "E.P. Carrillo Essence",
+      "line": "E.P. Carrillo Essence Sumatra",
       "why": "merge"
     },
     {
       "parent": "E.P. Carrillo Inch Maduro",
-      "line": "E.P. Carrillo Inch",
+      "line": "E.P. Carrillo Inch Maduro",
       "why": "merge"
     },
     {
       "parent": "El Galan Habano Campestre",
-      "line": "El Galan Campestre",
+      "line": "El Galan Campestre Habano",
       "why": "rename"
     },
     {
       "parent": "El Titan de Bronze Seleccion de La Casa Connecticut",
-      "line": "El Titan de Bronze Seleccion de La Casa",
+      "line": "El Titan de Bronze Seleccion de La Casa Connecticut",
       "why": "merge"
     },
     {
       "parent": "El Titan de Bronze Seleccion de La Casa Habano",
-      "line": "El Titan de Bronze Seleccion de La Casa",
+      "line": "El Titan de Bronze Seleccion de La Casa Habano",
       "why": "merge"
     },
     {
       "parent": "El Titan de Bronze Seleccion de La Casa Maduro",
-      "line": "El Titan de Bronze Seleccion de La Casa",
+      "line": "El Titan de Bronze Seleccion de La Casa Maduro",
       "why": "merge"
     },
     {
       "parent": "El Viejo Continente Maduro",
-      "line": "El Viejo Continente",
+      "line": "El Viejo Continente Maduro",
       "why": "merge"
     },
     {
       "parent": "Emilio Cigars Suave Maduro",
-      "line": "Emilio Cigars Suave",
+      "line": "Emilio Cigars Suave Maduro",
       "why": "merge"
     },
     {
       "parent": "Espinosa Knuckle Sandwich Connecticut",
-      "line": "Espinosa Knuckle Sandwich",
+      "line": "Espinosa Knuckle Sandwich Connecticut",
       "why": "merge"
     },
     {
       "parent": "Espinosa Knuckle Sandwich Habano",
-      "line": "Espinosa Knuckle Sandwich",
+      "line": "Espinosa Knuckle Sandwich Habano",
       "why": "merge"
     },
     {
       "parent": "Espinosa Knuckle Sandwich Maduro",
-      "line": "Espinosa Knuckle Sandwich",
+      "line": "Espinosa Knuckle Sandwich Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras 10 Anos Maduro",
-      "line": "Esteban Carreras 10 Anos",
+      "line": "Esteban Carreras 10 Anos Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Bloodline Habano",
-      "line": "Esteban Carreras Bloodline",
+      "line": "Esteban Carreras Bloodline Habano",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Bloodline Maduro",
-      "line": "Esteban Carreras Bloodline",
+      "line": "Esteban Carreras Bloodline Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Chupacabra Habano",
-      "line": "Esteban Carreras Chupacabra",
+      "line": "Esteban Carreras Chupacabra Habano",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Chupacabra Maduro",
-      "line": "Esteban Carreras Chupacabra",
+      "line": "Esteban Carreras Chupacabra Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Covenant Maduro",
-      "line": "Esteban Carreras Covenant",
+      "line": "Esteban Carreras Covenant Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Dictator's Hand Maduro",
-      "line": "Esteban Carreras Dictator's Hand",
+      "line": "Esteban Carreras Dictator's Hand Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Mr. Brownstone Maduro",
-      "line": "Esteban Carreras Mr. Brownstone",
+      "line": "Esteban Carreras Mr. Brownstone Maduro",
       "why": "merge"
     },
     {
       "parent": "Esteban Carreras Mr. Brownstone Natural",
-      "line": "Esteban Carreras Mr. Brownstone",
+      "line": "Esteban Carreras Mr. Brownstone Natural",
       "why": "merge"
     },
     {
@@ -634,22 +634,22 @@
     },
     {
       "parent": "Factory Direct Reserva Habano",
-      "line": "Factory Direct Reserva",
+      "line": "Factory Direct Reserva Habano",
       "why": "rename"
     },
     {
       "parent": "Ferio Tego Metropolitan Connecticut",
-      "line": "Ferio Tego Metropolitan",
+      "line": "Ferio Tego Metropolitan Connecticut",
       "why": "merge"
     },
     {
       "parent": "Ferio Tego Metropolitan Habano",
-      "line": "Ferio Tego Metropolitan",
+      "line": "Ferio Tego Metropolitan Habano",
       "why": "merge"
     },
     {
       "parent": "Ferio Tego Metropolitan Maduro",
-      "line": "Ferio Tego Metropolitan",
+      "line": "Ferio Tego Metropolitan Maduro",
       "why": "merge"
     },
     {
@@ -664,7 +664,7 @@
     },
     {
       "parent": "Flor de las Antillas Maduro",
-      "line": "Flor de las Antillas",
+      "line": "Flor de las Antillas Maduro",
       "why": "merge"
     },
     {
@@ -679,22 +679,22 @@
     },
     {
       "parent": "Grande y Gordo Nicaragua Connecticut",
-      "line": "Grande y Gordo Nicaragua",
+      "line": "Grande y Gordo Nicaragua Connecticut",
       "why": "merge"
     },
     {
       "parent": "Grande y Gordo Nicaragua Habano",
-      "line": "Grande y Gordo Nicaragua",
+      "line": "Grande y Gordo Nicaragua Habano",
       "why": "merge"
     },
     {
       "parent": "Grande y Gordo Nicaragua Maduro",
-      "line": "Grande y Gordo Nicaragua",
+      "line": "Grande y Gordo Nicaragua Maduro",
       "why": "merge"
     },
     {
       "parent": "Graycliff Artisan Pinstripe Connecticut",
-      "line": "Graycliff Artisan Pinstripe",
+      "line": "Graycliff Artisan Pinstripe Connecticut",
       "why": "merge"
     },
     {
@@ -704,52 +704,52 @@
     },
     {
       "parent": "Graycliff Nicaragua Maduro",
-      "line": "Graycliff Nicaragua",
+      "line": "Graycliff Nicaragua Maduro",
       "why": "merge"
     },
     {
       "parent": "Gurkha Crest Connecticut",
-      "line": "Gurkha Crest",
+      "line": "Gurkha Crest Connecticut",
       "why": "merge"
     },
     {
       "parent": "Gurkha Crest Maduro",
-      "line": "Gurkha Crest",
+      "line": "Gurkha Crest Maduro",
       "why": "merge"
     },
     {
       "parent": "Gurkha Ghost Connecticut",
-      "line": "Gurkha Ghost",
+      "line": "Gurkha Ghost Connecticut",
       "why": "merge"
     },
     {
       "parent": "Gurkha Legend Maduro",
-      "line": "Gurkha Legend",
+      "line": "Gurkha Legend Maduro",
       "why": "merge"
     },
     {
       "parent": "Gurkha Master Select Maduro",
-      "line": "Gurkha Master Select",
+      "line": "Gurkha Master Select Maduro",
       "why": "merge"
     },
     {
       "parent": "Gurkha Royal Challenge Connecticut",
-      "line": "Gurkha Royal Challenge",
+      "line": "Gurkha Royal Challenge Connecticut",
       "why": "merge"
     },
     {
       "parent": "Gurkha Royal Challenge Maduro",
-      "line": "Gurkha Royal Challenge",
+      "line": "Gurkha Royal Challenge Maduro",
       "why": "merge"
     },
     {
       "parent": "Gurkha Triple Black Maduro",
-      "line": "Gurkha Triple Black",
+      "line": "Gurkha Triple Black Maduro",
       "why": "merge"
     },
     {
       "parent": "H. Upmann 1844 Vintage Cameroon",
-      "line": "H. Upmann 1844 Vintage",
+      "line": "H. Upmann 1844 Vintage Cameroon",
       "why": "merge"
     },
     {
@@ -764,37 +764,37 @@
     },
     {
       "parent": "Hoyo de Monterrey Excalibur Maduro",
-      "line": "Hoyo de Monterrey Excalibur",
+      "line": "Hoyo de Monterrey Excalibur Maduro",
       "why": "merge"
     },
     {
       "parent": "HVC Cerro Maduro",
-      "line": "HVC Cerro",
+      "line": "HVC Cerro Maduro",
       "why": "merge"
     },
     {
       "parent": "HVC Cerro Natural",
-      "line": "HVC Cerro",
+      "line": "HVC Cerro Natural",
       "why": "merge"
     },
     {
       "parent": "HVC Hot Cake Connecticut",
-      "line": "HVC Hot Cake",
+      "line": "HVC Hot Cake Connecticut",
       "why": "merge"
     },
     {
       "parent": "HVC Hot Cake Maduro",
-      "line": "HVC Hot Cake",
+      "line": "HVC Hot Cake Maduro",
       "why": "merge"
     },
     {
       "parent": "HVC Seleccion No.1 Maduro",
-      "line": "HVC Seleccion No.1",
+      "line": "HVC Seleccion No.1 Maduro",
       "why": "merge"
     },
     {
       "parent": "Illusione Cigares Prive Corojo",
-      "line": "Illusione Cigares Prive",
+      "line": "Illusione Cigares Prive Corojo",
       "why": "merge"
     },
     {
@@ -804,77 +804,77 @@
     },
     {
       "parent": "Illusione Gigantes Connecticut",
-      "line": "Illusione Gigantes",
+      "line": "Illusione Gigantes Connecticut",
       "why": "merge"
     },
     {
       "parent": "Illusione Original Documents Corojo",
-      "line": "Illusione Original Documents",
+      "line": "Illusione Original Documents Corojo",
       "why": "merge"
     },
     {
       "parent": "Illusione Original Documents Habano",
-      "line": "Illusione Original Documents",
+      "line": "Illusione Original Documents Habano",
       "why": "merge"
     },
     {
       "parent": "Illusione Original Documents Maduro",
-      "line": "Illusione Original Documents",
+      "line": "Illusione Original Documents Maduro",
       "why": "merge"
     },
     {
       "parent": "Illusione Rothchildes Connecticut",
-      "line": "Illusione Rothchildes",
+      "line": "Illusione Rothchildes Connecticut",
       "why": "merge"
     },
     {
       "parent": "Jaime Garcia Reserva Especial Connecticut",
-      "line": "Jaime Garcia Reserva Especial",
+      "line": "Jaime Garcia Reserva Especial Connecticut",
       "why": "merge"
     },
     {
       "parent": "Jas Sum Kral Toothpick 2.0 Connecticut",
-      "line": "Jas Sum Kral Toothpick 2.0",
+      "line": "Jas Sum Kral Toothpick 2.0 Connecticut",
       "why": "merge"
     },
     {
       "parent": "Jas Sum Kral Tyrannical Buc Maduro",
-      "line": "Jas Sum Kral Tyrannical Buc",
+      "line": "Jas Sum Kral Tyrannical Buc Maduro",
       "why": "merge"
     },
     {
       "parent": "JFR 20th Anniversary Maduro",
-      "line": "JFR 20th Anniversary",
+      "line": "JFR 20th Anniversary Maduro",
       "why": "rename"
     },
     {
       "parent": "JFR Lunatic Habano",
-      "line": "JFR Lunatic",
+      "line": "JFR Lunatic Habano",
       "why": "merge"
     },
     {
       "parent": "JFR Lunatic Loco Maduro",
-      "line": "JFR Lunatic Loco",
+      "line": "JFR Lunatic Loco Maduro",
       "why": "rename"
     },
     {
       "parent": "JFR Lunatic Maduro",
-      "line": "JFR Lunatic",
+      "line": "JFR Lunatic Maduro",
       "why": "merge"
     },
     {
       "parent": "Kristoff Kristania Maduro",
-      "line": "Kristoff Kristania",
+      "line": "Kristoff Kristania Maduro",
       "why": "merge"
     },
     {
       "parent": "Kristoff Premium Selection Maduro",
-      "line": "Kristoff Premium Selection",
+      "line": "Kristoff Premium Selection Maduro",
       "why": "merge"
     },
     {
       "parent": "Kristoff Premium Selection Natural",
-      "line": "Kristoff Premium Selection",
+      "line": "Kristoff Premium Selection Natural",
       "why": "merge"
     },
     {
@@ -884,22 +884,22 @@
     },
     {
       "parent": "La Aurora 100 Anos Connecticut Broadleaf",
-      "line": "La Aurora 100 Anos",
+      "line": "La Aurora 100 Anos Connecticut Broadleaf",
       "why": "merge"
     },
     {
       "parent": "La Aurora 100 Anos Corojo",
-      "line": "La Aurora 100 Anos",
+      "line": "La Aurora 100 Anos Corojo",
       "why": "merge"
     },
     {
       "parent": "La Aurora Cazadores Claro",
-      "line": "La Aurora Cazadores",
+      "line": "La Aurora Cazadores Claro",
       "why": "merge"
     },
     {
       "parent": "La Aurora Cazadores Maduro",
-      "line": "La Aurora Cazadores",
+      "line": "La Aurora Cazadores Maduro",
       "why": "merge"
     },
     {
@@ -909,17 +909,17 @@
     },
     {
       "parent": "La Flor Dominicana Air Bender Maduro",
-      "line": "La Flor Dominicana Air Bender",
+      "line": "La Flor Dominicana Air Bender Maduro",
       "why": "merge"
     },
     {
       "parent": "La Flor Dominicana Oro Natural",
-      "line": "La Flor Dominicana Oro",
+      "line": "La Flor Dominicana Oro Natural",
       "why": "merge"
     },
     {
       "parent": "La Flor Dominicana Reserve Especial Maduro",
-      "line": "La Flor Dominicana Reserve Especial",
+      "line": "La Flor Dominicana Reserve Especial Maduro",
       "why": "merge"
     },
     {
@@ -934,57 +934,57 @@
     },
     {
       "parent": "La Gloria Cubana Serie R Black Maduro",
-      "line": "La Gloria Cubana Serie R Black",
+      "line": "La Gloria Cubana Serie R Black Maduro",
       "why": "merge"
     },
     {
       "parent": "La Gloria Cubana Serie R Esteli Maduro",
-      "line": "La Gloria Cubana Serie R Esteli",
+      "line": "La Gloria Cubana Serie R Esteli Maduro",
       "why": "merge"
     },
     {
       "parent": "La Gloria Cubana Serie R Maduro",
-      "line": "La Gloria Cubana Serie R",
+      "line": "La Gloria Cubana Serie R Maduro",
       "why": "merge"
     },
     {
       "parent": "La Gloria Cubana Serie R Natural",
-      "line": "La Gloria Cubana Serie R",
+      "line": "La Gloria Cubana Serie R Natural",
       "why": "merge"
     },
     {
       "parent": "La Gloria Cubana Serie S Maduro",
-      "line": "La Gloria Cubana Serie S",
+      "line": "La Gloria Cubana Serie S Maduro",
       "why": "merge"
     },
     {
       "parent": "La Palina 90+ Rated 2nds Habano",
-      "line": "La Palina 90+ Rated 2nds",
+      "line": "La Palina 90+ Rated 2nds Habano",
       "why": "merge"
     },
     {
       "parent": "La Palina 90+ Rated 2nds Maduro",
-      "line": "La Palina 90+ Rated 2nds",
+      "line": "La Palina 90+ Rated 2nds Maduro",
       "why": "merge"
     },
     {
       "parent": "Leaf by Oscar Connecticut",
-      "line": "Leaf by Oscar",
+      "line": "Leaf by Oscar Connecticut",
       "why": "merge"
     },
     {
       "parent": "Leaf by Oscar Corojo",
-      "line": "Leaf by Oscar",
+      "line": "Leaf by Oscar Corojo",
       "why": "merge"
     },
     {
       "parent": "Leaf by Oscar Maduro",
-      "line": "Leaf by Oscar",
+      "line": "Leaf by Oscar Maduro",
       "why": "merge"
     },
     {
       "parent": "Leaf by Oscar Sumatra",
-      "line": "Leaf by Oscar",
+      "line": "Leaf by Oscar Sumatra",
       "why": "merge"
     },
     {
@@ -1049,32 +1049,32 @@
     },
     {
       "parent": "NACSA Overruns Connecticut",
-      "line": "NACSA Overruns",
+      "line": "NACSA Overruns Connecticut",
       "why": "merge"
     },
     {
       "parent": "Nica Rustica by Drew Estate Connecticut Broadleaf",
-      "line": "Nica Rustica by Drew Estate",
+      "line": "Nica Rustica by Drew Estate Connecticut Broadleaf",
       "why": "merge"
     },
     {
       "parent": "Nica Rustica by Drew Estate Connecticut Shade",
-      "line": "Nica Rustica by Drew Estate",
+      "line": "Nica Rustica by Drew Estate Connecticut Shade",
       "why": "merge"
     },
     {
       "parent": "Nicaraguan Overruns Connecticut",
-      "line": "Nicaraguan Overruns",
+      "line": "Nicaraguan Overruns Connecticut",
       "why": "merge"
     },
     {
       "parent": "Nicaraguan Overruns Habano",
-      "line": "Nicaraguan Overruns",
+      "line": "Nicaraguan Overruns Habano",
       "why": "merge"
     },
     {
       "parent": "Nicaraguan Overruns Maduro",
-      "line": "Nicaraguan Overruns",
+      "line": "Nicaraguan Overruns Maduro",
       "why": "merge"
     },
     {
@@ -1114,77 +1114,77 @@
     },
     {
       "parent": "Oliva Serie G Maduro",
-      "line": "Oliva Serie G",
+      "line": "Oliva Serie G Maduro",
       "why": "merge"
     },
     {
       "parent": "Oliva Serie O Maduro",
-      "line": "Oliva Serie O",
+      "line": "Oliva Serie O Maduro",
       "why": "merge"
     },
     {
       "parent": "Oliva Serie V Maduro",
-      "line": "Oliva Serie V",
+      "line": "Oliva Serie V Maduro",
       "why": "merge"
     },
     {
       "parent": "Oliva Serie V Melanio Maduro",
-      "line": "Oliva Serie V Melanio",
+      "line": "Oliva Serie V Melanio Maduro",
       "why": "merge"
     },
     {
       "parent": "Oliveros Gran Retorno Connecticut",
-      "line": "Oliveros Gran Retorno",
+      "line": "Oliveros Gran Retorno Connecticut",
       "why": "merge"
     },
     {
       "parent": "Oliveros Gran Retorno Habano",
-      "line": "Oliveros Gran Retorno",
+      "line": "Oliveros Gran Retorno Habano",
       "why": "merge"
     },
     {
       "parent": "Oliveros Gran Retorno Maduro",
-      "line": "Oliveros Gran Retorno",
+      "line": "Oliveros Gran Retorno Maduro",
       "why": "merge"
     },
     {
       "parent": "Oscar Valladares McFly Natural",
-      "line": "Oscar Valladares McFly",
+      "line": "Oscar Valladares McFly Natural",
       "why": "rename"
     },
     {
       "parent": "Oscar Valladares Super Fly Connecticut",
-      "line": "Oscar Valladares Super Fly",
+      "line": "Oscar Valladares Super Fly Connecticut",
       "why": "rename"
     },
     {
       "parent": "Padilla Fumas Connecticut",
-      "line": "Padilla Fumas",
+      "line": "Padilla Fumas Connecticut",
       "why": "merge"
     },
     {
       "parent": "Padilla Fumas Habano",
-      "line": "Padilla Fumas",
+      "line": "Padilla Fumas Habano",
       "why": "merge"
     },
     {
       "parent": "Padilla Fumas Maduro",
-      "line": "Padilla Fumas",
+      "line": "Padilla Fumas Maduro",
       "why": "merge"
     },
     {
       "parent": "Padilla La Terraza Connecticut",
-      "line": "Padilla La Terraza",
+      "line": "Padilla La Terraza Connecticut",
       "why": "merge"
     },
     {
       "parent": "Padilla La Terraza Maduro",
-      "line": "Padilla La Terraza",
+      "line": "Padilla La Terraza Maduro",
       "why": "merge"
     },
     {
       "parent": "Padilla Reserva Oscuro",
-      "line": "Padilla Reserva",
+      "line": "Padilla Reserva Oscuro",
       "why": "merge"
     },
     {
@@ -1199,22 +1199,22 @@
     },
     {
       "parent": "Partagas Maduro",
-      "line": "Partagas Classic",
+      "line": "Partagas Classic Maduro",
       "why": "merge"
     },
     {
       "parent": "PDR 1878 Recordando a Santiago Maduro",
-      "line": "PDR 1878 Recordando a Santiago",
+      "line": "PDR 1878 Recordando a Santiago Maduro",
       "why": "merge"
     },
     {
       "parent": "PDR 1878 Recordando a Santiago Natural",
-      "line": "PDR 1878 Recordando a Santiago",
+      "line": "PDR 1878 Recordando a Santiago Natural",
       "why": "merge"
     },
     {
       "parent": "PDR 1878 Recordando a Santiago Sun Grown",
-      "line": "PDR 1878 Recordando a Santiago",
+      "line": "PDR 1878 Recordando a Santiago Sun Grown",
       "why": "merge"
     },
     {
@@ -1224,32 +1224,32 @@
     },
     {
       "parent": "Perdomo 20th Anniversary Connecticut",
-      "line": "Perdomo 20th Anniversary",
+      "line": "Perdomo 20th Anniversary Connecticut",
       "why": "merge"
     },
     {
       "parent": "Perdomo 20th Anniversary Maduro",
-      "line": "Perdomo 20th Anniversary",
+      "line": "Perdomo 20th Anniversary Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo 20th Anniversary Sun Grown",
-      "line": "Perdomo 20th Anniversary",
+      "line": "Perdomo 20th Anniversary Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Perdomo 30th Anniversary Connecticut",
-      "line": "Perdomo 30th Anniversary",
+      "line": "Perdomo 30th Anniversary Connecticut",
       "why": "merge"
     },
     {
       "parent": "Perdomo 30th Anniversary Maduro",
-      "line": "Perdomo 30th Anniversary",
+      "line": "Perdomo 30th Anniversary Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo 30th Anniversary Sun Grown",
-      "line": "Perdomo 30th Anniversary",
+      "line": "Perdomo 30th Anniversary Sun Grown",
       "why": "merge"
     },
     {
@@ -1259,112 +1259,112 @@
     },
     {
       "parent": "Perdomo Double Aged 12 Year Vintage Connecticut",
-      "line": "Perdomo Double Aged 12 Year Vintage",
+      "line": "Perdomo Double Aged 12 Year Vintage Connecticut",
       "why": "merge"
     },
     {
       "parent": "Perdomo Double Aged 12 Year Vintage Maduro",
-      "line": "Perdomo Double Aged 12 Year Vintage",
+      "line": "Perdomo Double Aged 12 Year Vintage Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo Double Aged 12 Year Vintage Sun Grown",
-      "line": "Perdomo Double Aged 12 Year Vintage",
+      "line": "Perdomo Double Aged 12 Year Vintage Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Perdomo Habano Bourbon Barrel-Aged Connecticut",
-      "line": "Perdomo Habano Bourbon Barrel-Aged",
+      "line": "Perdomo Habano Bourbon Barrel-Aged Connecticut",
       "why": "merge"
     },
     {
       "parent": "Perdomo Habano Bourbon Barrel-Aged Maduro",
-      "line": "Perdomo Habano Bourbon Barrel-Aged",
+      "line": "Perdomo Habano Bourbon Barrel-Aged Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo Habano Bourbon Barrel-Aged Sun Grown",
-      "line": "Perdomo Habano Bourbon Barrel-Aged",
+      "line": "Perdomo Habano Bourbon Barrel-Aged Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Perdomo Inmenso Seventy Maduro",
-      "line": "Perdomo Inmenso Seventy",
+      "line": "Perdomo Inmenso Seventy Maduro",
       "why": "rename"
     },
     {
       "parent": "Perdomo Legacy Connecticut",
-      "line": "Perdomo Legacy",
+      "line": "Perdomo Legacy Connecticut",
       "why": "merge"
     },
     {
       "parent": "Perdomo Legacy Maduro",
-      "line": "Perdomo Legacy",
+      "line": "Perdomo Legacy Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo Legacy Shade Grown",
-      "line": "Perdomo Legacy",
+      "line": "Perdomo Legacy Shade Grown",
       "why": "merge"
     },
     {
       "parent": "Perdomo Lot 23 Connecticut",
-      "line": "Perdomo Lot 23",
+      "line": "Perdomo Lot 23 Connecticut",
       "why": "merge"
     },
     {
       "parent": "Perdomo Lot 23 Maduro",
-      "line": "Perdomo Lot 23",
+      "line": "Perdomo Lot 23 Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo Lot 23 Natural Sun Grown",
-      "line": "Perdomo Lot 23",
+      "line": "Perdomo Lot 23 Natural Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Perdomo Reserve 10th Anniversary Box-Pressed Maduro",
-      "line": "Perdomo Reserve 10th Anniversary Box-Pressed",
+      "line": "Perdomo Reserve 10th Anniversary Box-Pressed Maduro",
       "why": "merge"
     },
     {
       "parent": "Perdomo Reserve 10th Anniversary Box-Pressed Sun Grown",
-      "line": "Perdomo Reserve 10th Anniversary Box-Pressed",
+      "line": "Perdomo Reserve 10th Anniversary Box-Pressed Sun Grown",
       "why": "merge"
     },
     {
       "parent": "Pichardo Clasico Maduro",
-      "line": "Pichardo Clasico",
+      "line": "Pichardo Clasico Maduro",
       "why": "merge"
     },
     {
       "parent": "Pichardo Clasico Natural",
-      "line": "Pichardo Clasico",
+      "line": "Pichardo Clasico Natural",
       "why": "merge"
     },
     {
       "parent": "Pichardo Clasico Sumatra",
-      "line": "Pichardo Clasico",
+      "line": "Pichardo Clasico Sumatra",
       "why": "merge"
     },
     {
       "parent": "Plasencia Alma Fuerte Colorado",
-      "line": "Plasencia Alma Fuerte",
+      "line": "Plasencia Alma Fuerte Colorado",
       "why": "merge"
     },
     {
       "parent": "Punch Clasico Maduro",
-      "line": "Punch Clasico",
+      "line": "Punch Clasico Maduro",
       "why": "merge"
     },
     {
       "parent": "Punch Knuckle Buster Maduro",
-      "line": "Punch Knuckle Buster",
+      "line": "Punch Knuckle Buster Maduro",
       "why": "merge"
     },
     {
       "parent": "Punch Knuckle Buster Shade",
-      "line": "Punch Knuckle Buster",
+      "line": "Punch Knuckle Buster Shade",
       "why": "merge"
     },
     {
@@ -1374,22 +1374,22 @@
     },
     {
       "parent": "Puros Indios Connecticut",
-      "line": "Puros Indios",
+      "line": "Puros Indios Connecticut",
       "why": "merge"
     },
     {
       "parent": "Puros Indios Habano",
-      "line": "Puros Indios",
+      "line": "Puros Indios Habano",
       "why": "merge"
     },
     {
       "parent": "Puros Indios Maduro",
-      "line": "Puros Indios",
+      "line": "Puros Indios Maduro",
       "why": "merge"
     },
     {
       "parent": "Quesada Reserva Privada Oscuro",
-      "line": "Quesada Reserva Privada",
+      "line": "Quesada Reserva Privada Oscuro",
       "why": "merge"
     },
     {
@@ -1404,12 +1404,12 @@
     },
     {
       "parent": "Rocky Patel Catch 22 Connecticut",
-      "line": "Rocky Patel Catch 22",
+      "line": "Rocky Patel Catch 22 Connecticut",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel Shade Connecticut",
-      "line": "Rocky Patel Shade",
+      "line": "Rocky Patel Shade Connecticut",
       "why": "rename"
     },
     {
@@ -1419,57 +1419,57 @@
     },
     {
       "parent": "Rocky Patel The Edge 2nds Connecticut",
-      "line": "Rocky Patel The Edge 2nds",
+      "line": "Rocky Patel The Edge 2nds Connecticut",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge 2nds Corojo",
-      "line": "Rocky Patel The Edge 2nds",
+      "line": "Rocky Patel The Edge 2nds Corojo",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge 2nds Habano",
-      "line": "Rocky Patel The Edge 2nds",
+      "line": "Rocky Patel The Edge 2nds Habano",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge 2nds Maduro",
-      "line": "Rocky Patel The Edge 2nds",
+      "line": "Rocky Patel The Edge 2nds Maduro",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge 2nds Sumatra",
-      "line": "Rocky Patel The Edge 2nds",
+      "line": "Rocky Patel The Edge 2nds Sumatra",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge Connecticut",
-      "line": "Rocky Patel The Edge",
+      "line": "Rocky Patel The Edge Connecticut",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge Connecticut Robusto Extra",
-      "line": "Rocky Patel The Edge",
+      "line": "Rocky Patel The Edge Connecticut",
       "why": "rename"
     },
     {
       "parent": "Rocky Patel The Edge Corojo",
-      "line": "Rocky Patel The Edge",
+      "line": "Rocky Patel The Edge Corojo",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge Habano",
-      "line": "Rocky Patel The Edge",
+      "line": "Rocky Patel The Edge Habano",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge Maduro",
-      "line": "Rocky Patel The Edge",
+      "line": "Rocky Patel The Edge Maduro",
       "why": "merge"
     },
     {
       "parent": "Rocky Patel The Edge Sumatra",
-      "line": "Rocky Patel The Edge",
+      "line": "Rocky Patel The Edge Sumatra",
       "why": "merge"
     },
     {
@@ -1479,22 +1479,22 @@
     },
     {
       "parent": "RoMa Craft CroMagnon PA Broadleaf",
-      "line": "RoMa Craft CroMagnon PA",
+      "line": "RoMa Craft CroMagnon PA Broadleaf",
       "why": "rename"
     },
     {
       "parent": "Romeo y Julieta Aniversario Connecticut",
-      "line": "Romeo y Julieta Aniversario",
+      "line": "Romeo y Julieta Aniversario Connecticut",
       "why": "merge"
     },
     {
       "parent": "Saint Luis Rey Serie G Maduro",
-      "line": "Saint Luis Rey Serie G",
+      "line": "Saint Luis Rey Serie G Maduro",
       "why": "merge"
     },
     {
       "parent": "Saint Luis Rey Serie G Natural",
-      "line": "Saint Luis Rey Serie G",
+      "line": "Saint Luis Rey Serie G Natural",
       "why": "merge"
     },
     {
@@ -1604,42 +1604,42 @@
     },
     {
       "parent": "Tatuaje Cojonu 2015 Broadleaf",
-      "line": "Tatuaje Cojonu 2015",
+      "line": "Tatuaje Cojonu 2015 Broadleaf",
       "why": "merge"
     },
     {
       "parent": "Tatuaje Cojonu 2018 Broadleaf",
-      "line": "Tatuaje Cojonu 2018",
+      "line": "Tatuaje Cojonu 2018 Broadleaf",
       "why": "merge"
     },
     {
       "parent": "Tatuaje Nicaragua 7th Broadleaf",
-      "line": "Tatuaje Nicaragua 7th",
+      "line": "Tatuaje Nicaragua 7th Broadleaf",
       "why": "merge"
     },
     {
       "parent": "The Oscar Connecticut",
-      "line": "The Oscar",
+      "line": "The Oscar Connecticut",
       "why": "merge"
     },
     {
       "parent": "The Oscar Habano",
-      "line": "The Oscar",
+      "line": "The Oscar Habano",
       "why": "merge"
     },
     {
       "parent": "The Oscar Maduro",
-      "line": "The Oscar",
+      "line": "The Oscar Maduro",
       "why": "merge"
     },
     {
       "parent": "The Wise Man Corojo",
-      "line": "The Wise Man",
+      "line": "The Wise Man Corojo",
       "why": "merge"
     },
     {
       "parent": "The Wise Man Maduro",
-      "line": "The Wise Man",
+      "line": "The Wise Man Maduro",
       "why": "merge"
     },
     {
@@ -1664,7 +1664,7 @@
     },
     {
       "parent": "Warped Corto Maduro",
-      "line": "Warped Corto",
+      "line": "Warped Corto Maduro",
       "why": "merge"
     },
     {
@@ -1674,7 +1674,7 @@
     },
     {
       "parent": "Wild Hunter by Oscar Oscuro",
-      "line": "Wild Hunter by Oscar",
+      "line": "Wild Hunter by Oscar Oscuro",
       "why": "rename"
     },
     {
