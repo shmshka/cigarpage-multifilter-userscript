@@ -45,12 +45,15 @@ function makeShop(options) {
       id: line.id || 'L' + (index + 1),
       sku: line.sku,
       productId: line.productId,
+      variantId: line.variantId == null ? 1000 + Number(line.productId) : Number(line.variantId),
       quantity: line.quantity == null ? 1 : line.quantity,
-      variantId: line.variantId,
       salePrice: 0,
     })),
     hasCart: opts.hasCart == null ? (opts.lines || []).length > 0 : opts.hasCart,
     cartId: 'c1',
+    coupons: opts.coupons || [],
+    customerId: opts.customerId == null ? 0 : opts.customerId,
+    email: opts.email || '',
     nextId: 90,
     reject: new Set((opts.reject || []).map(String)),
     calls: [],
@@ -69,6 +72,8 @@ function makeShop(options) {
       : Infinity,
     addRequests: 0,
     cartDeletes: 0,
+    cartCreates: 0,
+    failCartCreate: !!opts.failCartCreate,
     lineDeletes: 0,
     bulkFailuresRemaining: opts.failBulkOnce ? 1 : 0,
   };
@@ -92,6 +97,7 @@ function makeShop(options) {
       id: 'L' + shop.nextId++,
       sku,
       productId,
+      variantId: 1000 + Number(productId),
       quantity,
       salePrice: shop.priceFor({ sku, quantity }),
     });
@@ -99,6 +105,9 @@ function makeShop(options) {
 
   shop.cart = () => ({
     id: shop.cartId,
+    customerId: shop.customerId,
+    email: shop.email,
+    coupons: shop.coupons,
     lineItems: { physicalItems: shop.lines },
     cartAmount: shop.lines.reduce((sum, line) => sum + line.salePrice * line.quantity, 0),
     discountAmount: 0,
@@ -132,6 +141,26 @@ function makeShop(options) {
         shop.adjustments++;
         for (const line of shop.lines) line.salePrice = shop.priceFor(line);
         return jsonResponse({});
+      }
+
+      if (method === 'POST' && /\/carts$/.test(url)) {
+        if (shop.failCartCreate) return jsonResponse({ detail: 'restore rejected' }, 400);
+        shop.cartCreates++;
+        const body = JSON.parse(init.body);
+        shop.lines = (body.lineItems || []).map(line => {
+          const sku = skus[String(line.productId)] || 'SKU-' + line.productId;
+          const quantity = Number(line.quantity) || 1;
+          return {
+            id: 'L' + shop.nextId++,
+            sku,
+            productId: line.productId,
+            variantId: line.variantId,
+            quantity,
+            salePrice: shop.priceFor({ sku, quantity }),
+          };
+        });
+        shop.hasCart = true;
+        return jsonResponse(shop.cart());
       }
 
       if (method === 'POST' && /\/items$/.test(url)) {
@@ -183,11 +212,16 @@ function makeShop(options) {
   return shop;
 }
 
-async function cartApi(shop) {
-  return loadSources({
-    expose: ['probeCartPrices', 'probeCartPrice', 'decodeCartPrices', 'emptyCart'],
-    fetch: shop.fetch,
-  });
+async function cartApi(shop, options) {
+  return loadSources(
+    Object.assign(
+      {
+        expose: ['probeCartPrices', 'probeCartPrice', 'decodeCartPrices', 'emptyCart'],
+        fetch: shop.fetch,
+      },
+      options || {}
+    )
+  );
 }
 
 function postWrites(shop) {
@@ -258,6 +292,74 @@ test('an existing line is measured at quantity 1 and restored with its own price
   assert.strictEqual(shop.lines[0].quantity, 3, 'the customer quantity is restored');
   assert.strictEqual(shop.lines[0].salePrice, 27, 'the customer tier is repriced back');
   assert.strictEqual(shop.adjustments, 2, 'one adjustment to measure, one to restore');
+  assert.strictEqual(shop.cartDeletes, 1, 'cleanup is a wipe, not a line-by-line delete');
+  assert.strictEqual(shop.cartCreates, 1, 'the customer cart is recreated in one request');
+  assert.strictEqual(shop.lineDeletes, 0);
+});
+
+test('a decode whose rows are already at quantity 1 leaves the cart alone', async () => {
+  const shop = makeShop({
+    lines: [{ sku: 'K5-AAA', productId: 1, quantity: 1 }],
+    prices: { 'K5-AAA': { one: 30, tier: 27 } },
+  });
+  const api = await cartApi(shop);
+
+  const result = await api.probeCartPrices([{ sku: 'K5-AAA', productId: 1 }]);
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.prices.get('K5-AAA'), 30);
+  assert.strictEqual(shop.cartDeletes, 0);
+  assert.strictEqual(shop.cartCreates, 0);
+  assert.strictEqual(shop.lineDeletes, 0);
+  assert.strictEqual(shop.adjustments, 1);
+  assert.strictEqual(shop.lines.length, 1);
+  assert.strictEqual(shop.lines[0].quantity, 1);
+});
+
+test('a cart with a coupon keeps the per-line restore', async () => {
+  const shop = makeShop({
+    lines: [{ sku: 'K5-AAA', productId: 1, quantity: 2 }],
+    coupons: [{ code: 'SAVE10' }],
+    skus: { 1: 'K5-AAA', 2: 'K5-BBB' },
+    prices: {
+      'K5-AAA': { one: 30, tier: 27 },
+      'K5-BBB': { one: 20, tier: 18 },
+    },
+  });
+  const api = await cartApi(shop);
+
+  const result = await api.probeCartPrices([
+    { sku: 'K5-AAA', productId: 1 },
+    { sku: 'K5-BBB', productId: 2 },
+  ]);
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(shop.cartDeletes, 0, 'a coupon cart is never wiped');
+  assert.strictEqual(shop.cartCreates, 0);
+  assert.strictEqual(shop.lines.length, 1);
+  assert.strictEqual(shop.lines[0].sku, 'K5-AAA');
+  assert.strictEqual(shop.lines[0].quantity, 2);
+  assert.strictEqual(shop.lines[0].salePrice, 27);
+});
+
+test('a failed cart recreate keeps a recovery snapshot', async () => {
+  const shop = makeShop({
+    lines: [{ sku: 'K5-AAA', productId: 1, quantity: 2 }],
+    skus: { 1: 'K5-AAA', 2: 'K5-BBB' },
+    prices: {
+      'K5-AAA': { one: 30, tier: 27 },
+      'K5-BBB': { one: 20, tier: 18 },
+    },
+    failCartCreate: true,
+  });
+  const api = await cartApi(shop, { storage: {} });
+
+  const result = await api.decodeCartPrices([{ sku: 'K5-BBB', productId: 2, pagePrice: 22 }]);
+
+  assert.strictEqual(result.ok, false);
+  assert.match(result.error, /cart-restore-failed/);
+  const saved = JSON.parse(api.env.store.getItem('cigarpage-cart-recovery'));
+  assert.deepStrictEqual(saved.lines, [{ productId: 1, variantId: 1001, quantity: 2 }]);
 });
 
 // --- partial failures -------------------------------------------------------
@@ -517,7 +619,9 @@ test('a refused row costs only its own price, and every accepted line is restore
 
   assert.strictEqual(shop.bulkAdds, 1, 'the batch is attempted, then halved');
   assert.strictEqual(shop.singleAdds, 2, 'only the refused split reaches single adds');
-  assert.strictEqual(shop.cartDeletes, 0, 'a customer cart is never deleted');
+  assert.strictEqual(shop.cartDeletes, 1, 'the probe cart is wiped in one request');
+  assert.strictEqual(shop.cartCreates, 1, 'the customer lines are recreated in one request');
+  assert.strictEqual(shop.lineDeletes, 0, 'no per-line deletes');
   assert.strictEqual(shop.lines.length, 1, 'the accepted probe line is removed');
   assert.strictEqual(shop.lines[0].sku, 'K5-AAA');
   assert.strictEqual(shop.lines[0].quantity, 2, 'the customer quantity survives the failure');

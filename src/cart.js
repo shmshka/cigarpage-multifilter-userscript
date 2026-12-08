@@ -21,6 +21,10 @@ const DEALS_ID = '2-1';
 // than one run, and the panel reports how many rows are left.
 const CART_ITEM_LIMIT = 600;
 
+// Before a wipe, the customer's lines are copied here. It is cleared only after
+// the restored cart has been read back with the same products and quantities.
+const CART_RECOVERY_KEY = 'cigarpage-cart-recovery';
+
 function cartHeaders(extra) {
   return Object.assign({ Accept: 'application/json' }, extra || {});
 }
@@ -175,6 +179,78 @@ async function deleteCart(cartId) {
     throw new Error('empty cart failed: HTTP ' + response.status);
   }
   return true;
+}
+
+// A wipe-and-recreate can only restore what the Storefront API can write back.
+// Coupons, gift wrapping, a signed-in customer and non-physical lines live on
+// the cart or line in ways create-cart does not accept, so those carts keep the
+// per-line restore instead.
+function restorableCartLines(cart) {
+  if (!cart) return null;
+  if (Number(cart.customerId) !== 0) return null;
+  if (cart.email) return null;
+  if (Array.isArray(cart.coupons) && cart.coupons.length) return null;
+  const items = cart.lineItems || {};
+  if ((items.digitalItems || []).length) return null;
+  if ((items.customItems || []).length) return null;
+  if ((items.giftCertificates || []).length) return null;
+
+  const snapshot = [];
+  for (const line of cartLines(cart)) {
+    const productId = Number(line.productId);
+    const variantId = Number(line.variantId);
+    const quantity = Number(line.quantity);
+    if (!Number.isFinite(productId) || productId <= 0) return null;
+    if (!Number.isFinite(variantId) || variantId <= 0) return null;
+    if (!Number.isInteger(quantity) || quantity < 1) return null;
+    if (line.giftWrapping) return null;
+    snapshot.push({ productId, variantId, quantity });
+  }
+  return snapshot;
+}
+
+function cartLineIdentity(line) {
+  return line.productId + ':' + line.variantId + ':' + line.quantity;
+}
+
+// One create-cart request puts the customer's lines back. variantId was verified
+// live to restore the exact variant, quantity and tier price.
+async function createCartWithLines(lines) {
+  const response = await fetch(CART_API + '/carts', {
+    method: 'POST',
+    headers: cartHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      lineItems: lines.map(line => ({
+        productId: line.productId,
+        variantId: line.variantId,
+        quantity: line.quantity,
+      })),
+    }),
+  });
+  if (response.status === 429) throw cartRateLimitError(response, 'cart restore');
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      body && (body.detail || body.title) ? body.detail || body.title : 'HTTP ' + response.status;
+    throw new Error('cart restore failed: ' + detail);
+  }
+  return body;
+}
+
+function saveCartRecovery(lines) {
+  try {
+    localStorage.setItem(CART_RECOVERY_KEY, JSON.stringify({ at: Date.now(), lines }));
+  } catch (_) {
+    // A full store must not stop the restore attempt.
+  }
+}
+
+function clearCartRecovery() {
+  try {
+    localStorage.removeItem(CART_RECOVERY_KEY);
+  } catch (_) {
+    // Nothing to clear.
+  }
 }
 
 // Empty the session cart through the same Storefront API the probes use. The
@@ -599,6 +675,10 @@ async function runBulkProbe(normalized, state, result) {
   state.cartId = cart.id;
   state.primed = !!ensured.primed;
   state.before = cartLines(cart);
+  // A primed cart was empty before the probe, so its one line is the probe's and
+  // must not be restored. Only a customer's own lines belong in the snapshot.
+  state.restoreLines = ensured.primed ? [] : restorableCartLines(cart);
+  state.touched = !!ensured.primed;
   state.beforeQuantities = new Map();
   for (const beforeLine of state.before) {
     if (beforeLine && beforeLine.id != null) {
@@ -653,6 +733,7 @@ async function runBulkProbe(normalized, state, result) {
       try {
         await updateLine(state.cartId, line.id, 1, line.productId, line.variantId);
         line.quantity = 1;
+        state.touched = true;
       } catch (err) {
         record.failed = true;
         result.errors.push(
@@ -676,6 +757,7 @@ async function runBulkProbe(normalized, state, result) {
 
   if (pending.length) {
     for (const record of pending) record.addAttempted = true;
+    state.touched = true;
 
     // One add for every pending row, then halve any rejected group. A single bad
     // row costs O(log n) requests instead of one request per row, which matters
@@ -768,6 +850,34 @@ async function runBulkProbe(normalized, state, result) {
 // Cleanup is best effort per line: a failed delete must not strand every later
 // probe line in the customer's cart.
 async function restoreBulkProbe(state) {
+  // Nothing was added or re-quantified: the customer's cart is already exactly
+  // as the probe found it, so there is nothing to wipe or restore.
+  if (!state.touched) return;
+
+  // The customer's cart is simple enough to recreate. Wipe the probe lines and
+  // the customer lines together, then restore the snapshot in one request. The
+  // snapshot is written before the wipe and kept if the read-back differs.
+  if (state.restoreLines && state.restoreLines.length) {
+    saveCartRecovery(state.restoreLines);
+    await deleteCart(state.cartId);
+    const created = await createCartWithLines(state.restoreLines);
+    const restored = created && cartLines(created).length ? created : await readCart();
+    const wanted = state.restoreLines.map(cartLineIdentity).sort();
+    const got = cartLines(restored).map(cartLineIdentity).sort();
+    if (JSON.stringify(wanted) !== JSON.stringify(got)) {
+      throw new Error(
+        'cart restore mismatch; the snapshot is kept at localStorage key ' + CART_RECOVERY_KEY
+      );
+    }
+    clearCartRecovery();
+    try {
+      await adjustCart(restored.id);
+    } catch (err) {
+      throw new Error('cart reprice failed: ' + (err && err.message ? err.message : String(err)));
+    }
+    return;
+  }
+
   const current = await readCart();
   if (!current) throw new Error('cart disappeared');
 
@@ -902,6 +1012,8 @@ async function probeCartPricesUnlocked(request) {
     cartId: null,
     primed: false,
     before: [],
+    restoreLines: null,
+    touched: false,
     beforeQuantities: new Map(),
     records: [],
   };
