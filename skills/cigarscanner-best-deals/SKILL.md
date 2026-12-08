@@ -42,7 +42,7 @@ by brand/blend, with size/vitola and pack size removed), each annotated with:
 
 A `rows.json` array of `{name, pack, pagePrice, cartPrice, discount}` for the
 sale you want ranked. The old decoder skill that produced this is gone: cart
-prices are now measured by the userscript's **Decode Secret Prices** action, or by
+prices are now measured by the userscript's **Decode Cart Pricing** action, or by
 `POST https://deals.brandshopper.com/pub/cart/{cartId}/adjust` after adding the
 item to the cart. Build the array from either source before starting.
 You also need a browser playing on https://www.cigarscanner.com — start or

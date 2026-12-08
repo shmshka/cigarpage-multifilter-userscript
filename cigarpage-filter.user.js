@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.8.0
+// @version      4.8.1
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -5179,7 +5179,8 @@ const PANEL_CSS = `
 #cp-filter-panel .cp-range-actions .cp-decode-btn {
   margin-left: auto;
   position: relative;
-  padding-right: 22px;
+  padding: 2px 22px;
+  text-align: center;
   background: #6A1B9A;
   border-color: #4A148C;
   color: #fff;
@@ -6432,7 +6433,7 @@ async function decodeVisiblePrices() {
     const current = panel && panel.querySelector('#cp-decode-prices-btn');
     if (current) {
       current.disabled = false;
-      current.textContent = 'Decode Secret Prices';
+      current.textContent = 'Decode Cart Pricing';
     }
   }
 }
@@ -7299,7 +7300,7 @@ function buildDecodePricesButton() {
   button.type = 'button';
   button.id = 'cp-decode-prices-btn';
   button.className = 'cp-decode-btn';
-  button.textContent = 'Decode Secret Prices';
+  button.textContent = 'Decode Cart Pricing';
   button.title =
     'Add visible in-stock packs to the cart at quantity 1, read their cart prices, then restore the cart';
   if (adapter && adapter.layout === 'category') {

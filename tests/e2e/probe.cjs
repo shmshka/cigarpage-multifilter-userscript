@@ -302,13 +302,18 @@ async function main() {
         var label = button.textContent;
         window.confirm = function(){ return true; };
         button.click();
-        return JSON.stringify({action: label, disabled: button.disabled, animation: getComputedStyle(button, '::after').animationName});
+        return JSON.stringify({action: label, disabled: button.disabled, animation: getComputedStyle(button, '::after').animationName, centered: getComputedStyle(button).textAlign});
       })()`)
       );
       suite.assert(
-        /Decode Secret Prices/.test(String(clicked.action)),
+        /Decode Cart Pricing/.test(String(clicked.action)),
         'Price per Package offers a bulk cart decode',
         String(clicked.action)
+      );
+      suite.assert(
+        clicked.centered === 'center',
+        'the decode label is centered in its button',
+        String(clicked.centered)
       );
       suite.assert(clicked.disabled === true, 'the decode button disables while running');
       suite.assert(

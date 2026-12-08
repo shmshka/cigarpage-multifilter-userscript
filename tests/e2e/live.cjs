@@ -412,7 +412,7 @@ async function main() {
         suite.assert(general.defaults, 'non-price range filters offer Set Default');
         suite.assert(!general.priceDefault, 'Price per Package replaces Set Default with Decode');
         suite.assert(general.clears, 'every range filter keeps Clear Range');
-        suite.assert(general.decode, 'Price per Package offers Decode Secret Prices');
+        suite.assert(general.decode, 'Price per Package offers Decode Cart Pricing');
         suite.assert(general.footerSize >= 11, 'footer links are slightly larger');
         const handlesMeet = asJson(
           await client.evalJS(`(function(){

@@ -70,7 +70,7 @@ rate-limited). A skip is counted separately and never hides a failure.
   reached the end. Measured directly, a two-page cap produced the full 508 rows
   with 484 backfilled.
 
-- **probe** — runs the purple **Decode Secret Prices** action on a narrowed
+- **probe** — runs the purple **Decode Cart Pricing** action on a narrowed
   visible set, checks the status and any changed-price patch, confirms the decoded
   prices were cached for that sale page, confirms a customer's existing cart line
   survives, and verifies the cart is restored.

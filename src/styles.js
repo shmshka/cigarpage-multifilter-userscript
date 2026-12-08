@@ -296,7 +296,8 @@ const PANEL_CSS = `
 #cp-filter-panel .cp-range-actions .cp-decode-btn {
   margin-left: auto;
   position: relative;
-  padding-right: 22px;
+  padding: 2px 22px;
+  text-align: center;
   background: #6A1B9A;
   border-color: #4A148C;
   color: #fff;

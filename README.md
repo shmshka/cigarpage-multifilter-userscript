@@ -63,7 +63,7 @@ The General tab has one bar each for **Price per Package**, **Price per Stick**,
 **Gauge**, and **Length**. The left and right handles meet to form one circle and
 cannot cross. **Clear Range** removes the current adjustment. **Set Default**
 saves a range in local storage and applies it automatically on future visits;
-Price per Package uses **Decode Secret Prices** in that slot instead.
+Price per Package uses **Decode Cart Pricing** in that slot instead.
 
 ### Hiding
 
@@ -94,7 +94,7 @@ lines and SKUs, each with a Restore button.
 ### Cart prices
 
 CigarPage applies its quantity discounts in the cart, not always on the page. The
-**Price per Package** filter includes **Decode Secret Prices**. It adds the
+**Price per Package** filter includes **Decode Cart Pricing**. It adds the
 currently visible, in-stock packs to the cart at quantity 1, asks the deal service
 for the real prices, then restores the cart. Adds travel in one bulk request, and a
 rejected batch is halved until the offending row is isolated. A rate-limited

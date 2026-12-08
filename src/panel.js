@@ -1060,7 +1060,7 @@ async function decodeVisiblePrices() {
     const current = panel && panel.querySelector('#cp-decode-prices-btn');
     if (current) {
       current.disabled = false;
-      current.textContent = 'Decode Secret Prices';
+      current.textContent = 'Decode Cart Pricing';
     }
   }
 }
@@ -1927,7 +1927,7 @@ function buildDecodePricesButton() {
   button.type = 'button';
   button.id = 'cp-decode-prices-btn';
   button.className = 'cp-decode-btn';
-  button.textContent = 'Decode Secret Prices';
+  button.textContent = 'Decode Cart Pricing';
   button.title =
     'Add visible in-stock packs to the cart at quantity 1, read their cart prices, then restore the cart';
   if (adapter && adapter.layout === 'category') {
