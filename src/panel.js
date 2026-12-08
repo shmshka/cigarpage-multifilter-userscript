@@ -976,6 +976,13 @@ async function decodeVisiblePrices() {
     return;
   }
 
+  if (
+    typeof window.confirm === 'function' &&
+    !window.confirm('After decoding, coupon codes in your cart may need to be re-added. Continue?')
+  ) {
+    return;
+  }
+
   decodeInProgress = true;
   if (button) {
     button.disabled = true;

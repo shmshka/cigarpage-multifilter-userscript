@@ -160,6 +160,7 @@ function makeShop(options) {
           };
         });
         shop.hasCart = true;
+        shop.coupons = [];
         return jsonResponse(shop.cart());
       }
 
@@ -316,7 +317,7 @@ test('a decode whose rows are already at quantity 1 leaves the cart alone', asyn
   assert.strictEqual(shop.lines[0].quantity, 1);
 });
 
-test('a cart with a coupon keeps the per-line restore', async () => {
+test('a coupon cart is recreated without the coupon, as the panel warns', async () => {
   const shop = makeShop({
     lines: [{ sku: 'K5-AAA', productId: 1, quantity: 2 }],
     coupons: [{ code: 'SAVE10' }],
@@ -334,12 +335,39 @@ test('a cart with a coupon keeps the per-line restore', async () => {
   ]);
 
   assert.strictEqual(result.ok, true);
-  assert.strictEqual(shop.cartDeletes, 0, 'a coupon cart is never wiped');
-  assert.strictEqual(shop.cartCreates, 0);
+  assert.strictEqual(shop.cartDeletes, 1);
+  assert.strictEqual(shop.cartCreates, 1);
+  assert.strictEqual(shop.lineDeletes, 0, 'no per-line deletes');
+  assert.deepStrictEqual(shop.coupons, [], 'the coupon does not survive the recreate');
   assert.strictEqual(shop.lines.length, 1);
   assert.strictEqual(shop.lines[0].sku, 'K5-AAA');
   assert.strictEqual(shop.lines[0].quantity, 2);
   assert.strictEqual(shop.lines[0].salePrice, 27);
+});
+
+test('a signed-in cart is recreated too', async () => {
+  const shop = makeShop({
+    lines: [{ sku: 'K5-AAA', productId: 1, quantity: 2 }],
+    customerId: 4242,
+    skus: { 1: 'K5-AAA', 2: 'K5-BBB' },
+    prices: {
+      'K5-AAA': { one: 30, tier: 27 },
+      'K5-BBB': { one: 20, tier: 18 },
+    },
+  });
+  const api = await cartApi(shop);
+
+  const result = await api.probeCartPrices([
+    { sku: 'K5-AAA', productId: 1 },
+    { sku: 'K5-BBB', productId: 2 },
+  ]);
+
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(shop.cartDeletes, 1);
+  assert.strictEqual(shop.cartCreates, 1);
+  assert.strictEqual(shop.lineDeletes, 0);
+  assert.strictEqual(shop.lines.length, 1);
+  assert.strictEqual(shop.lines[0].quantity, 2);
 });
 
 test('a failed cart recreate keeps a recovery snapshot', async () => {

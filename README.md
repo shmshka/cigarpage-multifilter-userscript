@@ -99,10 +99,11 @@ currently visible, in-stock packs to the cart at quantity 1, asks the deal servi
 for the real prices, then restores the cart. Adds travel in one bulk request, and a
 rejected batch is halved until the offending row is isolated. A rate-limited
 response (HTTP 429) stops the run and reports the wait instead of retrying every
-row. Cleanup deletes the probe-only cart in one request. A guest cart with no
-coupons or gift wrapping is snapshotted and recreated in one request as well, so
-its lines are never deleted one at a time; if the recreate cannot be verified,
-the snapshot stays in `localStorage` under `cigarpage-cart-recovery`. The cart
+row. Cleanup deletes the probe-only cart in one request. A customer cart is
+snapshotted and recreated in one request as well, so its lines are never deleted
+one at a time; the confirmation warns that coupon codes may need to be re-added.
+If the recreate cannot be verified, the snapshot stays in `localStorage` under
+`cigarpage-cart-recovery`. The cart
 holds at most 600 products, so a larger visible set is decoded across runs; the
 status reports how many rows remain, and a second click continues where the first
 stopped. Changed rows keep the shown price struck through and gain a purple
@@ -237,9 +238,10 @@ which Safari rejects outside a user gesture.
   restoring the cart. A rejected batch is halved, so one bad row does not cost a
   request per row. Concurrent cart mutations were verified to lose updates, so
   adds, deletes, and cleanup stay sequential. Cleanup is a single cart delete
-  when the probe started with no customer lines. A guest cart with no coupons or
-  gift wrapping is snapshotted, wiped and recreated in one request, with a
-  recovery snapshot kept in `localStorage` if the read-back differs. Cloudflare
+  when the probe started with no customer lines. A customer cart is snapshotted,
+  wiped and recreated in one request, with a recovery snapshot kept in
+  `localStorage` if the read-back differs. The decode confirmation warns that
+  coupon codes may need to be re-added. Cloudflare
   rate-limits the storefront (HTTP 429 with `retry-after`); that stops the run and
   reports the wait. BigCommerce caps the cart at 600 products, so rows beyond the
   remaining capacity are left for the next run. Prices are cached per sale URL for

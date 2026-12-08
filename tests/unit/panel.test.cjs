@@ -1039,6 +1039,30 @@ test('bulk decode waits for the listing fill before touching the cart', async ()
   assert.ok(fetches > 0, 'the decode continues after the fill resolves');
 });
 
+test('decode asks before it may drop a coupon', async () => {
+  let fetches = 0;
+  let asked = '';
+  const fetch = async () => {
+    fetches++;
+    return jsonResponse({}, 500);
+  };
+  const api = await loadSources({ expose: ['decodeVisiblePrices'], fetch });
+  api.setBrandIndex(passthroughBrandIndex());
+  api.setRowData(new Map([[{}, entry({ sku: 'SKU-1', productId: '1', price: 10 })]]));
+  api.env.window.confirm = message => {
+    asked = message;
+    return false;
+  };
+
+  await api.decodeVisiblePrices();
+  assert.strictEqual(fetches, 0, 'a cancelled decode never touches the cart');
+  assert.match(asked, /coupon codes/);
+
+  api.env.window.confirm = () => true;
+  await api.decodeVisiblePrices();
+  assert.ok(fetches > 0, 'confirming lets the decode run');
+});
+
 test('a successful pack measurement leaves a visible status message', async () => {
   const fetch = async (url, init) => {
     const method = (init && init.method) || 'GET';

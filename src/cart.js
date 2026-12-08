@@ -181,36 +181,36 @@ async function deleteCart(cartId) {
   return true;
 }
 
-// A wipe-and-recreate can only restore what the Storefront API can write back.
-// Coupons, gift wrapping, a signed-in customer and non-physical lines live on
-// the cart or line in ways create-cart does not accept, so those carts keep the
-// per-line restore instead.
-function restorableCartLines(cart) {
+// The customer's lines as create-cart needs them. The decode always wipes and
+// recreates the cart, so cart-level state that create-cart cannot write back
+// (coupons, gift wrapping, account binding) is lost; the panel warns before a
+// decode starts. The recovery snapshot keeps the lines themselves.
+function cartSnapshotLines(cart) {
   if (!cart) return null;
-  if (Number(cart.customerId) !== 0) return null;
-  if (cart.email) return null;
-  if (Array.isArray(cart.coupons) && cart.coupons.length) return null;
   const items = cart.lineItems || {};
-  if ((items.digitalItems || []).length) return null;
-  if ((items.customItems || []).length) return null;
-  if ((items.giftCertificates || []).length) return null;
-
+  const source = cartLines(cart).concat(
+    Array.isArray(items.digitalItems) ? items.digitalItems : []
+  );
   const snapshot = [];
-  for (const line of cartLines(cart)) {
+  for (const line of source) {
     const productId = Number(line.productId);
-    const variantId = Number(line.variantId);
     const quantity = Number(line.quantity);
     if (!Number.isFinite(productId) || productId <= 0) return null;
-    if (!Number.isFinite(variantId) || variantId <= 0) return null;
     if (!Number.isInteger(quantity) || quantity < 1) return null;
-    if (line.giftWrapping) return null;
-    snapshot.push({ productId, variantId, quantity });
+    const variantId = Number(line.variantId);
+    snapshot.push({
+      productId,
+      variantId: Number.isFinite(variantId) && variantId > 0 ? variantId : null,
+      quantity,
+    });
   }
   return snapshot;
 }
 
 function cartLineIdentity(line) {
-  return line.productId + ':' + line.variantId + ':' + line.quantity;
+  return (
+    line.productId + ':' + (line.variantId == null ? '' : line.variantId) + ':' + line.quantity
+  );
 }
 
 // One create-cart request puts the customer's lines back. variantId was verified
@@ -220,11 +220,11 @@ async function createCartWithLines(lines) {
     method: 'POST',
     headers: cartHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
-      lineItems: lines.map(line => ({
-        productId: line.productId,
-        variantId: line.variantId,
-        quantity: line.quantity,
-      })),
+      lineItems: lines.map(line => {
+        const item = { productId: line.productId, quantity: line.quantity };
+        if (line.variantId != null) item.variantId = line.variantId;
+        return item;
+      }),
     }),
   });
   if (response.status === 429) throw cartRateLimitError(response, 'cart restore');
@@ -677,7 +677,7 @@ async function runBulkProbe(normalized, state, result) {
   state.before = cartLines(cart);
   // A primed cart was empty before the probe, so its one line is the probe's and
   // must not be restored. Only a customer's own lines belong in the snapshot.
-  state.restoreLines = ensured.primed ? [] : restorableCartLines(cart);
+  state.restoreLines = ensured.primed ? [] : cartSnapshotLines(cart);
   state.touched = !!ensured.primed;
   state.beforeQuantities = new Map();
   for (const beforeLine of state.before) {

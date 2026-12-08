@@ -300,6 +300,7 @@ async function main() {
         var button = document.getElementById('cp-decode-prices-btn');
         if (!button) return JSON.stringify({action: null});
         var label = button.textContent;
+        window.confirm = function(){ return true; };
         button.click();
         return JSON.stringify({action: label, disabled: button.disabled, animation: getComputedStyle(button, '::after').animationName});
       })()`)
@@ -470,6 +471,7 @@ async function main() {
         await client.evalJS(`(function(){
         var button = document.getElementById('cp-decode-prices-btn');
         if (!button) return JSON.stringify({clicked: false});
+        window.confirm = function(){ return true; };
         button.click();
         return JSON.stringify({clicked: true});
       })()`)
