@@ -365,6 +365,16 @@ async function main() {
         })()`)
         );
         suite.assert(cached.entries > 0, 'decoded prices are cached for this sale page');
+
+        // Start the second pass from a fresh document with no cache, so the
+        // decoder really runs again and has to preserve the customer's line.
+        await client.evalJS(`localStorage.removeItem('cigarpage-decoded-prices');'ok'`);
+        await client.tool('act', { action: 'reload' });
+        await client.sleep(2500);
+        await client.injectScript(src);
+        await client.sleep(3000);
+        await waitForListingSettle(client, '#grouped-list tr.deals-card', 120000, 20);
+        await filterToDecodableRow(client);
       }
     }
 

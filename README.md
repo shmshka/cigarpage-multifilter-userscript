@@ -96,10 +96,14 @@ lines and SKUs, each with a Restore button.
 CigarPage applies its quantity discounts in the cart, not always on the page. The
 **Price per Package** filter includes **Decode Secret Prices**. It adds the
 currently visible, in-stock packs to the cart at quantity 1, asks the deal service
-for the real prices, then restores the cart. Adds use sequential 50-item chunks;
-only a rejected chunk falls back to individual adds. Changed rows keep the shown
-price struck through and gain a purple **Cart Price:**. Rows whose cart price
-matches the shown price are left untouched.
+for the real prices, then restores the cart. Adds travel in one bulk request, and a
+rejected batch is halved until the offending row is isolated. A rate-limited
+response (HTTP 429) stops the run and reports the wait instead of retrying every
+row. Cleanup deletes the probe-only cart in one request. The cart holds at most 600
+products, so a larger visible set is decoded across runs; the status reports how
+many rows remain, and a second click continues where the first stopped. Changed
+rows keep the shown price struck through and gain a purple **Cart Price:**. Rows
+whose cart price matches the shown price are left untouched.
 
 Decoded prices are cached for the current sale URL for 12 hours. Returning to
 that sale restores them without another cart write. The same SKU on another sale
@@ -226,10 +230,15 @@ which Safari rejects outside a user gesture.
 - **Cart prices** come from CigarPage's own cart service
   (`deals.brandshopper.com/pub/cart/{id}/adjust`), which is the same service the
   storefront calls. The bulk decoder adds visible, in-stock packs at quantity 1
-  in sequential 50-item chunks, adjusts once, and reads each measured price before
-  restoring the cart. Concurrent cart mutations were verified to lose updates,
-  so adds, deletes, and cleanup stay sequential. Prices are cached per sale URL
-  for 12 hours and reused only while the row's page price still matches.
+  in one bulk request, adjusts once, and reads each measured price before
+  restoring the cart. A rejected batch is halved, so one bad row does not cost a
+  request per row. Concurrent cart mutations were verified to lose updates, so
+  adds, deletes, and cleanup stay sequential. Cleanup is a single cart delete
+  when the probe started with no customer lines. Cloudflare rate-limits the
+  storefront (HTTP 429 with `retry-after`); that stops the run and reports the
+  wait. BigCommerce caps the cart at 600 products, so rows beyond the remaining
+  capacity are left for the next run. Prices are cached per sale URL for 12 hours
+  and reused only while the row's page price still matches.
 
 ## Versioning
 

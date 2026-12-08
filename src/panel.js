@@ -937,6 +937,10 @@ function visibleDecodeRequests() {
   for (const [, entry] of rowData) {
     if (!entryIsVisible(entry) || !canMeasureEntry(entry)) continue;
     if (entry.data.soldOut) continue;
+    // A row that already has a price is measured. Skipping it lets a second
+    // Decode click work through the rows a capped run could not reach instead
+    // of spending the cart's capacity on the same rows again.
+    if (measuredPriceFor(entry)) continue;
     const pagePrice = Number(entry.data.price);
     if (!Number.isFinite(pagePrice)) continue;
     requests.push({
@@ -954,7 +958,21 @@ async function decodeVisiblePrices() {
   const button = panel && panel.querySelector('#cp-decode-prices-btn');
   const requests = visibleDecodeRequests();
   if (!requests.length) {
-    setProbeStatus(priceProbe, 'error', 'No visible in-stock packs can be decoded');
+    let measuredVisible = false;
+    for (const [, entry] of rowData) {
+      if (!entryIsVisible(entry) || !canMeasureEntry(entry) || entry.data.soldOut) continue;
+      if (measuredPriceFor(entry)) {
+        measuredVisible = true;
+        break;
+      }
+    }
+    setProbeStatus(
+      priceProbe,
+      measuredVisible ? 'ready' : 'error',
+      measuredVisible
+        ? 'All visible in-stock packs already have a decoded price'
+        : 'No visible in-stock packs can be decoded'
+    );
     return;
   }
 
@@ -1014,11 +1032,18 @@ async function decodeVisiblePrices() {
     const fallback = result.singleAdds
       ? '; ' + result.singleAdds + ' item(s) retried individually'
       : '';
-    setProbeStatus(
-      priceProbe,
-      'ready',
-      'Decoded ' + decoded + ' of ' + requests.length + ' visible cart prices' + fallback
-    );
+    const remaining = result.skipped
+      ? '; ' + result.skipped + ' left for the next run (' + result.cartLimit + '-item cart limit)'
+      : '';
+    const status =
+      'Decoded ' +
+      decoded +
+      ' of ' +
+      requests.length +
+      ' visible cart prices' +
+      remaining +
+      fallback;
+    setProbeStatus(priceProbe, 'ready', status);
     applyDecodedPrices();
     refreshRangeFilters();
   } catch (err) {
@@ -1035,7 +1060,12 @@ async function decodeVisiblePrices() {
 
 async function emptyCartFromPanel(event) {
   if (event && event.preventDefault) event.preventDefault();
-  if (typeof window.confirm !== 'function' || !window.confirm('Empty your CigarPage cart?')) return;
+  if (
+    typeof window.confirm !== 'function' ||
+    !window.confirm('Empty your CigarPage cart? Applied coupons are removed too.')
+  ) {
+    return;
+  }
   const button = event && event.currentTarget;
   if (button) button.disabled = true;
   setProbeStatus(priceProbe, 'loading', 'Emptying cart…');

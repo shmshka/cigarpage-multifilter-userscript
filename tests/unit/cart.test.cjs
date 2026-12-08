@@ -11,9 +11,25 @@ const { loadSources } = require('./bundle.cjs');
 
 const CART_READ = '/api/storefront/cart';
 
-function jsonResponse(body, status) {
+function jsonResponse(body, status, headers) {
   const code = status || 200;
-  return { ok: code >= 200 && code < 300, status: code, json: async () => body };
+  const map = new Map(
+    Object.keys(headers || {}).map(key => [key.toLowerCase(), String(headers[key])])
+  );
+  return {
+    ok: code >= 200 && code < 300,
+    status: code,
+    headers: {
+      get: key => (map.has(String(key).toLowerCase()) ? map.get(String(key).toLowerCase()) : null),
+    },
+    json: async () => body,
+  };
+}
+
+function rateLimited() {
+  return jsonResponse({ title: 'Error 1015: You are being rate limited' }, 429, {
+    'retry-after': '446',
+  });
 }
 
 // A tiny storefront: one cart, additive line writes, and an adjust call that
@@ -47,6 +63,13 @@ function makeShop(options) {
     failAdjust: !!opts.failAdjust,
     failBulk: !!opts.failBulk,
     failDelete: !!opts.failDelete,
+    rateLimitRead: !!opts.rateLimitRead,
+    rateLimitAddsAfter: Number.isInteger(opts.rateLimitAddsAfter)
+      ? opts.rateLimitAddsAfter
+      : Infinity,
+    addRequests: 0,
+    cartDeletes: 0,
+    lineDeletes: 0,
     bulkFailuresRemaining: opts.failBulkOnce ? 1 : 0,
   };
 
@@ -90,6 +113,7 @@ function makeShop(options) {
       shop.calls.push(method + ' ' + url);
 
       if (url === CART_READ) {
+        if (shop.rateLimitRead) return rateLimited();
         return jsonResponse(shop.hasCart ? shop.cart() : []);
       }
 
@@ -111,6 +135,8 @@ function makeShop(options) {
       }
 
       if (method === 'POST' && /\/items$/.test(url)) {
+        shop.addRequests++;
+        if (shop.addRequests > shop.rateLimitAddsAfter) return rateLimited();
         const body = JSON.parse(init.body);
         const requested = body.lineItems || [];
         const rejected = requested.find(line => shop.reject.has(String(line.productId)));
@@ -136,6 +162,13 @@ function makeShop(options) {
 
       if (method === 'DELETE') {
         if (shop.failDelete) return jsonResponse({ detail: 'delete failed' }, 500);
+        if (/\/carts\/[^/]+$/.test(url)) {
+          shop.cartDeletes++;
+          shop.lines = [];
+          shop.hasCart = false;
+          return jsonResponse({});
+        }
+        shop.lineDeletes++;
         const id = decodeURIComponent(url.split('/').pop());
         shop.lines = shop.lines.filter(entry => String(entry.id) !== id);
         return jsonResponse({});
@@ -195,11 +228,8 @@ test('one bulk add prices every row and leaves only the probe lines removed', as
   assert.strictEqual(shop.bulkAdds, 1);
   assert.strictEqual(shop.adjustments, 1, 'the batch is priced once');
   assert.deepStrictEqual(shop.lines, [], 'every probe line is removed');
-  assert.strictEqual(
-    shop.calls.filter(call => call.startsWith('DELETE ')).length,
-    3,
-    'cleanup removes exactly the lines the probe created'
-  );
+  assert.strictEqual(shop.cartDeletes, 1, 'cleanup deletes the probe-only cart in one request');
+  assert.strictEqual(shop.lineDeletes, 0, 'no per-line delete storm');
 });
 
 // --- customer cart restoration ---------------------------------------------
@@ -307,6 +337,21 @@ test('emptyCart removes every line and reports the count', async () => {
   assert.strictEqual(result.ok, true);
   assert.strictEqual(result.removed, 2);
   assert.deepStrictEqual(shop.lines, []);
+  assert.strictEqual(shop.cartDeletes, 1, 'one cart delete, not one request per line');
+  assert.strictEqual(shop.lineDeletes, 0);
+});
+
+test('emptyCart reports the rate-limit wait instead of failing with a bare 429', async () => {
+  const shop = makeShop({ lines: [{ sku: 'K5-AAA', productId: 1, quantity: 1 }] });
+  shop.rateLimitRead = true;
+  const api = await cartApi(shop);
+
+  const result = await api.emptyCart();
+
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.removed, 0);
+  assert.match(result.error, /rate limited/);
+  assert.match(result.error, /retry in 8 minutes/);
 });
 
 test('emptyCart is a clean no-op when there is no cart', async () => {
@@ -319,7 +364,7 @@ test('emptyCart is a clean no-op when there is no cart', async () => {
   assert.strictEqual(result.removed, 0);
 });
 
-test('bulk adds are chunked sequentially and avoid individual fallback', async () => {
+test('a large decode uses one bulk add and one cart delete', async () => {
   const skus = {};
   const prices = {};
   const requests = [];
@@ -336,16 +381,18 @@ test('bulk adds are chunked sequentially and avoid individual fallback', async (
 
   assert.strictEqual(result.ok, true);
   assert.strictEqual(result.measured, 120);
-  assert.strictEqual(result.bulkAdds, 3, '120 items use 50/50/20 chunks after priming');
+  assert.strictEqual(result.bulkAdds, 1, '120 rows travel in one add request');
   assert.strictEqual(result.singleAdds, 0);
-  assert.deepStrictEqual(shop.lines, [], 'cleanup removes every probe line');
+  assert.strictEqual(shop.cartDeletes, 1, 'cleanup is one request, not 120 deletes');
+  assert.strictEqual(shop.lineDeletes, 0);
+  assert.deepStrictEqual(shop.lines, [], 'the probe-only cart is gone');
 });
 
-test('a 100-item decode stays in sequential 50-item chunks', async () => {
+test('a decode stops at the 600-product cart limit and reports the rest', async () => {
   const skus = {};
   const prices = {};
   const requests = [];
-  for (let i = 1; i <= 100; i++) {
+  for (let i = 1; i <= 700; i++) {
     const sku = 'K5-' + i;
     skus[i] = sku;
     prices[sku] = { one: 10 + i };
@@ -357,13 +404,14 @@ test('a 100-item decode stays in sequential 50-item chunks', async () => {
   const result = await api.decodeCartPrices(requests);
 
   assert.strictEqual(result.ok, true);
-  assert.strictEqual(result.measured, 100);
-  assert.strictEqual(result.bulkAdds, 2, '100 items use two 50-item chunks after priming');
-  assert.strictEqual(result.singleAdds, 0);
+  assert.strictEqual(result.measured, 600, 'the cart stops at 600 products');
+  assert.strictEqual(result.skipped, 100, 'the remaining rows are reported, not failed silently');
+  assert.strictEqual(result.cartLimit, 600);
+  assert.strictEqual(shop.cartDeletes, 1);
   assert.deepStrictEqual(shop.lines, []);
 });
 
-test('a rejected bulk chunk retries only that chunk individually', async () => {
+test('a 429 on the first cart read does not try every row as a prime candidate', async () => {
   const skus = {};
   const prices = {};
   const requests = [];
@@ -373,16 +421,69 @@ test('a rejected bulk chunk retries only that chunk individually', async () => {
     prices[sku] = { one: 10 + i };
     requests.push({ sku, productId: i, pagePrice: 20 + i });
   }
-  const shop = makeShop({ skus, prices, failBulkOnce: true });
+  const shop = makeShop({ skus, prices, rateLimitRead: true });
+  const api = await cartApi(shop);
+
+  const result = await api.decodeCartPrices(requests);
+
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.measured, 0);
+  assert.strictEqual(
+    shop.calls.filter(call => call === 'GET ' + CART_READ).length,
+    1,
+    'the block stops the candidate loop after one read'
+  );
+  assert.match(result.error, /rate limited/);
+  assert.match(result.error, /retry in 8 minutes/);
+});
+
+test('a rejected row is isolated by bisection, not a per-row retry', async () => {
+  const skus = {};
+  const prices = {};
+  const requests = [];
+  for (let i = 1; i <= 120; i++) {
+    const sku = 'K5-' + i;
+    skus[i] = sku;
+    prices[sku] = { one: 10 + i };
+    requests.push({ sku, productId: i, pagePrice: 20 + i });
+  }
+  const shop = makeShop({ skus, prices, reject: [77] });
   const api = await cartApi(shop);
 
   const result = await api.decodeCartPrices(requests);
 
   assert.strictEqual(result.ok, true);
-  assert.strictEqual(result.measured, 120);
-  assert.strictEqual(result.bulkAdds, 3);
-  assert.strictEqual(result.singleAdds, 50, 'only the first 50-item chunk falls back');
-  assert.strictEqual(result.bulkErrors.length, 1);
+  assert.strictEqual(result.measured, 119);
+  assert.strictEqual(result.failed, 1);
+  assert.strictEqual(result.singleAdds, 2, 'only the final pair is tried one line at a time');
+  assert.ok(result.bulkAdds < 20, 'bisection costs far fewer requests than 120 singles');
+  assert.ok(result.bulkErrors.length > 0, 'the rejected batch is recorded');
+  assert.strictEqual(shop.cartDeletes, 1);
+  assert.deepStrictEqual(shop.lines, []);
+});
+
+test('a 429 during adds aborts instead of retrying every row', async () => {
+  const skus = {};
+  const prices = {};
+  const requests = [];
+  for (let i = 1; i <= 120; i++) {
+    const sku = 'K5-' + i;
+    skus[i] = sku;
+    prices[sku] = { one: 10 + i };
+    requests.push({ sku, productId: i, pagePrice: 20 + i });
+  }
+  const shop = makeShop({ skus, prices, rateLimitAddsAfter: 0 });
+  const api = await cartApi(shop);
+
+  const result = await api.decodeCartPrices(requests);
+
+  assert.strictEqual(result.ok, false);
+  assert.strictEqual(result.measured, 0);
+  assert.strictEqual(result.singleAdds, 0, 'no per-row fallback during a rate limit');
+  assert.strictEqual(shop.addRequests, 1, 'the block stops every later add');
+  assert.match(result.error, /rate limited/);
+  assert.match(result.error, /retry in 8 minutes/);
+  assert.strictEqual(shop.cartDeletes, 1, 'cleanup still restores a probe-only cart');
   assert.deepStrictEqual(shop.lines, []);
 });
 
@@ -414,8 +515,9 @@ test('a refused row costs only its own price, and every accepted line is restore
   assert.strictEqual(result.errors[0].sku, 'K5-CCC');
   assert.match(result.errors[0].error, /not available/);
 
-  assert.strictEqual(shop.bulkAdds, 1, 'the batch is attempted first');
-  assert.strictEqual(shop.singleAdds, 2, 'the refused batch is retried one line at a time');
+  assert.strictEqual(shop.bulkAdds, 1, 'the batch is attempted, then halved');
+  assert.strictEqual(shop.singleAdds, 2, 'only the refused split reaches single adds');
+  assert.strictEqual(shop.cartDeletes, 0, 'a customer cart is never deleted');
   assert.strictEqual(shop.lines.length, 1, 'the accepted probe line is removed');
   assert.strictEqual(shop.lines[0].sku, 'K5-AAA');
   assert.strictEqual(shop.lines[0].quantity, 2, 'the customer quantity survives the failure');

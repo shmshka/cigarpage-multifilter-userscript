@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.5.0
+// @version      4.6.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -3851,12 +3851,59 @@ const CART_API = '/api/storefront';
 const DEALS_BASE = 'https://deals.brandshopper.com';
 const DEALS_ID = '2-1';
 
+// BigCommerce rejects an add that would take the cart past 600 products with
+// HTTP 422 "Item limit reached". A sale larger than that is decoded across more
+// than one run, and the panel reports how many rows are left.
+const CART_ITEM_LIMIT = 600;
+
 function cartHeaders(extra) {
   return Object.assign({ Accept: 'application/json' }, extra || {});
 }
 
+// Cloudflare fronts the storefront and answers 429 with error 1015 and a
+// retry-after measured in minutes. Every extra request during that window is
+// another 429, so callers must stop rather than retry or fall back to
+// per-item requests.
+function retryAfterSeconds(response) {
+  const raw =
+    response && response.headers && typeof response.headers.get === 'function'
+      ? response.headers.get('retry-after')
+      : null;
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds);
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at)) return null;
+  return Math.max(1, Math.ceil((at - Date.now()) / 1000));
+}
+
+function formatWait(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return seconds + ' second' + (seconds === 1 ? '' : 's');
+  const minutes = Math.ceil(seconds / 60);
+  return minutes + ' minute' + (minutes === 1 ? '' : 's');
+}
+
+function cartRateLimitError(response, label) {
+  const seconds = retryAfterSeconds(response);
+  const error = new Error(
+    (label || 'cart request') +
+      ' rate limited' +
+      (seconds ? ': retry in ' + formatWait(seconds) : ': try again later')
+  );
+  error.status = response && response.status;
+  error.retryAfter = seconds;
+  error.rateLimited = true;
+  return error;
+}
+
+function isRateLimited(err) {
+  return !!(err && (err.rateLimited || err.status === 429));
+}
+
 async function readCart() {
   const response = await fetch(CART_API + '/cart', { headers: cartHeaders(), cache: 'no-store' });
+  if (response.status === 429) throw cartRateLimitError(response, 'cart read');
   if (!response.ok) throw new Error('cart read failed: HTTP ' + response.status);
   const body = await response.json();
   // The endpoint returns [] when the session has no cart yet.
@@ -3889,6 +3936,7 @@ async function ensureCartFor(productId, qty) {
       redirect: 'follow',
     }
   );
+  if (response.status === 429) throw cartRateLimitError(response, 'cart prime');
   if (!response.ok) throw new Error('cart prime failed: HTTP ' + response.status);
 
   const primed = await readCart();
@@ -3907,6 +3955,7 @@ async function addLine(cartId, line) {
     headers: cartHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ lineItems: [line] }),
   });
+  if (response.status === 429) throw cartRateLimitError(response, 'cart add');
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const detail =
@@ -3925,6 +3974,7 @@ async function addLines(cartId, lines) {
     headers: cartHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ lineItems: lines }),
   });
+  if (response.status === 429) throw cartRateLimitError(response, 'cart add');
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const detail =
@@ -3942,7 +3992,23 @@ async function removeLine(cartId, itemId) {
       headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
     }
   );
+  if (response.status === 429) throw cartRateLimitError(response, 'cart remove');
   if (!response.ok) throw new Error('cart remove failed: HTTP ' + response.status);
+  return true;
+}
+
+// Deletes the session cart in one request. Emptying a 70-line cart one DELETE
+// at a time is exactly what trips the storefront's rate limit, so the panel's
+// empty control uses this instead. A 404 means the cart is already gone.
+async function deleteCart(cartId) {
+  const response = await fetch(CART_API + '/carts/' + encodeURIComponent(cartId), {
+    method: 'DELETE',
+    headers: cartHeaders({ 'X-Requested-With': 'XMLHttpRequest' }),
+  });
+  if (response.status === 429) throw cartRateLimitError(response, 'empty cart');
+  if (!response.ok && response.status !== 404) {
+    throw new Error('empty cart failed: HTTP ' + response.status);
+  }
   return true;
 }
 
@@ -3951,34 +4017,20 @@ async function removeLine(cartId, itemId) {
 // the customer has deliberately removed it.
 async function emptyCart() {
   return serializedCartRun(async () => {
-    const cart = await readCart();
+    let cart;
+    try {
+      cart = await readCart();
+    } catch (err) {
+      return { ok: false, removed: 0, error: err && err.message ? err.message : String(err) };
+    }
     if (!cart || !cart.id) return { ok: true, removed: 0, error: null };
-    const lines = cartLines(cart);
-    const errors = [];
-    let removed = 0;
-    for (const line of lines) {
-      if (!line || line.id == null) continue;
-      try {
-        await removeLine(cart.id, line.id);
-        removed++;
-      } catch (err) {
-        errors.push(
-          (line.sku || line.productId || line.id) + ': ' + (err && err.message ? err.message : err)
-        );
-      }
+    const count = cartLines(cart).length;
+    try {
+      await deleteCart(cart.id);
+    } catch (err) {
+      return { ok: false, removed: 0, error: err && err.message ? err.message : String(err) };
     }
-    if (removed) {
-      try {
-        await adjustCart(cart.id);
-      } catch (err) {
-        errors.push('reprice: ' + (err && err.message ? err.message : err));
-      }
-    }
-    return {
-      ok: errors.length === 0,
-      removed,
-      error: errors.length ? errors.join('; ') : null,
-    };
+    return { ok: true, removed: count, error: null };
   });
 }
 
@@ -3997,6 +4049,7 @@ async function updateLine(cartId, itemId, quantity, productId, variantId) {
       body: JSON.stringify({ lineItem }),
     }
   );
+  if (response.status === 429) throw cartRateLimitError(response, 'cart update');
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const detail =
@@ -4013,6 +4066,7 @@ async function adjustCart(cartId) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
   });
+  if (response.status === 429) throw cartRateLimitError(response, 'cart adjust');
   if (!response.ok) throw new Error('cart adjust failed: HTTP ' + response.status);
   return response.json().catch(() => null);
 }
@@ -4272,11 +4326,7 @@ async function probeCartPriceUnlocked(request) {
 // restored.
 //
 // The Storefront cart loses updates when mutations run concurrently (verified
-// live for both adds and deletes), so chunks and cleanup stay sequential. Live
-// tests accepted both a 50-item and a 100-item bulk add with HTTP 200 in about a
-// second each; 50 halves the request count of a 20 chunk while keeping a
-// rejected chunk's per-item fallback bounded.
-const BULK_ADD_CHUNK_SIZE = 50;
+// live for both adds and deletes), so adds and cleanup stay sequential.
 
 function probeItemKey(item) {
   return normalizeSku(item && item.sku) || String((item && item.productId) || '');
@@ -4346,6 +4396,9 @@ async function ensureBulkCart(items) {
       const ensured = await ensureCartFor(item.productId, 1);
       return { cart: ensured.cart, primed: ensured.primed, primeItem: item };
     } catch (err) {
+      // A 429 is not a bad product: trying the next candidate would multiply
+      // requests during the block.
+      if (isRateLimited(err)) throw err;
       lastError = err;
     }
   }
@@ -4447,37 +4500,63 @@ async function runBulkProbe(normalized, state, result) {
     }
   }
 
+  // Never ask for more products than the cart can hold. The prime line and the
+  // customer's own lines already count against the 600-product ceiling.
+  const capacity = Math.max(0, CART_ITEM_LIMIT - state.before.length);
+  if (pending.length > capacity) {
+    for (const record of pending.slice(capacity)) record.failed = true;
+    result.skipped = pending.length - capacity;
+    pending.length = capacity;
+  }
+
   if (pending.length) {
     for (const record of pending) record.addAttempted = true;
-    for (let offset = 0; offset < pending.length; offset += BULK_ADD_CHUNK_SIZE) {
-      const chunk = pending.slice(offset, offset + BULK_ADD_CHUNK_SIZE);
-      result.bulkAdds++;
+
+    // One add for every pending row, then halve any rejected group. A single bad
+    // row costs O(log n) requests instead of one request per row, which matters
+    // because Cloudflare rate-limits the storefront per IP. A 429 aborts the
+    // whole add: retrying during that window only deepens the block.
+    let rateLimited = null;
+    const addGroup = async group => {
+      if (rateLimited || !group.length) return;
+      if (group.length > 1) result.bulkAdds++;
+      else result.singleAdds++;
       try {
         const addedCart = await addLines(
           state.cartId,
-          chunk.map(record => bulkLineFor(record.item))
+          group.map(record => bulkLineFor(record.item))
         );
         if (addedCart && cartLines(addedCart).length) current = addedCart;
-      } catch (bulkError) {
-        // Keep the real batch failure visible. One bad row rejects its chunk;
-        // only this chunk falls back to sequential single adds.
-        result.bulkErrors.push({
-          size: chunk.length,
-          error: bulkError && bulkError.message ? bulkError.message : String(bulkError),
-        });
-        for (const record of chunk) {
-          try {
-            const addedCart = await addLine(state.cartId, bulkLineFor(record.item));
-            result.singleAdds++;
-            if (addedCart && cartLines(addedCart).length) current = addedCart;
-          } catch (err) {
-            record.failed = true;
-            result.errors.push(
-              probeItemError(record.item, err && err.message ? err.message : String(err))
-            );
-          }
+      } catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        result.bulkErrors.push({ size: group.length, error: message });
+        if (isRateLimited(err)) {
+          rateLimited = err;
+          return;
         }
+        if (group.length === 1) {
+          const record = group[0];
+          record.failed = true;
+          result.errors.push(probeItemError(record.item, message));
+          return;
+        }
+        const mid = Math.ceil(group.length / 2);
+        await addGroup(group.slice(0, mid));
+        await addGroup(group.slice(mid));
       }
+    };
+    await addGroup(pending);
+
+    if (rateLimited) {
+      for (const record of pending) record.failed = true;
+      // First in the list: the panel reports errors[0], and the block is the
+      // reason nothing else ran.
+      result.errors.unshift({
+        sku: '',
+        productId: null,
+        error: rateLimited.message,
+      });
+      return;
     }
     current = await waitForProbeLines(state.records, current);
   }
@@ -4526,6 +4605,29 @@ async function runBulkProbe(normalized, state, result) {
 async function restoreBulkProbe(state) {
   const current = await readCart();
   if (!current) throw new Error('cart disappeared');
+
+  // If the probe started with no customer lines and every line in the cart now
+  // belongs to the probe, deleting the cart restores the starting state in one
+  // request. Removing 70 lines one at a time is what triggers the storefront's
+  // Cloudflare rate limit and can leave a decode unable to clean up after itself.
+  const currentLines = cartLines(current);
+  const isProbeLine = line =>
+    state.records.some(
+      record =>
+        (record.lineId != null && String(record.lineId) === String(line.id)) ||
+        (record.item &&
+          record.item.sku &&
+          normalizeSku(line.sku) === normalizeSku(record.item.sku)) ||
+        (record.item && String(line.productId) === String(record.item.productId))
+    );
+  if (
+    (state.primed || state.before.length === 0) &&
+    currentLines.length &&
+    currentLines.every(isProbeLine)
+  ) {
+    await deleteCart(state.cartId);
+    return;
+  }
 
   const handled = new Set();
   const failures = [];
@@ -4606,6 +4708,8 @@ async function decodeCartPrices(requests) {
     bulkAdds: result.bulkAdds,
     singleAdds: result.singleAdds,
     bulkErrors: result.bulkErrors,
+    skipped: result.skipped,
+    cartLimit: CART_ITEM_LIMIT,
     cartAmount: result.cartAmount,
     adjustment: result.adjustment,
   };
@@ -4625,6 +4729,7 @@ async function probeCartPricesUnlocked(request) {
     bulkAdds: 0,
     singleAdds: 0,
     bulkErrors: [],
+    skipped: 0,
     cartAmount: null,
     adjustment: null,
   };
@@ -6092,6 +6197,10 @@ function visibleDecodeRequests() {
   for (const [, entry] of rowData) {
     if (!entryIsVisible(entry) || !canMeasureEntry(entry)) continue;
     if (entry.data.soldOut) continue;
+    // A row that already has a price is measured. Skipping it lets a second
+    // Decode click work through the rows a capped run could not reach instead
+    // of spending the cart's capacity on the same rows again.
+    if (measuredPriceFor(entry)) continue;
     const pagePrice = Number(entry.data.price);
     if (!Number.isFinite(pagePrice)) continue;
     requests.push({
@@ -6109,7 +6218,21 @@ async function decodeVisiblePrices() {
   const button = panel && panel.querySelector('#cp-decode-prices-btn');
   const requests = visibleDecodeRequests();
   if (!requests.length) {
-    setProbeStatus(priceProbe, 'error', 'No visible in-stock packs can be decoded');
+    let measuredVisible = false;
+    for (const [, entry] of rowData) {
+      if (!entryIsVisible(entry) || !canMeasureEntry(entry) || entry.data.soldOut) continue;
+      if (measuredPriceFor(entry)) {
+        measuredVisible = true;
+        break;
+      }
+    }
+    setProbeStatus(
+      priceProbe,
+      measuredVisible ? 'ready' : 'error',
+      measuredVisible
+        ? 'All visible in-stock packs already have a decoded price'
+        : 'No visible in-stock packs can be decoded'
+    );
     return;
   }
 
@@ -6169,10 +6292,19 @@ async function decodeVisiblePrices() {
     const fallback = result.singleAdds
       ? '; ' + result.singleAdds + ' item(s) retried individually'
       : '';
+    const remaining = result.skipped
+      ? '; ' + result.skipped + ' left for the next run (' + result.cartLimit + '-item cart limit)'
+      : '';
     setProbeStatus(
       priceProbe,
       'ready',
-      'Decoded ' + decoded + ' of ' + requests.length + ' visible cart prices' + fallback
+      'Decoded ' +
+        decoded +
+        ' of ' +
+        requests.length +
+        ' visible cart prices' +
+        remaining +
+        fallback
     );
     applyDecodedPrices();
     refreshRangeFilters();
@@ -6190,7 +6322,12 @@ async function decodeVisiblePrices() {
 
 async function emptyCartFromPanel(event) {
   if (event && event.preventDefault) event.preventDefault();
-  if (typeof window.confirm !== 'function' || !window.confirm('Empty your CigarPage cart?')) return;
+  if (
+    typeof window.confirm !== 'function' ||
+    !window.confirm('Empty your CigarPage cart? Applied coupons are removed too.')
+  ) {
+    return;
+  }
   const button = event && event.currentTarget;
   if (button) button.disabled = true;
   setProbeStatus(priceProbe, 'loading', 'Emptying cart…');

@@ -410,6 +410,28 @@ test('decoded prices are written under the current sale URL only', async () => {
   );
 });
 
+test('a row that already has a price is left out of the next decode', async () => {
+  const api = await loadSources({ expose: ['visibleDecodeRequests'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  const first = entry({ sku: 'SKU-1', productId: '1', price: 10 });
+  const second = entry({ sku: 'SKU-2', productId: '2', price: 20 });
+  api.setRowData(
+    new Map([
+      [{}, first],
+      [{}, second],
+    ])
+  );
+  api.getPriceProbe().prices.set('SKU-1', { ok: true, unitPrice: 8, qty: 1, pagePrice: 10 });
+
+  const requests = api.visibleDecodeRequests();
+
+  assert.deepStrictEqual(
+    requests.map(request => request.sku),
+    ['SKU-2'],
+    'the capped run continues with the rows still missing a price'
+  );
+});
+
 test('no measurement means no price, never an invented one', async () => {
   const api = await panel();
   applyState(api, {});
