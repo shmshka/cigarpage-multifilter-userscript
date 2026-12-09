@@ -11,3 +11,20 @@ opencode-desktop.cmd
 # Development tooling (lint/format). The userscript itself ships without build
 # steps or dependencies; these are only for the test and review workflow.
 node_modules/
+
+# Working repo only. The published release is just the built userscript,
+# README, CHANGELOG, LICENSE and the infographic images; everything below
+# stays on disk for development but is not tracked or published.
+src/
+tests/
+scripts/
+skills/
+infographic/build/
+infographic/out/
+PLAN.md
+POST_*.md
+cigarpage-diagnostic.user.js
+package.json
+package-lock.json
+eslint.config.mjs
+.prettierrc.json

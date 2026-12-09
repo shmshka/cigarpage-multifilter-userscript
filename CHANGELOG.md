@@ -1,0 +1,81 @@
+# Changelog
+
+All notable changes to CigarPage Multi-Filter. Versions follow semantic
+versioning; userscript managers pick up new releases through the `@updateURL`
+in the script header. Earlier history is in the git log.
+
+## 4.8.7 — 2026-12-09
+
+- Documentation and release polish: corrected the script description, added
+  troubleshooting notes, and trimmed stale references in the README.
+
+## 4.8.6 — 2026-12-08
+
+- A bare number in a line name no longer beats a later vitola word:
+  "La Aurora 107 Nicaragua Gran Toro" now belongs to the line
+  "La Aurora 107 Nicaragua" instead of plain "La Aurora". Bare three-digit
+  codes still cut when no vitola word appears at all ("Nub Connecticut 460"),
+  and explicit numbering ("Montecristo No. 3") is unchanged.
+
+## 4.8.5 — 2026-12-08
+
+- Brand-specific vitola names are recognised when identifying a product's
+  line: Ashton Majesty/Esquire/Enchantment/Wizard, E.P. Carrillo Chaperone,
+  Apogee and kin, Padrón 1964 Anniversary Diplomatico/Imperial/Monarca, and
+  the named sizes of Macanudo, Montecristo Espada, Gurkha Ghost, Rocky Patel
+  Edge, Punch, Illusione Epernay, AJ Fernandez Last Call and others — each
+  matched only under its own house.
+- 10-pack (`KX-`) SKUs resolve through their catalogue stick, like singles.
+
+## 4.8.4 — 2026-12-08
+
+- The copy button now lists only rows that pass every active filter (General
+  ranges, Brand/Packaging tabs, sold-out toggle, and hidden items).
+- The "Purged" tab is renamed **Hidden**, and its brands/lines/SKUs sections
+  collapse and expand.
+
+## 4.8.3 — 2026-12-08
+
+- Local singles (`K1-` SKUs) resolve to their catalogue stick, so bare-SKU
+  rows get their real brand and line instead of "Unknown".
+
+## 4.8.2 — 2026-12-08
+
+- Each wrapper variant is its own line: "Oliva Serie G" and "Oliva Serie G
+  Maduro" no longer share one hide. Lines hidden before this change stay
+  hidden under their old key until restored.
+
+## 4.8.1 — 2026-12-08
+
+- "Decode Secret Prices" renamed to **Decode Cart Pricing**, centred in its
+  button.
+
+## 4.8.0 — 2026-12-08
+
+- Decoding always snapshots, wipes and recreates the cart (no per-line
+  cleanup), with a confirmation warning that coupon codes may need to be
+  re-added afterwards. A recovery snapshot is kept if the recreate cannot be
+  verified.
+
+## 4.7.0 — 2026-12-07
+
+- Simple customer carts are restored from a snapshot in one request instead
+  of deleting probe lines one at a time.
+
+## 4.6.0 — 2026-12-07
+
+- Storefront rate limits (HTTP 429) stop a decode cleanly and report the
+  wait instead of retrying every row.
+- The cart's 600-product cap is respected: larger visible sets decode across
+  runs, and the status reports how many rows remain.
+
+## 4.5.0 — 2026-12-07
+
+- Decoded prices are cached per sale URL for 12 hours and restored on return
+  visits without touching the cart.
+- Bulk cart adds are chunked, with per-chunk fallback.
+
+## 4.4.0 — 2026-12-07
+
+- Simplified cart decoding and added the empty-cart control beside the
+  panel's ON/OFF toggle.

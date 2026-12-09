@@ -78,7 +78,8 @@ product name in the way:
 Right-click a **brand** in the panel's Brand tab to measure or hide the brand.
 
 **Hide This Line** is exact. A line is the storefront's parent product family when
-the catalogue knows the pack, with reviewed corrections for wrapper-split parents.
+the catalogue knows the pack, with reviewed corrections for storefront typos,
+renames and products that have no line.
 Hiding the line of "Montecristo No. 3 (5.5"x44) - 5 Cigars" hides "Montecristo
 Robusto" but leaves "Montecristo Nicaragua by AJ Fernandez Robusto" visible,
 because that product's line is named differently. Wrapper and shade words are
@@ -131,6 +132,19 @@ and exact.
 The clipboard button copies the visible list as name and size. Safari is routed
 through the synchronous selection fallback rather than the async Clipboard API,
 which Safari rejects outside a user gesture.
+
+## Troubleshooting
+
+**The panel does not appear.** Confirm the script is enabled in your userscript
+manager, then hard-refresh the page (Ctrl+Shift+R / Cmd+Shift+R). The panel only
+builds on listing pages (sale pages, `/cigars.html`, `/brands/<name>/`), not on
+product pages. If it still does not appear, open the browser console and look for
+`[CigarPage Filter]` lines, then [file an issue](https://github.com/shmshka/cigarpage-multifilter-userscript/issues)
+with what they say and your browser + manager versions.
+
+**A decode stops with a rate-limit message.** The storefront rate-limits bulk
+cart work per visitor (HTTP 429). The message states how long to wait; the cart
+snapshot taken before decoding is restored first, so nothing is lost.
 
 ## How it works
 
@@ -232,6 +246,20 @@ which Safari rejects outside a user gesture.
     there; the guard is a fact from the brand directory rather than a guess.
   - a hyphen between two words joins one size name. "Double-Robusto" and
     "Double Robusto" are the same vitola and must resolve to the same line.
+  - some houses name their sizes instead of using the standard words —
+    Ashton runs Majesty, Esquire and (on the VSG) Enchantment and Wizard;
+    E.P. Carrillo runs Chaperone, Apogee and Prequel; Padrón's 1964 Anniversary
+    sizes are Diplomatico, Imperial, Monarca and kin. These are recorded per
+    house in `BRAND_VITOLAS` (`src/model/parse.js`), each with its size and
+    source, and matched only under that house: "Majesty" under any other brand
+    stays part of the line name, because there it is ordinary language.
+  - a bare number is not assumed to be a size. Numbers also live inside line
+    names — "La Aurora 107" and "La Aurora 100 Anos" are lines, not vitolas —
+    so when an obvious vitola word stands further right ("La Aurora 107
+    Nicaragua Gran Toro"), that word is the cut and the line keeps its number.
+    Bare three-digit codes are used only when no vitola word appears at all
+    ("Nub Connecticut 460"); explicit numbering ("Montecristo No. 3") keeps its
+    precedence either way.
 
   Sizes the storefront invents ("Celebramos") cannot be derived from two
   observations, so each is recorded in `VITOLA_ALIASES` with the SKU size it was
@@ -309,7 +337,7 @@ without a network or a browser:
 | `price-cache.test.cjs` | sale-URL scoping, expiry, page-price invalidation, quota pruning |
 | `catalogue.test.cjs` | catalogue pagination, normalisation, and cache-shaped input |
 | `line-table.test.cjs` | reviewed parent-to-line corrections and no-line products |
-| `panel.test.cjs` | the hide rule, brand-price inference, measurement quantity, saved-state migration, the Safari clipboard path |
+| `panel.test.cjs` | the hide rule, cart measurement, saved-state migration, the Safari clipboard path |
 | `load.test.cjs` | pager URL construction, the network pagination block, the fill report |
 | `targets.test.cjs` | which live sale page a suite may choose |
 | `vitola.test.cjs` | the size vocabulary, against a committed catalogue snapshot |
@@ -348,19 +376,19 @@ without end.
 
 1. **Introduction** — the floating panel appears in the corner.
 
-   ![Introduction](infographic/out/01-intro.png)
+   ![Introduction](infographic/01-intro.png)
 
 2. **Filtering** — the **Brand** and **General** tabs narrow the list to what you want.
 
-   ![Filtering](infographic/out/02-filtering.png)
+   ![Filtering](infographic/02-filtering.png)
 
 3. **Before & after** — uncheck a brand and the list updates instantly.
 
-   ![Before and after](infographic/out/03-before-after.png)
+   ![Before and after](infographic/03-before-after.png)
 
 4. **Extras** — right-click a brand to focus or hide it, and expand details in place.
 
-   ![Extras](infographic/out/04-extras.png)
+   ![Extras](infographic/04-extras.png)
 
    These screenshots predate the current site.
 
