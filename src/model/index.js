@@ -66,13 +66,13 @@ function createEnrichmentIndex() {
     return isNew;
   }
 
-  // Local-single packs reuse the catalogue code+size under the K1- prefix and
-  // a trailing singles suffix: K1-OLN5052-5-B is the K5-OLN5052 stick sold
-  // loose, K1-TBN6560-BP-5-B is the KB- variant. The meaningful tail (-M,
-  // -C, -BP) stays: it is what separates the Maduro from the Natural variant.
+  // Local packs reuse the catalogue code+size under a different pack prefix:
+  // K1- singles (K1-OLN5052-5-B) and KX- 10-packs (KX-ACL6056) are the K5-/KB-
+  // sticks the catalogue lists. The meaningful tail (-M, -C, -BP) stays: it is
+  // what separates the Maduro from the Natural variant.
   function singlesAliases(sku) {
     const key = normalizeSku(sku);
-    const match = /^K1-(.+)$/i.exec(key);
+    const match = /^K(?:1|X)-(.+)$/i.exec(key);
     if (!match) return [];
     const rest = match[1].replace(/-5-B$/i, '');
     return ['K5-' + rest, 'KB-' + rest].filter(alias => normalizeSku(alias) !== key);

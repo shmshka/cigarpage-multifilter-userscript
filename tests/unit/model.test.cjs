@@ -623,6 +623,7 @@ test('a local single resolves to its catalogue stick', () => {
     'KS-ECW',
     'K5-ECW6060'
   );
+  add('uid-acl', 'Ashton Classic', 'Ashton', 'KS-ACL', 'K5-ACL6056');
 
   // K1- prefix and the trailing -5-B singles suffix, same code+size as K5-.
   const oln = index.resolve({ brand: null, sku: 'K1-OLN5052-5-B', productId: null });
@@ -642,6 +643,12 @@ test('a local single resolves to its catalogue stick', () => {
     index.productNameForSku('K1-ECW6060-M-5-B'),
     'Esteban Carreras Mr. Brownstone Maduro'
   );
+
+  // The KX- 10-pack prefix aliases the same way.
+  const acl = index.resolve({ brand: null, sku: 'KX-ACL6056', productId: null });
+  assert.strictEqual(acl.source, 'variant');
+  assert.strictEqual(acl.brand, 'Ashton');
+  assert.strictEqual(index.productNameForSku('KX-ACL6056'), 'Ashton Classic');
 
   // A single with no catalogue stick stays unresolved, never guessed.
   const missing = index.resolve({ brand: null, sku: 'K1-MGS5050', productId: null });

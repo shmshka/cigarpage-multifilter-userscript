@@ -1,6 +1,6 @@
 {
   "name": "cigarpage-filter",
-  "version": "4.8.4",
+  "version": "4.8.5",
   "private": true,
   "description": "Userscript for cigarpage.com. Development tooling only: the shipped file has no runtime dependencies.",
   "license": "MIT",

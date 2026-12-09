@@ -132,6 +132,103 @@ test('a wrapper before a size stays part of the line', () => {
   assert.strictEqual(m.lineNameFor('Nub Habano 460'), 'Nub Habano');
 });
 
+test('brand-scoped quirky vitolas cut the line at the house size name', () => {
+  const idx = m.createBrandIndex(
+    JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/unit/fixtures/brand-directory.json'), 'utf8'))
+  );
+  const previous = globalThis.brandIndex;
+  globalThis.brandIndex = idx;
+  try {
+    const cases = [
+      // Ashton Classic / VSG
+      ['Ashton Classic Majesty (6"x56) - 10 Cigars', 'Ashton Classic'],
+      ['Ashton Classic Esquire Natural', 'Ashton Classic'],
+      ['Ashton VSG Enchantment', 'Ashton VSG'],
+      ['Ashton VSG Wizard', 'Ashton VSG'],
+      ['Ashton VSG Sorcerer', 'Ashton VSG'],
+      ['Ashton VSG Eclipse Tube', 'Ashton VSG'],
+      ['Ashton VSG Spellbound', 'Ashton VSG'],
+      // E.P. Carrillo named sizes, including one that precedes a standard word
+      ['E.P. Carrillo Allegiance Chaperone (6.2"x58) - 10 Cigars', 'E.P. Carrillo Allegiance'],
+      ['E.P. Carrillo Pledge Apogee Toro Grande', 'E.P. Carrillo Pledge'],
+      ['E.P. Carrillo Pledge Prequel Robusto', 'E.P. Carrillo Pledge'],
+      ['E.P. Carrillo Encore Celestial', 'E.P. Carrillo Encore'],
+      ['E.P. Carrillo Encore El Primero', 'E.P. Carrillo Encore'],
+      ['E.P. Carrillo La Historia El Senador', 'E.P. Carrillo La Historia'],
+      ['E.P. Carrillo La Historia Dona Elena', 'E.P. Carrillo La Historia'],
+      ['E.P. Carrillo La Historia E-III', 'E.P. Carrillo La Historia'],
+      ["E.P. Carrillo La Historia Regalias D'celia", 'E.P. Carrillo La Historia'],
+      // Padron 1964 Anniversary named sizes
+      ['Padron 1964 Anniversary Diplomatico', 'Padron 1964 Anniversary'],
+      ['Padron 1964 Anniversary Imperial', 'Padron 1964 Anniversary'],
+      // Arturo Fuente
+      ['Arturo Fuente Hemingway Work of Art', 'Arturo Fuente Hemingway'],
+      ['Arturo Fuente Hemingway Masterpiece', 'Arturo Fuente Hemingway'],
+      ['Arturo Fuente Spanish Lonsdale', 'Arturo Fuente'],
+      // Macanudo place-name sizes
+      ['Macanudo Cafe Hyde Park', 'Macanudo Cafe'],
+      ['Macanudo Cafe Duke of York', 'Macanudo Cafe'],
+      // Montecristo Espada, Gurkha Ghost, Rocky Patel Edge
+      ['Montecristo Espada Guard', 'Montecristo Espada'],
+      ['Gurkha Ghost Asura', 'Gurkha Ghost'],
+      ['Rocky Patel The Edge Battalion', 'Rocky Patel The Edge'],
+      // Punch, Illusione, AJ Fernandez Last Call, Drew Estate KFC (quoted)
+      ['Punch Clasico Pita', 'Punch Clasico'],
+      ['Illusione Epernay Le Ferme', 'Illusione Epernay'],
+      ['AJ Fernandez Last Call Habano Chiquitas', 'AJ Fernandez Last Call Habano'],
+      [
+        'Drew Estate MUWAT Kentucky Fire Cured "Fat Molly"',
+        'Drew Estate MUWAT Kentucky Fire Cured',
+      ],
+      // Punctuation-variant leading brand ("JC Newman" for "J.C. Newman")
+      ['JC Newman Brick House Mighty Mighty Maduro', 'JC Newman Brick House'],
+    ];
+    for (const [title, expected] of cases) {
+      assert.strictEqual(m.lineNameFor(title), expected, title);
+    }
+  } finally {
+    globalThis.brandIndex = previous;
+  }
+});
+
+test('a quirky vitola word under another house is not a size', () => {
+  const idx = m.createBrandIndex(
+    JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/unit/fixtures/brand-directory.json'), 'utf8'))
+  );
+  const previous = globalThis.brandIndex;
+  globalThis.brandIndex = idx;
+  try {
+    // "Majesty" is an Ashton vitola; under any other house it stays in the line.
+    assert.strictEqual(m.lineNameFor('Some Majesty Robusto'), 'Some Majesty');
+    assert.strictEqual(m.lineNameFor('Rocky Patel Majesty Robusto'), 'Rocky Patel Majesty');
+    // "Superior" is a Padron vitola; under Aganorsa it is part of the line name.
+    assert.strictEqual(
+      m.lineNameFor('Aganorsa Leaf New Cuba Superior Connecticut Robusto'),
+      'Aganorsa Leaf New Cuba Superior Connecticut'
+    );
+    // Standard vitolas still cut first under every house.
+    assert.strictEqual(m.lineNameFor('Ashton Classic Robusto'), 'Ashton Classic');
+  } finally {
+    globalThis.brandIndex = previous;
+  }
+});
+
+test('every brand-scoped vitola entry carries its evidence', () => {
+  const entries = m.BRAND_VITOLA_ENTRIES;
+  assert.ok(entries.length > 50, 'entries: ' + entries.length);
+  const wrappers = new Set(m.WRAPPER_WORDS.map(w => String(w).toLowerCase()));
+  const seen = new Set();
+  for (const entry of entries) {
+    assert.ok(entry.brand, 'brand recorded');
+    assert.match(entry.vitola, /^[a-z0-9 ]+(?:'[a-z]+)?$/, 'vitola recorded: ' + entry.vitola);
+    assert.ok(entry.evidence, entry.vitola + ' records where the fact came from');
+    assert.ok(!wrappers.has(entry.vitola), entry.vitola + ' is not a wrapper word');
+    const key = entry.brand + '|' + entry.vitola;
+    assert.ok(!seen.has(key), 'no duplicate entry: ' + key);
+    seen.add(key);
+  }
+});
+
 test('a stated vitola behaves like a size in the catalogue', () => {
   const rows = loadSnapshot();
   if (!rows) return;
