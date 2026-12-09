@@ -29,3 +29,5 @@ package-lock.json
 eslint.config.mjs
 .prettierrc.json
 DEV.md
+PRODUCT.md
+.impeccable/

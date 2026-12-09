@@ -145,10 +145,15 @@ is restored first, so nothing is lost.
 
    ![Before and after](infographic/03-before-after.png)
 
-4. **Extras** — hide by line, brand or pack; expand blend details in place;
+4. **Real cart prices** — Decode Cart Pricing shows what each cigar actually
+   costs in your cart, then puts your cart back.
+
+   ![Real cart prices](infographic/04-decode.png)
+
+5. **Extras** — hide by line, brand or pack; expand blend details in place;
    restore anything from the Hidden tab.
 
-   ![Extras](infographic/04-extras.png)
+   ![Extras](infographic/05-extras.png)
 
 ## Support
 
