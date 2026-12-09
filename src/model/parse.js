@@ -1068,11 +1068,21 @@ function vitolaIndex(text, options) {
   if (numbered && !insideBrand(numbered.index)) consider(numbered);
 
   // Three-digit vitola codes ("Nub 460", "Flathead 660"). Four-digit years in a
-  // line name ("Vintage 1990") are deliberately not treated as sizes.
+  // line name ("Vintage 1990") are deliberately not treated as sizes. A bare
+  // code is only a fallback: numbers also live inside line names (La Aurora
+  // 107, La Aurora 100 Anos), so an obvious vitola word anywhere to the right
+  // outranks one. Explicit numbering ("No. 3") above stays in the main tier.
+  let bestCode = -1;
+  const considerCode = match => {
+    if (!match) return;
+    const separator = match[0].length - match[0].replace(/^[\s\-/(["']/, '').length;
+    const index = match.index + separator;
+    if (bestCode === -1 || index < bestCode) bestCode = index;
+  };
   const code = /(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower);
-  if (code && !insideBrand(code.index)) consider(code);
+  if (code && !insideBrand(code.index)) considerCode(code);
 
-  return best;
+  return best !== -1 ? best : bestCode;
 }
 
 // The product line a title belongs to: everything before its size qualifier.

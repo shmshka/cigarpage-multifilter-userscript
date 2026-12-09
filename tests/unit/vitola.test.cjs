@@ -229,6 +229,28 @@ test('every brand-scoped vitola entry carries its evidence', () => {
   }
 });
 
+test('a bare number in a line name does not beat a later vitola word', () => {
+  // "107" and "100" are part of the line name, not sizes. When an obvious
+  // vitola stands further right, it is the cut; the bare code is only a
+  // fallback for titles with no vitola word at all.
+  assert.strictEqual(m.lineNameFor('La Aurora 107 Nicaragua Gran Toro'), 'La Aurora 107 Nicaragua');
+  assert.strictEqual(m.lineNameFor('La Aurora 107 USA Gran Toro'), 'La Aurora 107 USA');
+  assert.strictEqual(
+    m.lineNameFor('La Aurora 100 Anos Corojo Robusto'),
+    'La Aurora 100 Anos Corojo'
+  );
+  // No vitola word anywhere: the code still cuts, as before.
+  assert.strictEqual(m.lineNameFor('Nub Connecticut 460'), 'Nub Connecticut');
+  assert.strictEqual(
+    m.lineNameFor('Factory Direct San Andres Oscuro 660'),
+    'Factory Direct San Andres Oscuro'
+  );
+  // Explicit numbering is a vitola designation, not a bare code: it keeps its
+  // precedence over a following shape word.
+  assert.strictEqual(m.lineNameFor('Montecristo White No. 2 Belicoso'), 'Montecristo White');
+  assert.strictEqual(m.lineNameFor('Montecristo No. 3'), 'Montecristo');
+});
+
 test('a stated vitola behaves like a size in the catalogue', () => {
   const rows = loadSnapshot();
   if (!rows) return;
