@@ -596,6 +596,60 @@ test('index joins a pack sku to its parent brand', () => {
   assert.strictEqual(parent.brand, variant.brand);
 });
 
+test('a local single resolves to its catalogue stick', () => {
+  const index = m.createEnrichmentIndex();
+  const add = (productId, name, brand, sku, variantSku) =>
+    index.addHit({
+      productId,
+      sku,
+      name,
+      brand,
+      categories: [],
+      variants: [{ sku: variantSku, optionLabel: name }],
+    });
+  add('uid-oln', 'Oliva Serie V Melanio', 'Oliva', 'KS-OLN', 'K5-OLN5052');
+  add('uid-tbn', 'The Brand', 'The Brand', 'KS-TBN', 'KB-TBN6560-BP');
+  add(
+    'uid-ecw',
+    'Esteban Carreras Mr. Brownstone Maduro',
+    'Esteban Carreras',
+    'KS-ECW-M',
+    'K5-ECW6060-M'
+  );
+  add(
+    'uid-ecw-nat',
+    'Esteban Carreras Mr. Brownstone Natural',
+    'Esteban Carreras',
+    'KS-ECW',
+    'K5-ECW6060'
+  );
+
+  // K1- prefix and the trailing -5-B singles suffix, same code+size as K5-.
+  const oln = index.resolve({ brand: null, sku: 'K1-OLN5052-5-B', productId: null });
+  assert.strictEqual(oln.source, 'variant');
+  assert.strictEqual(oln.brand, 'Oliva');
+  assert.strictEqual(index.productNameForSku('K1-OLN5052-5-B'), 'Oliva Serie V Melanio');
+
+  // The KB- prefix variant of the same alias.
+  const tbn = index.resolve({ brand: null, sku: 'K1-TBN6560-BP-5-B', productId: null });
+  assert.strictEqual(tbn.brand, 'The Brand');
+  assert.strictEqual(index.productNameForSku('K1-TBN6560-BP-5-B'), 'The Brand');
+
+  // The -M tail is meaningful: the Maduro single must not land on Natural.
+  const ecw = index.resolve({ brand: null, sku: 'K1-ECW6060-M-5-B', productId: null });
+  assert.strictEqual(ecw.productId, 'uid-ecw');
+  assert.strictEqual(
+    index.productNameForSku('K1-ECW6060-M-5-B'),
+    'Esteban Carreras Mr. Brownstone Maduro'
+  );
+
+  // A single with no catalogue stick stays unresolved, never guessed.
+  const missing = index.resolve({ brand: null, sku: 'K1-MGS5050', productId: null });
+  assert.strictEqual(missing.source, 'unresolved');
+  assert.strictEqual(missing.brand, null);
+  assert.strictEqual(index.productNameForSku('K1-MGS5050'), '');
+});
+
 test('index prefers the page brand and never guesses an unknown', () => {
   const index = m.createEnrichmentIndex();
   const fromDom = index.resolve({ brand: 'Oliva', sku: 'KS-OLN', productId: '1' });

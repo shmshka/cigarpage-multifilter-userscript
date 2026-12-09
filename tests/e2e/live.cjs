@@ -486,10 +486,54 @@ async function main() {
 
         const brands = await brandLabels(client);
         suite.assert(brands.length > 1, 'brand tab lists real brands', String(brands.length));
+        // A bare local single (name is its own K1- SKU, no brand attribute, no
+        // catalogue stick) has no brand source anywhere, so Unknown is the
+        // honest label for it. What must never happen is a named product
+        // falling back to Unknown.
+        const unknownRows = asJson(
+          await client.evalJS(`(function(){
+          if (Array.prototype.map.call(
+            document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item .cp-value-label'),
+            function(l){ return l.textContent.trim(); }
+          ).indexOf('Unknown') === -1) return JSON.stringify([]);
+          var tab = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="brand"]');
+          if (tab) tab.click();
+          var controls = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-controls button'));
+          var deselect = controls.filter(function(b){ return /Deselect All/.test(b.textContent); })[0];
+          if (deselect) deselect.click();
+          var items = Array.prototype.slice.call(document.querySelectorAll('#cp-filter-panel .cp-tab-content[data-tab-id="brand"] .cp-checkbox-item'));
+          var unknownItem = null;
+          items.forEach(function(item){
+            var label = item.querySelector('.cp-value-label');
+            if (label && label.textContent.trim() === 'Unknown') unknownItem = item;
+          });
+          if (unknownItem) { var box = unknownItem.querySelector('input'); if (box) box.click(); }
+          var rows = Array.prototype.map.call(
+            Array.prototype.filter.call(document.querySelectorAll('#grouped-list tr.deals-card'), function(r){
+              return r.style.display !== 'none' && !r.classList.contains('cp-row-hidden');
+            }),
+            function(r){
+              var nameEl = r.querySelector('.information-data .product-name');
+              return {
+                name: nameEl ? nameEl.textContent.trim() : '',
+                sku: r.getAttribute('data-member-price-sku') || ''
+              };
+            }
+          );
+          var selectAll = controls.filter(function(b){ return /Select All/.test(b.textContent); })[0];
+          if (selectAll) selectAll.click();
+          return JSON.stringify(rows);
+        })()`)
+        );
+        const namedUnknown = unknownRows.filter(row => row.name !== row.sku);
         suite.assert(
-          brands.indexOf('Unknown') === -1,
-          'no product fell back to Unknown on a deal page',
-          brands.slice(0, 8).join(',')
+          namedUnknown.length === 0,
+          'no named product fell back to Unknown on a deal page',
+          'unknown=' +
+            unknownRows.length +
+            ' named=' +
+            namedUnknown.length +
+            (namedUnknown.length ? ' ' + JSON.stringify(namedUnknown.slice(0, 3)) : '')
         );
       }
 

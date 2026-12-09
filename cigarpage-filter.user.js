@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.8.2
+// @version      4.8.3
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -2388,7 +2388,12 @@ function createEnrichmentIndex() {
     if (parentSku) productsBySku.set(parentSku, product);
     for (const variant of product.variants || []) {
       if (!variant.sku) continue;
-      variantsBySku.set(variant.sku, {
+      // Keyed by the normalised SKU, the same form resolve() looks up: a raw
+      // key would miss whenever the catalogue SKU carries a suffix the row
+      // SKU does not (or the other way round).
+      const key = normalizeSku(variant.sku);
+      if (!key) continue;
+      variantsBySku.set(key, {
         productId: product.productId,
         brand: product.brand,
         name: product.name,
@@ -2402,8 +2407,6 @@ function createEnrichmentIndex() {
       });
       // A few catalogue SKUs are shared by two parents. Keep every candidate so
       // the row title can choose the right family instead of load order deciding.
-      const key = normalizeSku(variant.sku);
-      if (!key) continue;
       if (!productNamesBySku.has(key)) productNamesBySku.set(key, []);
       const candidates = productNamesBySku.get(key);
       if (!candidates.some(candidate => candidate.productId === product.productId)) {
@@ -2411,6 +2414,18 @@ function createEnrichmentIndex() {
       }
     }
     return isNew;
+  }
+
+  // Local-single packs reuse the catalogue code+size under the K1- prefix and
+  // a trailing singles suffix: K1-OLN5052-5-B is the K5-OLN5052 stick sold
+  // loose, K1-TBN6560-BP-5-B is the KB- variant. The meaningful tail (-M,
+  // -C, -BP) stays: it is what separates the Maduro from the Natural variant.
+  function singlesAliases(sku) {
+    const key = normalizeSku(sku);
+    const match = /^K1-(.+)$/i.exec(key);
+    if (!match) return [];
+    const rest = match[1].replace(/-5-B$/i, '');
+    return ['K5-' + rest, 'KB-' + rest].filter(alias => normalizeSku(alias) !== key);
   }
 
   // A product row on any layout, resolved to a brand. `by` states what the
@@ -2448,6 +2463,26 @@ function createEnrichmentIndex() {
           productId: product.productId,
           source: 'product',
         };
+      }
+      for (const alias of singlesAliases(rawSku)) {
+        const aliasVariant = variantsBySku.get(alias);
+        if (aliasVariant) {
+          return {
+            brand: aliasVariant.brand,
+            sku: rawSku,
+            productId: aliasVariant.productId,
+            source: 'variant',
+          };
+        }
+        const aliasProduct = productsBySku.get(alias);
+        if (aliasProduct) {
+          return {
+            brand: aliasProduct.brand,
+            sku: rawSku,
+            productId: aliasProduct.productId,
+            source: 'product',
+          };
+        }
       }
       unresolved.add('sku:' + rawSku);
       return { brand: null, sku: rawSku, productId: null, source: 'unresolved' };
@@ -2516,7 +2551,16 @@ function createEnrichmentIndex() {
     const variant = variantsBySku.get(key);
     if (variant && variant.name) return variant.name;
     const product = productsBySku.get(key);
-    return product && product.name ? product.name : '';
+    if (product && product.name) return product.name;
+    for (const alias of singlesAliases(key)) {
+      const aliasCandidates = productNamesBySku.get(alias) || [];
+      if (aliasCandidates.length === 1) return aliasCandidates[0].name || '';
+      const aliasVariant = variantsBySku.get(alias);
+      if (aliasVariant && aliasVariant.name) return aliasVariant.name;
+      const aliasProduct = productsBySku.get(alias);
+      if (aliasProduct && aliasProduct.name) return aliasProduct.name;
+    }
+    return '';
   }
 
   return {
