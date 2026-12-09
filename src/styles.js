@@ -345,6 +345,17 @@ const PANEL_CSS = `
   color: #888;
   border-top: 1px solid #eee;
 }
+#cp-filter-panel button.cp-purged-header {
+  display: block;
+  width: 100%;
+  background: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
 #cp-filter-panel .cp-purged-item .cp-value-label {
   color: #999;
   text-decoration: line-through;

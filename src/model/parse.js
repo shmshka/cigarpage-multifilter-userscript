@@ -8,7 +8,7 @@ const TAB_CONFIG = [
   { id: 'general', label: 'General', type: 'range' },
   { id: 'brand', label: 'Brand', type: 'checkbox' },
   { id: 'pack', label: 'Packaging', type: 'checkbox' },
-  { id: 'purged', label: 'Purged', type: 'managed' },
+  { id: 'purged', label: 'Hidden', type: 'managed' },
 ];
 
 const RANGE_CONFIG = [

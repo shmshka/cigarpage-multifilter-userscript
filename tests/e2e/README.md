@@ -52,7 +52,7 @@ rate-limited). A skip is counted separately and never hides a failure.
 - **live** — deal-list, deal-grid and category pages. Asserts the panel builds,
   brands resolve, range controls and defaults are present, filters hide and
   restore rows, SKU, line and brand hiding persist, category cards purge by
-  catalogue line, panel collapse/font/position state is saved, the Purged tab
+  catalogue line, panel collapse/font/position state is saved, the Hidden tab
   lists what is hidden, a recommendation carousel is not mistaken for a listing,
   and the cart is unchanged afterwards.
 

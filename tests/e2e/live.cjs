@@ -474,7 +474,7 @@ async function main() {
           );
           suite.eq(result.bad, [], result.id + ' filter hides every row outside its range');
         }
-        suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging', 'Purged'], 'four tabs present');
+        suite.sortedEq(ps.tabs, ['General', 'Brand', 'Packaging', 'Hidden'], 'four tabs present');
         suite.assert(ps.footer, 'footer links present');
         suite.assert(
           ps.mode === undefined || ps.mode.length === 0,
@@ -673,7 +673,7 @@ async function main() {
           JSON.stringify(siblings)
         );
 
-        // The Purged tab lists the purge by display name, not by SKU.
+        // The Hidden tab lists the purge by display name, not by SKU.
         const listed = asJson(
           await client.evalJS(`(function(){
         var tab = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="purged"]');
@@ -781,7 +781,7 @@ async function main() {
         const purged = typeof state === 'string' ? JSON.parse(state) : state;
         suite.assert(purged.length === 1, 'brand purge persisted', JSON.stringify(purged));
 
-        // One list, one heading on the Purged tab: no separate "not bundled" group.
+        // One list, one heading on the Hidden tab: no separate "not bundled" group.
         const listed = asJson(
           await client.evalJS(`(function(){
         var tab = document.querySelector('#cp-filter-panel .cp-tab[data-tab-id="purged"]');
@@ -916,7 +916,7 @@ async function main() {
           );
           suite.assert(
             inTab.labels.length === 1,
-            'the hidden line is listed on the Purged tab',
+            'the hidden line is listed on the Hidden tab',
             JSON.stringify(inTab.labels)
           );
           suite.assert(
@@ -926,8 +926,29 @@ async function main() {
           );
           suite.assert(
             inTab.headings.some(h => /Hidden lines/.test(h)),
-            'the Purged tab has a lines section',
+            'the Hidden tab has a lines section',
             inTab.headings.join(',')
+          );
+
+          const collapsed = asJson(
+            await client.evalJS(`(function(){
+          var header = document.querySelector('#cp-filter-panel .cp-tab-content[data-tab-id="purged"] .cp-purged-header');
+          if (!header) return JSON.stringify({found: false});
+          var container = header.nextElementSibling;
+          var before = container ? container.style.display : '';
+          header.click();
+          var mid = container ? container.style.display : '';
+          header.click();
+          return JSON.stringify({found: true, before: before, mid: mid, after: container ? container.style.display : ''});
+        })()`)
+          );
+          suite.assert(
+            collapsed.found &&
+              collapsed.before !== 'none' &&
+              collapsed.mid === 'none' &&
+              collapsed.after !== 'none',
+            'Hidden tab sections collapse and expand',
+            JSON.stringify(collapsed)
           );
 
           await client.evalJS(`(function(){

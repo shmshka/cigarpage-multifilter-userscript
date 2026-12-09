@@ -90,8 +90,8 @@ Bronze" down to "El". When neither the catalogue nor the title identifies a line
 none is offered. Lines hidden before wrapper variants were split stay hidden
 under their old folded key until restored.
 
-Everything hidden is listed on the **Purged** tab, grouped into hidden brands,
-lines and SKUs, each with a Restore button.
+Everything hidden is listed on the **Hidden** tab, grouped into hidden brands,
+lines and SKUs under collapsible headings, each with a Restore button.
 
 ### Cart prices
 

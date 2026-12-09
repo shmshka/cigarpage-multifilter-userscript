@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.8.3
+// @version      4.8.4
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, Brand, and Pack; brands come from the site's own brand data so each product belongs to exactly one brand; right-click a product to hide its exact pack or its product line, right-click a brand to measure and apply its cart discount
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -31,7 +31,7 @@ const TAB_CONFIG = [
   { id: 'general', label: 'General', type: 'range' },
   { id: 'brand', label: 'Brand', type: 'checkbox' },
   { id: 'pack', label: 'Packaging', type: 'checkbox' },
-  { id: 'purged', label: 'Purged', type: 'managed' },
+  { id: 'purged', label: 'Hidden', type: 'managed' },
 ];
 
 const RANGE_CONFIG = [
@@ -5327,6 +5327,17 @@ const PANEL_CSS = `
   color: #888;
   border-top: 1px solid #eee;
 }
+#cp-filter-panel button.cp-purged-header {
+  display: block;
+  width: 100%;
+  background: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
 #cp-filter-panel .cp-purged-item .cp-value-label {
   color: #999;
   text-decoration: line-through;
@@ -6212,7 +6223,7 @@ function refreshSorting() {
 function refreshAfterPurge() {
   saveState();
   exitPreview();
-  // A purge changes both the list it came from and the Purged tab, so both are
+  // A purge changes both the list it came from and the Hidden tab, so both are
   // redrawn rather than guessing which one is on screen.
   renderTab('brand');
   renderTab('purged');
@@ -6266,7 +6277,7 @@ function restoreSku(sku) {
 }
 
 // Hiding a line records the key it compares on and the readable name it lists
-// under, so the Purged tab can show "Montecristo" rather than a normalised key.
+// under, so the Hidden tab can show "Montecristo" rather than a normalised key.
 function purgeLine(lineKey, displayName) {
   if (!lineKey) return false;
   if (!state.purgedLines.includes(lineKey)) state.purgedLines.push(lineKey);
@@ -7159,7 +7170,7 @@ function renderTab(tabId) {
     return;
   }
 
-  // A hidden brand is managed on the Purged tab, so it must not also appear as a
+  // A hidden brand is managed on the Hidden tab, so it must not also appear as a
   // checkbox here where unchecking it would do nothing visible.
   const values = getUniqueValues(tabId).filter(
     v => tabId !== 'brand' || state.purgedBrands.indexOf(v) === -1
@@ -7177,7 +7188,11 @@ function renderTab(tabId) {
   for (const raw of values) body.appendChild(buildCheckboxItem(tabId, raw, unchecked));
 }
 
-// Everything the user has hidden, grouped by the kind of purge.
+// Everything the user has hidden, grouped by the kind of purge. Each group
+// header collapses its list; the choice is session state, so a re-render (a
+// restore, say) keeps the groups as the user left them.
+const collapsedHiddenSections = new Set();
+
 function renderPurgedTab(body) {
   const brands = [...new Set([...state.purgedBrands, ...state.ignoredBrands])].sort((a, b) =>
     a.localeCompare(b)
@@ -7199,18 +7214,33 @@ function renderPurgedTab(body) {
     return;
   }
 
-  const section = (title, build) => {
-    const divider = document.createElement('div');
-    divider.className = 'cp-purged-header';
-    divider.textContent = title;
+  const section = (key, title, build) => {
+    const divider = document.createElement('button');
+    divider.type = 'button';
+    divider.className = 'cp-purged-header cp-hidden-section-header';
+    const container = document.createElement('div');
+    container.className = 'cp-hidden-section';
+    const renderTitle = () => {
+      const collapsed = collapsedHiddenSections.has(key);
+      divider.textContent = (collapsed ? '\u25B8 ' : '\u25BE ') + title;
+      divider.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      container.style.display = collapsed ? 'none' : '';
+    };
+    renderTitle();
+    divider.addEventListener('click', () => {
+      if (collapsedHiddenSections.has(key)) collapsedHiddenSections.delete(key);
+      else collapsedHiddenSections.add(key);
+      renderTitle();
+    });
     body.appendChild(divider);
-    build();
+    body.appendChild(container);
+    build(container);
   };
 
   if (brands.length) {
-    section('Hidden brands (' + brands.length + ')', () => {
+    section('brands', 'Hidden brands (' + brands.length + ')', container => {
       for (const brand of brands) {
-        body.appendChild(
+        container.appendChild(
           buildManagedBrandRow(brand, brand + ' — hidden. Click Restore to show again.')
         );
       }
@@ -7218,14 +7248,14 @@ function renderPurgedTab(body) {
   }
 
   if (lines.length) {
-    section('Hidden lines (' + lines.length + ')', () => {
-      for (const line of lines) body.appendChild(buildManagedLineRow(line));
+    section('lines', 'Hidden lines (' + lines.length + ')', container => {
+      for (const line of lines) container.appendChild(buildManagedLineRow(line));
     });
   }
 
   if (skus.length) {
-    section('Hidden SKUs (' + skus.length + ')', () => {
-      for (const sku of skus) body.appendChild(buildManagedSkuRow(sku));
+    section('skus', 'Hidden SKUs (' + skus.length + ')', container => {
+      for (const sku of skus) container.appendChild(buildManagedSkuRow(sku));
     });
   }
 }
@@ -7618,7 +7648,7 @@ function switchTab(tabId) {
   }
   const controls = panel.querySelector('.cp-controls');
   if (controls) controls.style.display = tabConfig.type === 'checkbox' ? '' : 'none';
-  // The Purged tab lists live state, so it is rebuilt on entry rather than
+  // The Hidden tab lists live state, so it is rebuilt on entry rather than
   // showing whatever it held when the panel was last redrawn.
   if (tabConfig.type === 'managed') renderTab(tabId);
   updateAllCheckboxCounts();
@@ -7719,6 +7749,10 @@ function compareDocumentOrder(left, right) {
 function visibleListLines() {
   const rows = [];
   for (const [, entry] of rowData) {
+    // The filter decision is the source of truth, in step with what the page
+    // shows: a row hidden by a General range, an unchecked tab value or a
+    // purge is not copied even if its DOM state has not caught up yet.
+    if (!rowPassesFilters(entry, null)) continue;
     const target = entry.hideTarget || entry.row;
     if (target && (target.classList.contains(HIDDEN_CLASS) || target.style.display === 'none'))
       continue;
@@ -8031,7 +8065,7 @@ function onPanelContextMenu(e) {
 
   const item = e.target.closest('.cp-checkbox-item');
   if (item) {
-    // A brand row only exists in the Brand tab; the Purged tab's managed rows
+    // A brand row only exists in the Brand tab; the Hidden tab's managed rows
     // carry their own Restore buttons and no menu.
     if (state.activeTab !== 'brand') return;
     if (!item.querySelector('input[type="checkbox"]')) {

@@ -1416,6 +1416,71 @@ test('copy order follows the visible DOM, not rowData insertion order', async ()
   assert.deepStrictEqual(lines, ['SKU-FIRST', 'Second']);
 });
 
+test('the managed tab is labelled Hidden', async () => {
+  const api = await loadSources({ expose: ['TAB_CONFIG'] });
+  assert.deepStrictEqual(
+    api.TAB_CONFIG.map(tab => tab.label),
+    ['General', 'Brand', 'Packaging', 'Hidden']
+  );
+});
+
+test('copy lists only rows that pass every filter', async () => {
+  const node = order => ({
+    _order: order,
+    style: {},
+    classList: { contains: () => false },
+    compareDocumentPosition(other) {
+      return this._order < other._order ? 4 : 2;
+    },
+  });
+  const api = await loadSources({ expose: ['visibleListLines'] });
+  api.setBrandIndex(passthroughBrandIndex());
+  applyState(api, {
+    purgedSkus: ['SKU-HIDDEN'],
+    priceRange: { min: 100, max: null },
+  });
+  api.setRowData(
+    new Map([
+      [
+        {},
+        {
+          data: { name: 'Visible', sku: 'SKU-VIS', price: 150, sizeLength: null, sizeGauge: null },
+          hideTarget: node(0),
+        },
+      ],
+      [
+        {},
+        {
+          data: {
+            name: 'Too Cheap',
+            sku: 'SKU-CHEAP',
+            price: 10,
+            sizeLength: null,
+            sizeGauge: null,
+          },
+          hideTarget: node(1),
+        },
+      ],
+      [
+        {},
+        {
+          data: {
+            name: 'Purged One',
+            sku: 'SKU-HIDDEN',
+            price: 150,
+            sizeLength: null,
+            sizeGauge: null,
+          },
+          hideTarget: node(2),
+        },
+      ],
+    ])
+  );
+
+  const lines = api.visibleListLines().map(line => line.split('\t')[0]);
+  assert.deepStrictEqual(lines, ['Visible']);
+});
+
 test('details are unavailable on a category page and available where they can load', async () => {
   const api = await loadSources({ expose: ['detailsAvailability'] });
   api.setBrandIndex(passthroughBrandIndex());
