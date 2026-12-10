@@ -155,7 +155,7 @@ is restored first, so nothing is lost.
 
    ![Extras](infographic/05-extras.png)
 
-6. **Install** — three steps, with a QR code for the raw script.
+6. **Install** — three steps, with a QR code for the install guide.
 
    ![Install](infographic/06-install.png)
 
