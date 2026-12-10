@@ -155,6 +155,10 @@ is restored first, so nothing is lost.
 
    ![Extras](infographic/05-extras.png)
 
+6. **Install** — three steps, with a QR code for the raw script.
+
+   ![Install](infographic/06-install.png)
+
 ## Support
 
 Found a bug or have an idea? [Open an issue](https://github.com/shmshka/cigarpage-multifilter-userscript/issues).
