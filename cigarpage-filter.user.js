@@ -2749,6 +2749,20 @@ function memberPriceFor(prices, sku) {
   return null;
 }
 
+// The theme's inline settings carry the account's customer group as escaped
+// JSON inside a script string. Page Plus membership is exactly one group
+// name (the theme compares against it verbatim), so extraction is a string
+// search over script texts with the escapes normalised away. Returns null
+// when no script carries the key, which callers treat as "unknown".
+function parseCustomerGroupName(scriptTexts) {
+  for (const text of scriptTexts || []) {
+    if (!text || !String(text).includes('customerGroupName')) continue;
+    const match = /"customerGroupName"\s*:\s*"([^"]*)"/.exec(String(text).replace(/\\"/g, '"'));
+    if (match) return match[1];
+  }
+  return null;
+}
+
 function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
@@ -7569,15 +7583,13 @@ function detectPagePlusMember() {
 
 function customerGroupName() {
   try {
+    const texts = [];
     const scripts = document.scripts || [];
-    for (const script of scripts) {
-      const text = script.textContent || '';
-      if (!text.includes('customerGroupName')) continue;
-      const match = /"customerGroupName"\s*:\s*"([^"]*)"/.exec(text.replace(/\\"/g, '"'));
-      if (match) return match[1];
-    }
-  } catch (_) {}
-  return null;
+    for (const script of scripts) texts.push(script.textContent || '');
+    return parseCustomerGroupName(texts);
+  } catch (_) {
+    return null;
+  }
 }
 
 // Decoded prices belong to the sale URL that produced them. The same SKU can

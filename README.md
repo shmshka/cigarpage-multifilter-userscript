@@ -75,12 +75,22 @@ bulk discounts). Decode Cart Pricing shows the real price:
 
 1. It adds every visible, in-stock pack to your cart, one each.
 2. It reads the true price of each one.
-3. It puts your cart back exactly as it was — your own items, quantities and
-   prices restored. Nothing is ordered, ever.
+3. It puts back every item and quantity — nothing is ordered, ever.
 
-Cigars whose cart price differs from the page price keep the page price struck
-through, with the real price beside it in purple. Cigars that cost the same
-either way are left untouched.
+Prices always render as a stack, in this order:
+
+- **Cart: $###.##** (purple) — only after that cigar has been measured,
+  either by decoding or from the 12-hour cache below. Page Plus members
+  see the red CP+ badge on this line as well.
+- **Member: $###.##** (dark red, CP+ badge) — the Page Plus member price
+  from CigarPage's member-price feed. Shown on every row the feed covers;
+  struck through when your account is not a Page Plus membership, because
+  that price is not available to you.
+- **Special: $###.##** or **Listed: $###.##** (the page's own blue) — the
+  price the listing shows. Once the cart price has been measured this line
+  is struck through and unbolded, because the cart number supersedes it;
+  until then it renders exactly as the site shows it.
+- **MSRP** — unchanged, exactly as the site shows it.
 
 Two things to know:
 
@@ -117,6 +127,10 @@ The two small buttons in the panel header:
   (Drew Estate), while lines that are brands in their own right — Undercrown,
   Liga Privada, Java — keep their own entries.
 - Settings, hidden items and saved ranges live only in your browser.
+- A range filter whose data the listing does not really carry — Gauge and
+  Length on sampler listings, for example — is greyed out as "Not available
+  for this listing" instead of offering a range computed from a handful of
+  misparsed titles.
 
 ## Troubleshooting
 
