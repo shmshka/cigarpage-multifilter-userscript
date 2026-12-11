@@ -94,9 +94,9 @@ whichever of the two is lower renders on top (ties go to member):
 - **MSRP** — unchanged, exactly as the site shows it.
 
 On the cart and checkout pages, non-members also see an estimate of what
-Page Plus membership would save on the cart as it stands. When that saving
-passes $100 — a year of membership — the banner says so and links to the
-membership page.
+Page Plus membership would save on the cart as it stands, with a disclaimer
+that the estimate may be wrong. When that saving passes $100 — a year of
+membership — the banner is emphasized and links to the membership page.
 
 Two things to know:
 
