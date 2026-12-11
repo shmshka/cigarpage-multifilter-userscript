@@ -2791,6 +2791,36 @@ function pickSrcsetUrl(srcset, targetWidth) {
   return bestCover || largest;
 }
 
+// Member savings for a set of cart lines against the feed. Only lines the
+// feed makes cheaper count: an unknown SKU contributes nothing, and a line
+// whose member price is not below what the cart charges can hardly be sold
+// as a saving, so it stays out of both totals rather than netting against
+// the others. Totals cover the counted lines only.
+function computeMemberSavings(lines, prices) {
+  let savings = 0;
+  let listedTotal = 0;
+  let memberTotal = 0;
+  let matched = 0;
+  for (const line of lines || []) {
+    if (!line) continue;
+    const qty = Number(line.qty);
+    const unitPrice = Number(line.unitPrice);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice)) continue;
+    const memberPrice = memberPriceFor(prices, line.sku);
+    if (memberPrice == null || memberPrice >= unitPrice) continue;
+    savings += roundMoney(unitPrice - memberPrice) * qty;
+    listedTotal += unitPrice * qty;
+    memberTotal += memberPrice * qty;
+    matched++;
+  }
+  return {
+    savings: roundMoney(savings),
+    listedTotal: roundMoney(listedTotal),
+    memberTotal: roundMoney(memberTotal),
+    matched,
+  };
+}
+
 function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
@@ -6421,6 +6451,25 @@ const PANEL_CSS = `
   display: block;
   white-space: nowrap;
 }
+.cp-savings-banner {
+  margin: 16px auto;
+  max-width: 900px;
+  padding: 12px 16px;
+  background: #fdf6e3;
+  border: 1px solid #c9a227;
+  color: #17130c;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.cp-savings-banner.cp-savings-emphasis {
+  background: #fbeae8;
+  border: 2px solid #8c1d16;
+  font-size: 17px;
+}
+.cp-savings-banner a {
+  color: #8c1d16;
+  font-weight: 800;
+}
 `;
 
 function injectStyles() {
@@ -7653,6 +7702,116 @@ function customerGroupName() {
   } catch (_) {
     return null;
   }
+}
+
+// --- member savings on cart and checkout ------------------------------------
+//
+// On the cart and checkout pages a non-member sees what Page Plus membership
+// would save on the contents as they stand: the member feed price against
+// the cart's own unit price, per line. Nothing here touches the cart — the
+// read is the storefront cart API the decode already uses read-only.
+
+const PAGE_PLUS_MEMBERSHIP_URL = 'https://www.cigarpage.com/page-plus-membership.html';
+const MEMBER_SAVINGS_THRESHOLD = 100;
+
+function isCartOrCheckoutPage() {
+  const path = location.pathname || '';
+  return path === '/cart.php' || path.indexOf('/checkout') === 0;
+}
+
+function membershipPageUrl() {
+  try {
+    const anchor = document.querySelector('a[href*="page-plus-membership"]');
+    if (anchor && anchor.href) return anchor.href;
+  } catch (_) {}
+  return PAGE_PLUS_MEMBERSHIP_URL;
+}
+
+let savingsBannerEl = null;
+let savingsRefreshInFlight = false;
+let savingsTimer = null;
+
+function startMemberSavingsBanner() {
+  if (detectPagePlusMember()) return;
+  ensureMemberPrices().then(() => refreshMemberSavings());
+  refreshMemberSavings();
+  try {
+    const observer = new MutationObserver(() => {
+      if (savingsTimer !== null) return;
+      savingsTimer = setTimeout(() => {
+        savingsTimer = null;
+        refreshMemberSavings();
+      }, 700);
+    });
+    observer.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  } catch (_) {}
+}
+
+async function refreshMemberSavings() {
+  if (savingsRefreshInFlight) return;
+  savingsRefreshInFlight = true;
+  try {
+    if (detectPagePlusMember()) {
+      hideMemberSavingsBanner();
+      return;
+    }
+    const cart = await readCart().catch(() => null);
+    const lines = cartLines(cart).map(line => ({
+      sku: line.sku,
+      qty: line.quantity,
+      unitPrice: Number(line.salePrice),
+    }));
+    renderMemberSavings(computeMemberSavings(lines, memberPrices));
+  } catch (_) {
+    hideMemberSavingsBanner();
+  } finally {
+    savingsRefreshInFlight = false;
+  }
+}
+
+function ensureMemberSavingsBanner() {
+  if (savingsBannerEl && savingsBannerEl.isConnected) return savingsBannerEl;
+  savingsBannerEl = document.createElement('div');
+  savingsBannerEl.id = 'cp-member-savings';
+  return savingsBannerEl;
+}
+
+function hideMemberSavingsBanner() {
+  if (savingsBannerEl && savingsBannerEl.parentNode) savingsBannerEl.remove();
+}
+
+function renderMemberSavings(summary) {
+  if (!summary || !(summary.savings > 0)) {
+    hideMemberSavingsBanner();
+    return;
+  }
+  const banner = ensureMemberSavingsBanner();
+  const emphasized = summary.savings > MEMBER_SAVINGS_THRESHOLD;
+  banner.className = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
+  const money = value => '$' + value.toFixed(2);
+  banner.innerHTML = emphasized
+    ? '<strong>Save ' +
+      money(summary.savings) +
+      ' with Page Plus membership.</strong> Member prices bring this cart from ' +
+      money(summary.listedTotal) +
+      ' to ' +
+      money(summary.memberTotal) +
+      ' — more than the $100 yearly membership. ' +
+      '<a href="' +
+      escapeHtml(membershipPageUrl()) +
+      '">Join Page Plus</a>'
+    : 'Page Plus members would pay <strong>' +
+      money(summary.savings) +
+      ' less</strong> for this cart (member total ' +
+      money(summary.memberTotal) +
+      ' instead of ' +
+      money(summary.listedTotal) +
+      ').';
+  const main = document.querySelector('main') || document.body;
+  if (main && banner.parentNode !== main) main.insertBefore(banner, main.firstChild);
 }
 
 // Decoded prices belong to the sale URL that produced them. The same SKU can
@@ -9734,6 +9893,13 @@ async function init() {
   if (sessionStarted) return;
   sessionStarted = true;
   injectStyles();
+
+  // Cart and checkout carry no listing to filter; instead they get the
+  // member-savings estimate for non-members.
+  if (isCartOrCheckoutPage()) {
+    startMemberSavingsBanner();
+    return;
+  }
 
   adapter = detectPage();
   if (!adapter) {
