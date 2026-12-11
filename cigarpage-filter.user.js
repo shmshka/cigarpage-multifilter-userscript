@@ -6496,6 +6496,12 @@ const PANEL_CSS = `
   color: #8c1d16;
   font-weight: 800;
 }
+.cp-savings-disclaimer {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.82em;
+  opacity: 0.85;
+}
 `;
 
 function injectStyles() {
@@ -7815,24 +7821,23 @@ function renderMemberSavings(summary) {
   const emphasized = summary.savings > MEMBER_SAVINGS_THRESHOLD;
   const bannerClass = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
   const money = value => '$' + value.toFixed(2);
+  const disclaimer =
+    '<span class="cp-savings-disclaimer">DISCLAIMER: This estimate MAY BE WRONG. ' +
+    'We assume NO RESPONSIBILITY if the estimated PagePlus savings are wrong.</span>';
   const html = emphasized
-    ? '<strong>Save ' +
+    ? '<strong>Estimated ' +
       money(summary.savings) +
-      ' with Page Plus membership.</strong> Member prices bring this cart from ' +
-      money(summary.listedTotal) +
-      ' to ' +
-      money(summary.memberTotal) +
-      ' — more than the $100 yearly membership. ' +
+      ' saved on this purchase ALONE as a PagePlus member.</strong> Membership is $100. ' +
+      'You do the math on whether its worth it. ' +
       '<a href="' +
       escapeHtml(membershipPageUrl()) +
-      '">Join Page Plus</a>'
-    : 'Page Plus members would pay <strong>' +
+      '">Join Page Plus</a> ' +
+      disclaimer
+    : 'Estimated <strong>' +
       money(summary.savings) +
-      ' less</strong> for this cart (member total ' +
-      money(summary.memberTotal) +
-      ' instead of ' +
-      money(summary.listedTotal) +
-      ').';
+      '</strong> saved on this purchase ALONE as a PagePlus member. Membership is $100. ' +
+      'You do the math on whether its worth it. ' +
+      disclaimer;
   // The mutation observer watches this banner's own parent: rewriting
   // identical HTML would retrigger it forever, re-reading the cart API on
   // every cycle. Only touch the DOM when the rendered output changes.
