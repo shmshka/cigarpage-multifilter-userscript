@@ -13,6 +13,20 @@ in the script header. Earlier history is in the git log.
   measured). MSRP stays exactly as the storefront shows it. Member prices
   come from Brandshopper's public member-price feed; the CP+ badge marks
   member pricing, and the cart line carries it too for Page Plus accounts.
+- On cart and checkout pages, non-members now see an estimate of what Page
+  Plus membership would save on the cart as it stands, emphasized with a
+  membership link once the saving passes $100.
+- Range filters whose data a listing does not really carry (Gauge and Length
+  on sampler listings) are greyed out as unavailable instead of offering a
+  range computed from a handful of misparsed titles; implausible parsed
+  sizes no longer set range bounds.
+- Appended rows get working image enlargements again (the theme's enlarge
+  binder now re-runs after each fill), and failed thumbnail loads retry once
+  with a size-appropriate candidate.
+- The site's own scroll loader is now switched off before the fill starts on
+  deal pages, so scrolling during the fill no longer races duplicate rows
+  into the listing; heavy re-sorting/filtering is deferred until the fill
+  settles.
 
 ## 4.8.7 — 2026-12-09
 

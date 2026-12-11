@@ -92,6 +92,11 @@ Prices always render as a stack, in this order:
   until then it renders exactly as the site shows it.
 - **MSRP** — unchanged, exactly as the site shows it.
 
+On the cart and checkout pages, non-members also see an estimate of what
+Page Plus membership would save on the cart as it stands. When that saving
+passes $100 — a year of membership — the banner says so and links to the
+membership page.
+
 Two things to know:
 
 - Decoding rebuilds your cart from a snapshot, so **a coupon code you've
@@ -131,6 +136,10 @@ The two small buttons in the panel header:
   Length on sampler listings, for example — is greyed out as "Not available
   for this listing" instead of offering a range computed from a handful of
   misparsed titles.
+- Right-click hide/focus menus need a mouse or right-click. Long-press works
+  on Android Chrome; iOS Safari may not deliver it, in which case use the
+  panel's tabs and Hidden tab instead. The panel targets desktop widths but
+  fits narrow screens.
 
 ## Troubleshooting
 

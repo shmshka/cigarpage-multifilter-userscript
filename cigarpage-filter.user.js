@@ -5953,6 +5953,7 @@ const PANEL_CSS = `
   bottom: 20px;
   right: 20px;
   width: 284px;
+  max-width: calc(100vw - 16px);
   max-height: 70vh;
   background: #fff;
   border: 1px solid #ccc;
