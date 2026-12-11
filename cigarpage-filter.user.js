@@ -4232,6 +4232,7 @@ function isBlockedPaginationRequest(url, method, init) {
 
 let sitePaginationBlocked = false;
 let networkBlockInstalled = false;
+let networkBlockOriginals = null;
 
 function installNetworkBlock() {
   if (networkBlockInstalled) return;
@@ -4239,6 +4240,7 @@ function installNetworkBlock() {
 
   if (typeof window.fetch === 'function') {
     const originalFetch = window.fetch;
+    networkBlockOriginals = Object.assign(networkBlockOriginals || {}, { fetch: originalFetch });
     window.fetch = function (input, init) {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       const method = (init && init.method) || (input && input.method) || 'GET';
@@ -4253,6 +4255,7 @@ function installNetworkBlock() {
 
   if (window.XMLHttpRequest) {
     const originalOpen = window.XMLHttpRequest.prototype.open;
+    networkBlockOriginals = Object.assign(networkBlockOriginals || {}, { xhrOpen: originalOpen });
     window.XMLHttpRequest.prototype.open = function (method, url) {
       if (isBlockedPaginationRequest(String(url), String(method))) {
         // Point at a URL that cannot answer, and record the block. Every other
@@ -4273,6 +4276,26 @@ function disableSiteInfiniteScroll() {
   installNetworkBlock();
   installScrollBlockers(document);
   guardAgainstRerender();
+}
+
+// Undo the block when a fill that armed it early goes on to fail: the site's
+// own loader is the only remaining way to reach the rest of the listing, and
+// leaving the block armed would strand the page at whatever rendered. The
+// scroll-listener wrapper cannot be unwrapped (registrations it dropped stay
+// dropped), but the sentinel style and the network refusal — the two parts
+// that actually stop the loader — are restored.
+function reenableSiteInfiniteScroll() {
+  sitePaginationBlocked = false;
+  const style = document.getElementById('cigarpage-filter-no-scroll-load');
+  if (style) style.remove();
+  if (networkBlockOriginals) {
+    if (networkBlockOriginals.fetch) window.fetch = networkBlockOriginals.fetch;
+    if (networkBlockOriginals.xhrOpen && window.XMLHttpRequest) {
+      window.XMLHttpRequest.prototype.open = networkBlockOriginals.xhrOpen;
+    }
+    networkBlockOriginals = null;
+  }
+  networkBlockInstalled = false;
 }
 
 // Detach the scroll listener the page registers.
@@ -9307,6 +9330,14 @@ function onNewRows() {
     bootstrapPanel();
     return;
   }
+  // While a fill is appending batches, re-sorting and re-filtering the whole
+  // list per batch churns hundreds of nodes under the user's scroll position.
+  // Scan-and-count only, here; the fill's own completion pass (autoLoadAll)
+  // applies sorting, tabs, filters and prices once, when the walk settles.
+  if (listingLoad) {
+    updateBadgeText();
+    return;
+  }
   refreshSorting();
   renderAllTabs();
   applyFilters();
@@ -9356,6 +9387,17 @@ function bootstrapPanel() {
 async function autoLoadAll() {
   if (!adapter) return null;
 
+  // Arm the site-paging block before the walk on deal pages. The storefront's
+  // own scroll loader fetches the same pages the walk is fetching; left armed
+  // while the user scrolls, it appends its own copies mid-fill and the scan
+  // then removes one set — visible as rows flickering out and back in. The
+  // panel's fetches carry the exemption header, so they are unaffected.
+  // Category pages arm later, after enrichment, because the catalog index
+  // rides the same paginated endpoint (see startSession). A failed walk
+  // disarms again so the site loader remains as the fallback.
+  const armEarly = adapter.layout !== 'category';
+  if (armEarly) disableSiteInfiniteScroll();
+
   let summary;
   try {
     // No page cap is passed: the walk is bounded by the deals feed's product
@@ -9363,6 +9405,7 @@ async function autoLoadAll() {
     // a large sale. A 508-product page is 43 pages.
     summary = await loadWholeListing({});
   } catch (err) {
+    if (armEarly) reenableSiteInfiniteScroll();
     console.log('[CigarPage Filter] listing load failed:', err && err.message ? err.message : err);
     return null;
   }
