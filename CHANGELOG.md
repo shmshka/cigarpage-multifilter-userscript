@@ -4,6 +4,16 @@ All notable changes to CigarPage Multi-Filter. Versions follow semantic
 versioning; userscript managers pick up new releases through the `@updateURL`
 in the script header. Earlier history is in the git log.
 
+## 4.9.0 — 2026-12-11
+
+- Prices now render as an always-on stack on every row: the measured cart
+  price first (purple, only once decoded), then the Page Plus member price
+  (dark red, struck through for non-members), then the listed price
+  ("Special" or "Listed", struck and unbolded once the cart has been
+  measured). MSRP stays exactly as the storefront shows it. Member prices
+  come from Brandshopper's public member-price feed; the CP+ badge marks
+  member pricing, and the cart line carries it too for Page Plus accounts.
+
 ## 4.8.7 — 2026-12-09
 
 - Documentation and release polish: corrected the script description, added

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.8.7
+// @version      4.9.0
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -2672,6 +2672,103 @@ function cartProbeIsTrustworthy(before, after) {
     return Array.isArray(items) ? items.length : 0;
   };
   return count(after) > count(before);
+}
+
+// --- member (Page Plus) prices ----------------------------------------------
+//
+// Brandshopper serves the CP+ member prices as public JSON
+// (GET /pub/member-prices/{id} on deals.brandshopper.com): a flat list of
+// {sku, member_price}. It needs no credentials — the storefront simply never
+// shows a non-member the values. Every SKU appears twice, once plain and once
+// with a leading underscore, at the same price; normalising collapses them.
+
+function parseMemberPriceFeed(body) {
+  const prices = new Map();
+  const rows = body && Array.isArray(body.data) ? body.data : [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const sku = normalizeSku(row.sku);
+    const price = Number(row.member_price);
+    if (!sku || !Number.isFinite(price) || price < 0) continue;
+    if (!prices.has(sku)) prices.set(sku, price);
+  }
+  return prices;
+}
+
+// Singles rows carry K1-/KX- pack SKUs for catalogue K5-/KB- sticks (the same
+// aliases singlesAliases resolves for branding); the feed keys on the
+// catalogue form, so the lookup has to follow the alias too.
+function memberSkuCandidates(sku) {
+  const key = normalizeSku(sku);
+  if (!key) return [];
+  const candidates = [key];
+  const match = /^K(?:1|X)-(.+)$/i.exec(key);
+  if (match) {
+    const rest = match[1].replace(/-5-B$/i, '');
+    candidates.push('K5-' + rest, 'KB-' + rest);
+  }
+  return candidates.filter((candidate, index) => candidates.indexOf(candidate) === index);
+}
+
+function memberPriceFor(prices, sku) {
+  if (!prices || typeof prices.get !== 'function') return null;
+  for (const candidate of memberSkuCandidates(sku)) {
+    const price = prices.get(candidate);
+    if (Number.isFinite(price)) return price;
+  }
+  return null;
+}
+
+function formatStackMoney(value) {
+  return '$' + roundMoney(value).toFixed(2);
+}
+
+// The price lines the panel always renders, in order. MSRP is not built here:
+// it lives in its own node beside the price and stays exactly as the site
+// shows it. A line exists only when its price is known — a cart price only
+// once measured, a member price only when the feed carries the SKU — except
+// the listed price, which is the page's own number and is always known when
+// the row parsed one. Measuring the cart strikes and unbolds the listed line,
+// because the cart number supersedes it; a non-member sees the member line
+// struck, because it is a price their account cannot use.
+function buildPriceStack(input) {
+  const options = input || {};
+  const lines = [];
+  const cartPrice = Number(options.cartPrice);
+  const hasCart = Number.isFinite(cartPrice) && options.cartPrice != null;
+  if (hasCart) {
+    lines.push({
+      kind: 'cart',
+      label: 'Cart',
+      amount: formatStackMoney(cartPrice) + (options.cartQty > 1 ? ' ea' : ''),
+      badge: !!options.isMember,
+      strike: false,
+      bold: true,
+    });
+  }
+  const memberPrice = Number(options.memberPrice);
+  if (Number.isFinite(memberPrice) && options.memberPrice != null) {
+    lines.push({
+      kind: 'member',
+      label: 'Member',
+      amount: formatStackMoney(memberPrice),
+      badge: true,
+      strike: !options.isMember,
+      bold: true,
+    });
+  }
+  const listedPrice = Number(options.listedPrice);
+  if (Number.isFinite(listedPrice) && options.listedPrice != null) {
+    lines.push({
+      kind: 'listed',
+      label: options.listedIsSpecial ? 'Special' : 'Listed',
+      amount: formatStackMoney(listedPrice),
+      badge: false,
+      strike: hasCart,
+      bold: !hasCart,
+    });
+  }
+  return lines;
 }
 
   // ---- src/model/price-cache.js ----
@@ -6088,6 +6185,19 @@ const PANEL_CSS = `
 .cp-price-patched {
   color: #6A1B9A;
 }
+.cp-plus-badge {
+  display: inline-block;
+  background: #8c1d16;
+  color: #fff;
+  font-size: 0.72em;
+  font-weight: 800;
+  line-height: 1.4;
+  padding: 1px 5px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: 2px;
+  letter-spacing: 0.02em;
+}
 `;
 
 function injectStyles() {
@@ -6158,6 +6268,15 @@ let detailsExpanded = false;
 // Status updates share one sequence number.
 let probeClock = 0;
 let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
+// Page Plus member prices from the public Brandshopper feed, loaded once and
+// shared by every row. Null until the fetch settles; a failed fetch settles
+// as an empty map so rows render without a member line instead of not at all.
+let memberPricesPromise = null;
+let memberPrices = null;
+// True once the account is known to be a Page Plus member. A false from the
+// theme config is definitive and cached; the DOM fallback only ever caches
+// true, because the theme applies member labels asynchronously.
+let pagePlusMember = null;
 let decodeInProgress = false;
 // Set while the background listing fetch is running. A cart measurement waits for
 // it, because the storefront's own cart handlers run during that window and can
@@ -6386,8 +6505,8 @@ function scanRows() {
       // detached element; the new row has its own price markup.
       nextEntry.elPrice = null;
       nextEntry.originalHtml = null;
-      nextEntry.labelNode = null;
-      nextEntry.originalLabel = '';
+      nextEntry.listedIsSpecial = null;
+      nextEntry.originalPriceStyle = null;
       rowData.set(row, nextEntry);
       replaceSortedRow(carriedUnit, sortedRowUnit(nextEntry, row));
       trackedByKey.set(key, row);
@@ -7217,23 +7336,78 @@ function setProbeStatus(probe, status, message) {
   renderPriceStatus();
 }
 
-// Overlay measured cart prices onto the page.
-//
-// A measured price is always shown: there is no page/cart switch any more, so any
-// row with a real measurement keeps it and everything else keeps the storefront's
-// own price. The original HTML is remembered so the patch can be re-applied
-// without stacking struck-through copies.
+// Render the always-on price stack into a row's price node: cart price
+// (only once measured), member price (when the feed carries the SKU), then
+// the listed page price. MSRP lives in a sibling node and is never touched.
+// The node's original HTML is remembered so a reset restores the storefront
+// markup exactly, and so re-rendering never stacks on a previous patch.
 function applyDecodedPrice(entry) {
-  const result = measuredPriceFor(entry);
-  if (!result) {
-    restoreRowPrice(entry);
-    return;
-  }
-  showMeasuredPrice(entry, result);
+  renderPriceStack(entry);
 }
 
 function applyDecodedPrices() {
+  ensureMemberPrices();
   for (const [, entry] of rowData) applyDecodedPrice(entry);
+}
+
+// The member-price feed is fetched once per page, lazily, on the first price
+// render. Settling re-renders every row so member lines appear without
+// waiting for the next decode or scroll. Failure is silent and final for the
+// page: rows simply render without a member line.
+function ensureMemberPrices() {
+  if (memberPricesPromise) return memberPricesPromise;
+  memberPricesPromise = loadMemberPrices()
+    .then(prices => {
+      memberPrices = prices;
+      applyDecodedPrices();
+    })
+    .catch(() => {
+      memberPrices = new Map();
+    });
+  return memberPricesPromise;
+}
+
+async function loadMemberPrices() {
+  const response = await fetch(DEALS_BASE + '/pub/member-prices/' + DEALS_ID, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) throw new Error('member price feed failed: HTTP ' + response.status);
+  return parseMemberPriceFeed(await response.json());
+}
+
+// The theme gates member pricing on customerGroupName === 'Cigar Page Plus'
+// in its inline settings. Reading the same signal keeps the badge and the
+// strike-through in agreement with what the storefront itself would show.
+function detectPagePlusMember() {
+  if (pagePlusMember === true) return true;
+  const group = customerGroupName();
+  if (group != null) {
+    pagePlusMember = group === 'Cigar Page Plus';
+    return pagePlusMember;
+  }
+  try {
+    const labels = document.querySelectorAll('.member-price-label');
+    for (const label of labels) {
+      if (!label.hasAttribute('hidden') && nodeHasBox(label)) {
+        pagePlusMember = true;
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
+function customerGroupName() {
+  try {
+    const scripts = document.scripts || [];
+    for (const script of scripts) {
+      const text = script.textContent || '';
+      if (!text.includes('customerGroupName')) continue;
+      const match = /"customerGroupName"\s*:\s*"([^"]*)"/.exec(text.replace(/\\"/g, '"'));
+      if (match) return match[1];
+    }
+  } catch (_) {}
+  return null;
 }
 
 // Decoded prices belong to the sale URL that produced them. The same SKU can
@@ -7346,7 +7520,6 @@ function entryContainsNode(entry, node) {
 // desktop copy.
 function resetPriceNode(entry) {
   const node = entry.elPrice;
-  restorePriceLabel(entry);
   if (node && entry.originalHtml) {
     node.innerHTML = entry.originalHtml;
     node.title = '';
@@ -7354,6 +7527,8 @@ function resetPriceNode(entry) {
   }
   entry.elPrice = null;
   entry.originalHtml = null;
+  entry.listedIsSpecial = null;
+  entry.originalPriceStyle = null;
 }
 
 function priceNodeOf(entry) {
@@ -7364,12 +7539,20 @@ function priceNodeOf(entry) {
     } else if (!nodeHasBox(cached)) {
       // A hidden row's first price node is often the off-screen mobile copy.
       // Re-resolve as soon as a visible copy exists so the patch lands on it.
-      const replacement = findPriceNode(entry, priceSelectorFor(entry));
+      const replacement = findAnyPriceNode(entry);
       if (replacement && replacement !== cached && nodeHasBox(replacement)) resetPriceNode(entry);
     }
   }
-  if (!entry.elPrice) entry.elPrice = findPriceNode(entry, priceSelectorFor(entry));
+  if (!entry.elPrice) entry.elPrice = findAnyPriceNode(entry);
   return entry.elPrice || null;
+}
+
+// The node the stack replaces. `.final-price` is the container that holds the
+// labels and the value on every layout (grid, list, category) while MSRP sits
+// in a sibling block, so patching it can never wipe the MSRP. The older
+// per-layout selectors remain as fallbacks for markup without `.final-price`.
+function findAnyPriceNode(entry) {
+  return findPriceNode(entry, '.final-price') || findPriceNode(entry, priceSelectorFor(entry));
 }
 
 function findPriceNode(entry, selector) {
@@ -7385,102 +7568,88 @@ function findPriceNode(entry, selector) {
   return nodes[0] || null;
 }
 
-function showMeasuredPrice(entry, result) {
+// Remember the storefront's own price presentation before the first patch:
+// its HTML (for reset), whether it labelled the price "Special", and the
+// colour the value rendered in, which the listed line keeps.
+function captureOriginalPrice(entry, node) {
+  if (entry.originalHtml == null) entry.originalHtml = node.innerHTML;
+  if (entry.listedIsSpecial == null) {
+    let special = false;
+    const source = entry.hideTarget || entry.row;
+    if (source && source.querySelectorAll) {
+      source
+        .querySelectorAll('.price-now-label, .price-label, [data-special-price-label]')
+        .forEach(label => {
+          if (/special/i.test(label.textContent || '')) special = true;
+        });
+    }
+    entry.listedIsSpecial = special;
+  }
+  if (!entry.originalPriceStyle) {
+    let color = '';
+    try {
+      const valueNode = node.querySelector('[data-product-price-without-tax]') || node;
+      color = window.getComputedStyle(valueNode).color || '';
+    } catch (_) {}
+    entry.originalPriceStyle = { color };
+  }
+}
+
+const CP_BADGE_HTML =
+  '<span class="cp-plus-badge" title="Cigar Page Plus member price">CP+</span>';
+
+function priceLineHtml(line, entry) {
+  const badge = line.badge ? CP_BADGE_HTML : '';
+  const text = escapeHtml(line.label) + ': ' + escapeHtml(line.amount);
+  if (line.kind === 'cart') {
+    return (
+      '<div>' +
+      badge +
+      '<strong style="color:#6A1B9A" title="Measured in cart">' +
+      text +
+      '</strong></div>'
+    );
+  }
+  if (line.kind === 'member') {
+    const strikeStyle = line.strike ? ' style="text-decoration:line-through;opacity:.65"' : '';
+    return (
+      '<div' +
+      strikeStyle +
+      '>' +
+      badge +
+      '<strong style="color:#8c1d16">' +
+      text +
+      '</strong></div>'
+    );
+  }
+  const original = entry.originalPriceStyle || {};
+  let style = '';
+  if (original.color) style += 'color:' + original.color + ';';
+  style += 'font-weight:' + (line.bold ? '700' : '400') + ';';
+  if (line.strike) style += 'text-decoration:line-through;opacity:.65;';
+  return '<div style="' + style + '">' + text + '</div>';
+}
+
+function renderPriceStack(entry) {
   const node = priceNodeOf(entry);
   if (!node) return;
-  // Re-measuring a row must start from the page's own price, not from the
-  // previous patch, or the struck-through text accumulates.
-  if (entry.originalHtml) node.innerHTML = entry.originalHtml;
-  else entry.originalHtml = node.innerHTML;
-  const originalText = node.textContent.trim();
-  const page = Number.isFinite(result.pagePrice) ? result.pagePrice : entry.data.price;
-  const changed = Number.isFinite(page) && Math.abs(page - result.unitPrice) > 0.005;
-  const measured = '$' + result.unitPrice.toFixed(2) + (result.qty > 1 ? ' ea' : '');
-
-  if (result.bulk) {
-    restorePriceLabel(entry);
-    if (!changed) {
-      // An identical cart price is not a deal. Leave the storefront copy alone.
-      resetPriceNode(entry);
-      return;
-    }
-    node.innerHTML =
-      '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
-      escapeHtml(originalText) +
-      '</span> ' +
-      '<strong style="color:#6A1B9A" title="Measured in cart">Cart Price: ' +
-      escapeHtml(measured) +
-      '</strong>';
-    node.classList.add('cp-price-patched');
+  captureOriginalPrice(entry, node);
+  const cart = measuredPriceFor(entry);
+  const lines = buildPriceStack({
+    cartPrice: cart ? cart.unitPrice : null,
+    cartQty: cart ? cart.qty : 1,
+    memberPrice: memberPrices ? memberPriceFor(memberPrices, entry.data.sku) : null,
+    listedPrice: Number.isFinite(Number(entry.data.price)) ? Number(entry.data.price) : null,
+    isMember: detectPagePlusMember(),
+    listedIsSpecial: !!entry.listedIsSpecial,
+  });
+  if (!lines.length) {
+    restoreRowPrice(entry);
     return;
   }
-
-  // The row's own label ("Special Price:", "Member Price:") sits beside the price.
-  // A measured price is a cart price, so that label becomes "Cart". A label that
-  // is detached or off-screen is not the one the user sees.
-  if (
-    entry.labelNode &&
-    (!entryContainsNode(entry, entry.labelNode) || !nodeHasBox(entry.labelNode))
-  ) {
-    restorePriceLabel(entry);
-  }
-  if (!entry.labelNode) {
-    entry.originalLabel = rewritePriceLabel(entry, 'Cart');
-  }
-  const label = 'cart @ ' + result.qty + '×';
-  if (changed) {
-    node.innerHTML =
-      '<span class="cp-price-original" style="text-decoration:line-through;opacity:.65">' +
-      escapeHtml(originalText) +
-      '</span> ' +
-      '<strong style="color:#6A1B9A" title="' +
-      escapeHtml(label + ' — measured in cart') +
-      '">' +
-      measured +
-      '</strong>';
-  } else {
-    // Striking through an identical number reads as a discount that is not there.
-    const title = escapeHtml(label + ' — cart price matches the page');
-    node.innerHTML =
-      '<strong style="color:#6A1B9A" title="' + title + '">' + measured + '</strong>';
-    node.title = 'Cart price matches the page price';
-  }
+  node.innerHTML = lines.map(line => priceLineHtml(line, entry)).join('');
   node.classList.add('cp-price-patched');
-}
-
-// Replace the storefront's price label text with "Cart".
-//
-// A row carries several label nodes (a hidden `.price-label` in the mobile block
-// and the visible `.price-now-label`). `querySelector` returns the first in
-// document order, which is the hidden one, so the rewrite has to pick the node
-// actually on screen. The chosen node is remembered and restored by reference,
-// because re-querying on restore would find the same wrong node.
-function rewritePriceLabel(entry, text) {
-  const source = entry.hideTarget || entry.row;
-  if (!source || !source.querySelectorAll) return '';
-  const nodes = source.querySelectorAll(
-    '.price-now-label, .price-label, .member-price-label, [data-special-price-label], [data-member-price-label]'
-  );
-  if (!nodes.length) return '';
-  let target = null;
-  for (const node of nodes) {
-    if (node.getClientRects().length > 0) {
-      target = node;
-      break;
-    }
-  }
-  if (!target) target = nodes[0];
-  entry.labelNode = target;
-  const original = target.textContent;
-  target.textContent = text;
-  return original;
-}
-
-function restorePriceLabel(entry) {
-  if (!entry.labelNode || entry.originalLabel === undefined) return;
-  entry.labelNode.textContent = entry.originalLabel;
-  entry.labelNode = null;
-  entry.originalLabel = '';
+  node.title = cart ? 'Cart price measured in cart' : '';
 }
 
 function restoreRowPrice(entry) {
