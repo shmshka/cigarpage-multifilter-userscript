@@ -4037,7 +4037,10 @@ function retryBrokenImage(img) {
     targetWidth = displayed * ((typeof window !== 'undefined' && window.devicePixelRatio) || 1);
   } catch (_) {}
   const fallback =
-    pickSrcsetUrl(img.getAttribute('data-srcset') || img.getAttribute('srcset') || '', targetWidth) ||
+    pickSrcsetUrl(
+      img.getAttribute('data-srcset') || img.getAttribute('srcset') || '',
+      targetWidth
+    ) ||
     img.getAttribute('data-src') ||
     '';
   const current = img.getAttribute('src') || '';
@@ -6855,10 +6858,7 @@ function recomputeRanges() {
     }
   }
   rangeAvailability = new Map(
-    RANGE_CONFIG.map(config => [
-      config.id,
-      dimensionAvailable(stats.get(config.id).values, config),
-    ])
+    RANGE_CONFIG.map(config => [config.id, dimensionAvailable(stats.get(config.id).values, config)])
   );
   for (const config of RANGE_CONFIG) {
     const bucket = stats.get(config.id);
