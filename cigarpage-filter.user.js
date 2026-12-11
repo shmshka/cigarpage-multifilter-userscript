@@ -2763,6 +2763,34 @@ function parseCustomerGroupName(scriptTexts) {
   return null;
 }
 
+// The srcset candidate that actually has to load: the smallest one covering
+// the target width (displayed CSS width × devicePixelRatio), or the largest
+// when none covers it. Picking by displayed size keeps a retry from pulling
+// a 2560w original for a 300px thumbnail.
+function pickSrcsetUrl(srcset, targetWidth) {
+  const target = Number.isFinite(Number(targetWidth)) ? Number(targetWidth) : 0;
+  let bestCover = null;
+  let bestCoverWidth = Infinity;
+  let largest = '';
+  let largestWidth = -1;
+  for (const part of String(srcset || '').split(',')) {
+    const bits = part.trim().split(/\s+/);
+    const url = bits[0];
+    if (!url) continue;
+    const parsed = parseFloat(bits[1] || '');
+    const width = Number.isFinite(parsed) ? parsed : 0;
+    if (width > largestWidth) {
+      largestWidth = width;
+      largest = url;
+    }
+    if (width >= target && width < bestCoverWidth) {
+      bestCoverWidth = width;
+      bestCover = url;
+    }
+  }
+  return bestCover || largest;
+}
+
 function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
@@ -2805,7 +2833,12 @@ function buildPriceStack(input) {
   if (Number.isFinite(listedPrice) && options.listedPrice != null) {
     lines.push({
       kind: 'listed',
-      label: options.listedIsSpecial ? 'Special' : 'Listed',
+      label:
+        typeof options.listedLabel === 'string' && options.listedLabel
+          ? options.listedLabel
+          : options.listedIsSpecial
+            ? 'Special'
+            : 'Listed',
       amount: formatStackMoney(listedPrice),
       badge: false,
       strike: hasCart,
@@ -3959,29 +3992,19 @@ function appendableUnit(node) {
 // a document the theme never ran on: lazy attributes still point at the real
 // files, but nothing promotes them. Promoting here makes the clone load like
 // a site-rendered row, and a one-shot error retry replaces a dead candidate
-// with the largest srcset entry instead of leaving a permanent broken icon.
-function largestSrcsetUrl(srcset) {
-  let best = '';
-  let bestWidth = -1;
-  for (const part of String(srcset || '').split(',')) {
-    const bits = part.trim().split(/\s+/);
-    const url = bits[0];
-    if (!url) continue;
-    const descriptor = parseFloat(bits[1] || '');
-    const score = Number.isFinite(descriptor) ? descriptor : 0;
-    if (score > bestWidth) {
-      bestWidth = score;
-      best = url;
-    }
-  }
-  return best;
-}
-
+// with the size-appropriate srcset entry instead of leaving a permanent
+// broken icon.
 function retryBrokenImage(img) {
   if (!img || img.getAttribute('data-cp-img-retry')) return;
   img.setAttribute('data-cp-img-retry', '1');
+  let targetWidth = 0;
+  try {
+    const displayed =
+      (img.getBoundingClientRect && img.getBoundingClientRect().width) || img.clientWidth || 0;
+    targetWidth = displayed * ((typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+  } catch (_) {}
   const fallback =
-    largestSrcsetUrl(img.getAttribute('data-srcset') || img.getAttribute('srcset') || '') ||
+    pickSrcsetUrl(img.getAttribute('data-srcset') || img.getAttribute('srcset') || '', targetWidth) ||
     img.getAttribute('data-src') ||
     '';
   const current = img.getAttribute('src') || '';
@@ -3998,8 +4021,10 @@ function retryBrokenImage(img) {
 }
 
 function reviveImage(img) {
-  const dataSrcset = img.getAttribute('data-srcset');
-  if (dataSrcset && !img.getAttribute('srcset')) img.setAttribute('srcset', dataSrcset);
+  // Only a missing/placeholder src needs promotion. Responsive selection
+  // stays with the theme's lazy loader: copying data-srcset to srcset here
+  // would make the browser fetch every appended image immediately instead
+  // of as it approaches the viewport.
   const src = img.getAttribute('src') || '';
   const dataSrc = img.getAttribute('data-src');
   if (dataSrc && (!src || src.indexOf('data:') === 0)) img.setAttribute('src', dataSrc);
@@ -4065,7 +4090,9 @@ function appendUniqueRows(container, nodes) {
     added++;
   }
   if (added > 0) {
-    rebindEnlargeListeners();
+    // Enlarge rebinding happens once per fill (autoLoadAll), not per batch:
+    // the theme binder attaches to every image, so per-batch calls would
+    // stack dozens of duplicate handlers on site-rendered rows.
     sweepBrokenImages(container);
   }
   return added;
@@ -4325,9 +4352,9 @@ function disableSiteInfiniteScroll() {
 // Undo the block when a fill that armed it early goes on to fail: the site's
 // own loader is the only remaining way to reach the rest of the listing, and
 // leaving the block armed would strand the page at whatever rendered. The
-// scroll-listener wrapper cannot be unwrapped (registrations it dropped stay
-// dropped), but the sentinel style and the network refusal — the two parts
-// that actually stop the loader — are restored.
+// sentinel style and network refusal are restored, dropped scroll
+// registrations are replayed, and the wrapper gates on the blocked flag from
+// now on so later registrations pass through.
 function reenableSiteInfiniteScroll() {
   sitePaginationBlocked = false;
   const style = document.getElementById('cigarpage-filter-no-scroll-load');
@@ -4340,6 +4367,18 @@ function reenableSiteInfiniteScroll() {
     networkBlockOriginals = null;
   }
   networkBlockInstalled = false;
+  // Replay scroll registrations dropped while the block was armed. The
+  // wrapper checks sitePaginationBlocked dynamically, so registrations made
+  // after this point pass through on their own.
+  try {
+    const dropped = (window.__cpScrollBlocked && window.__cpScrollBlocked.dropped) || [];
+    for (const entry of dropped) {
+      try {
+        entry.target.addEventListener(entry.type, entry.listener, entry.options);
+      } catch (_) {}
+    }
+    if (window.__cpScrollBlocked) window.__cpScrollBlocked.dropped = [];
+  } catch (_) {}
 }
 
 // Detach the scroll listener the page registers.
@@ -4357,7 +4396,7 @@ const CP_LISTENER_FLAG = '__cpListener';
 function installScrollBlockers(doc) {
   const w = doc.defaultView || window;
   if (!w.__cpScrollBlocked) {
-    w.__cpScrollBlocked = { removed: 0 };
+    w.__cpScrollBlocked = { removed: 0, dropped: [] };
 
     for (const proto of [
       w.EventTarget && w.EventTarget.prototype,
@@ -4366,9 +4405,19 @@ function installScrollBlockers(doc) {
       const original = proto.addEventListener;
       if (!original || original.__cpWrapped) continue;
       const wrapped = function (type, listener, options) {
-        if (typeof type === 'string' && SCROLL_EVENTS.indexOf(type) !== -1) {
+        if (
+          sitePaginationBlocked &&
+          typeof type === 'string' &&
+          SCROLL_EVENTS.indexOf(type) !== -1
+        ) {
           if (!(options && options[CP_LISTENER_FLAG])) {
             w.__cpScrollBlocked.removed++;
+            // Recorded so a rollback (reenableSiteInfiniteScroll) can replay
+            // these registrations instead of leaving the feature dead.
+            w.__cpScrollBlocked.dropped.push({ target: this, type, listener, options });
+            if (w.__cpScrollBlocked.dropped.length > 200) {
+              w.__cpScrollBlocked.dropped.shift();
+            }
             return undefined;
           }
         }
@@ -6677,6 +6726,7 @@ function scanRows() {
       nextEntry.elPrice = null;
       nextEntry.originalHtml = null;
       nextEntry.listedIsSpecial = null;
+      nextEntry.listedLabelKind = null;
       nextEntry.originalPriceStyle = null;
       rowData.set(row, nextEntry);
       replaceSortedRow(carriedUnit, sortedRowUnit(nextEntry, row));
@@ -7710,6 +7760,7 @@ function resetPriceNode(entry) {
   entry.elPrice = null;
   entry.originalHtml = null;
   entry.listedIsSpecial = null;
+  entry.listedLabelKind = null;
   entry.originalPriceStyle = null;
 }
 
@@ -7755,17 +7806,21 @@ function findPriceNode(entry, selector) {
 // colour the value rendered in, which the listed line keeps.
 function captureOriginalPrice(entry, node) {
   if (entry.originalHtml == null) entry.originalHtml = node.innerHTML;
-  if (entry.listedIsSpecial == null) {
-    let special = false;
+  if (entry.listedLabelKind == null) {
+    let kind = 'listed';
     const source = entry.hideTarget || entry.row;
     if (source && source.querySelectorAll) {
       source
         .querySelectorAll('.price-now-label, .price-label, [data-special-price-label]')
         .forEach(label => {
-          if (/special/i.test(label.textContent || '')) special = true;
+          if (/special/i.test(label.textContent || '')) kind = 'special';
         });
     }
-    entry.listedIsSpecial = special;
+    // Category cards price from a variant ("Starting at: $X"); that wording
+    // is the listed line's label there, not a plain listing price.
+    if (/starting at/i.test(node.textContent || '')) kind = 'starting';
+    entry.listedLabelKind = kind;
+    entry.listedIsSpecial = kind === 'special';
   }
   if (!entry.originalPriceStyle) {
     let color = '';
@@ -7824,6 +7879,12 @@ function renderPriceStack(entry) {
     listedPrice: Number.isFinite(Number(entry.data.price)) ? Number(entry.data.price) : null,
     isMember: detectPagePlusMember(),
     listedIsSpecial: !!entry.listedIsSpecial,
+    listedLabel:
+      entry.listedLabelKind === 'starting'
+        ? 'Starting at'
+        : entry.listedLabelKind === 'special'
+          ? 'Special'
+          : 'Listed',
   });
   if (!lines.length) {
     restoreRowPrice(entry);
@@ -9497,6 +9558,11 @@ async function autoLoadAll() {
     if (summary.skipped) console.log('[CigarPage Filter] listing load skipped:', summary.skipped);
     return summary;
   }
+
+  // Appended clones carry no theme click handlers. Rebind the enlarge-image
+  // listeners once per completed fill — not per appended batch, which would
+  // stack duplicate handlers on site-rendered rows.
+  rebindEnlargeListeners();
 
   scanRows();
   if (!panel) return summary;
