@@ -2809,10 +2809,13 @@ function buildPriceStack(input) {
   const cartPrice = Number(options.cartPrice);
   const hasCart = Number.isFinite(cartPrice) && options.cartPrice != null;
   if (hasCart) {
+    const percentOff = Number(options.cartPercentOff);
+    const percentSuffix =
+      Number.isFinite(percentOff) && percentOff >= 1 ? ' (-' + Math.round(percentOff) + '%)' : '';
     lines.push({
       kind: 'cart',
       label: 'Cart',
-      amount: formatStackMoney(cartPrice) + (options.cartQty > 1 ? ' ea' : ''),
+      amount: formatStackMoney(cartPrice) + (options.cartQty > 1 ? ' ea' : '') + percentSuffix,
       badge: !!options.isMember,
       strike: false,
       bold: true,
@@ -6414,6 +6417,10 @@ const PANEL_CSS = `
   vertical-align: 2px;
   letter-spacing: 0.02em;
 }
+.cp-price-line {
+  display: block;
+  white-space: nowrap;
+}
 `;
 
 function injectStyles() {
@@ -7597,6 +7604,12 @@ function ensureMemberPrices() {
     })
     .catch(() => {
       memberPrices = new Map();
+      // A transient failure must not mute member lines for the whole session:
+      // forget the settled promise after a minute so the next price render
+      // retries the fetch (at most once a minute, never a hammer loop).
+      setTimeout(() => {
+        memberPricesPromise = null;
+      }, 60000);
     });
   return memberPricesPromise;
 }
@@ -7833,14 +7846,14 @@ function captureOriginalPrice(entry, node) {
 }
 
 const CP_BADGE_HTML =
-  '<span class="cp-plus-badge" title="Cigar Page Plus member price">CP+</span>';
+  '<span class="cp-plus-badge" role="img" aria-label="Cigar Page Plus member" title="Cigar Page Plus member price">CP+</span>';
 
 function priceLineHtml(line, entry) {
   const badge = line.badge ? CP_BADGE_HTML : '';
   const text = escapeHtml(line.label) + ': ' + escapeHtml(line.amount);
   if (line.kind === 'cart') {
     return (
-      '<div>' +
+      '<div class="cp-price-line">' +
       badge +
       '<strong style="color:#6A1B9A" title="Measured in cart">' +
       text +
@@ -7850,7 +7863,7 @@ function priceLineHtml(line, entry) {
   if (line.kind === 'member') {
     const strikeStyle = line.strike ? ' style="text-decoration:line-through;opacity:.65"' : '';
     return (
-      '<div' +
+      '<div class="cp-price-line"' +
       strikeStyle +
       '>' +
       badge +
@@ -7864,7 +7877,7 @@ function priceLineHtml(line, entry) {
   if (original.color) style += 'color:' + original.color + ';';
   style += 'font-weight:' + (line.bold ? '700' : '400') + ';';
   if (line.strike) style += 'text-decoration:line-through;opacity:.65;';
-  return '<div style="' + style + '">' + text + '</div>';
+  return '<div class="cp-price-line" style="' + style + '">' + text + '</div>';
 }
 
 function renderPriceStack(entry) {
@@ -7875,6 +7888,7 @@ function renderPriceStack(entry) {
   const lines = buildPriceStack({
     cartPrice: cart ? cart.unitPrice : null,
     cartQty: cart ? cart.qty : 1,
+    cartPercentOff: cart ? cart.percentOff : null,
     memberPrice: memberPrices ? memberPriceFor(memberPrices, entry.data.sku) : null,
     listedPrice: Number.isFinite(Number(entry.data.price)) ? Number(entry.data.price) : null,
     isMember: detectPagePlusMember(),
