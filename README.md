@@ -156,31 +156,11 @@ is restored first, so nothing is lost.
 
 ## Screenshots
 
-1. **The panel** — filters in the corner, the whole listing loaded behind it.
+![CigarPage Multi-Filter — every cigar on one page, with real cart and member prices](infographic/infographic.png)
 
-   ![Introduction](infographic/01-intro.png)
-
-2. **Filtering** — Brand and General tabs narrow the list to what you want.
-
-   ![Filtering](infographic/02-filtering.png)
-
-3. **Before and after** — untick a brand and its rows disappear instantly.
-
-   ![Before and after](infographic/03-before-after.png)
-
-4. **Real cart prices** — Decode Cart Pricing shows what each cigar actually
-   costs in your cart, then puts your cart back.
-
-   ![Real cart prices](infographic/04-decode.png)
-
-5. **Extras** — hide by line, brand or pack; expand blend details in place;
-   restore anything from the Hidden tab.
-
-   ![Extras](infographic/05-extras.png)
-
-6. **Install** — three steps, with a QR code for the install guide.
-
-   ![Install](infographic/06-install.png)
+The whole feature set on one sheet: the full listing loaded behind the panel,
+filtering, the decoded cart/member/listed price stack, hide/copy/details, the
+cart savings flag for non-members, and the three-step install.
 
 ## Support
 
