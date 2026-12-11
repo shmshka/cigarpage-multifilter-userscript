@@ -3911,6 +3911,97 @@ function appendableUnit(node) {
   return node;
 }
 
+// Appended rows are clones of fetched markup. Their images were rendered by
+// a document the theme never ran on: lazy attributes still point at the real
+// files, but nothing promotes them. Promoting here makes the clone load like
+// a site-rendered row, and a one-shot error retry replaces a dead candidate
+// with the largest srcset entry instead of leaving a permanent broken icon.
+function largestSrcsetUrl(srcset) {
+  let best = '';
+  let bestWidth = -1;
+  for (const part of String(srcset || '').split(',')) {
+    const bits = part.trim().split(/\s+/);
+    const url = bits[0];
+    if (!url) continue;
+    const descriptor = parseFloat(bits[1] || '');
+    const score = Number.isFinite(descriptor) ? descriptor : 0;
+    if (score > bestWidth) {
+      bestWidth = score;
+      best = url;
+    }
+  }
+  return best;
+}
+
+function retryBrokenImage(img) {
+  if (!img || img.getAttribute('data-cp-img-retry')) return;
+  img.setAttribute('data-cp-img-retry', '1');
+  const fallback =
+    largestSrcsetUrl(img.getAttribute('data-srcset') || img.getAttribute('srcset') || '') ||
+    img.getAttribute('data-src') ||
+    '';
+  const current = img.getAttribute('src') || '';
+  if (fallback && fallback !== current) {
+    img.setAttribute('src', fallback);
+    // A present srcset outranks src in candidate selection, so leaving a
+    // failed srcset in place would keep the broken candidate selected.
+    img.removeAttribute('srcset');
+  } else if (current) {
+    img.removeAttribute('src');
+    img.removeAttribute('srcset');
+    setTimeout(() => img.setAttribute('src', current), 0);
+  }
+}
+
+function reviveImage(img) {
+  const dataSrcset = img.getAttribute('data-srcset');
+  if (dataSrcset && !img.getAttribute('srcset')) img.setAttribute('srcset', dataSrcset);
+  const src = img.getAttribute('src') || '';
+  const dataSrc = img.getAttribute('data-src');
+  if (dataSrc && (!src || src.indexOf('data:') === 0)) img.setAttribute('src', dataSrc);
+  if (img.getAttribute('data-cp-img-revive')) return;
+  img.setAttribute('data-cp-img-revive', '1');
+  img.addEventListener('error', () => retryBrokenImage(img), { once: true });
+}
+
+function reviveAppendedImages(unit) {
+  if (!unit) return;
+  const imgs =
+    unit.tagName === 'IMG'
+      ? [unit]
+      : unit.querySelectorAll
+        ? Array.from(unit.querySelectorAll('img'))
+        : [];
+  imgs.forEach(reviveImage);
+}
+
+// Finished-but-broken images (complete with no natural size) are permanent
+// until something retries them. Sweeping after each appended batch rescues
+// both fresh clones and earlier rows whose first attempt died.
+function sweepBrokenImages(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  if (!scope.querySelectorAll) return;
+  scope.querySelectorAll('article.card img, tr.deals-card img').forEach(img => {
+    if (img.complete && img.naturalWidth === 0) retryBrokenImage(img);
+  });
+}
+
+// The theme binds enlarge clicks per element at load and exports the binder
+// for exactly this: appended clones carry no handlers, so their images look
+// dead until the binder runs again. Rebinding also rebinds site-rendered
+// rows; the theme sets the same modal content twice, which is invisible.
+function rebindEnlargeListeners(attach) {
+  const binder =
+    attach || (typeof window !== 'undefined' ? window.attachEnlargeImageListeners : null);
+  if (typeof binder !== 'function') return false;
+  try {
+    binder();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function appendUniqueRows(container, nodes) {
   const seen = new Set();
   for (const existing of adapter.rows()) {
@@ -3924,8 +4015,14 @@ function appendUniqueRows(container, nodes) {
     const key = rowKeyOf(unit);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    container.appendChild(document.importNode(unit, true));
+    const clone = document.importNode(unit, true);
+    container.appendChild(clone);
+    reviveAppendedImages(clone);
     added++;
+  }
+  if (added > 0) {
+    rebindEnlargeListeners();
+    sweepBrokenImages(container);
   }
   return added;
 }
