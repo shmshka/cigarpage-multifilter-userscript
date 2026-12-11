@@ -2834,7 +2834,8 @@ function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
 
-// The price lines the panel always renders, in order. MSRP is not built here:
+// The price lines the panel always renders. Cart and member lead, cheaper
+// first; the listed price follows. MSRP is not built here:
 // it lives in its own node beside the price and stays exactly as the site
 // shows it. A line exists only when its price is known — a cart price only
 // once measured, a member price only when the feed carries the SKU — except
@@ -2847,29 +2848,41 @@ function buildPriceStack(input) {
   const lines = [];
   const cartPrice = Number(options.cartPrice);
   const hasCart = Number.isFinite(cartPrice) && options.cartPrice != null;
+  const memberPrice = Number(options.memberPrice);
+  const hasMember = Number.isFinite(memberPrice) && options.memberPrice != null;
+  let cartLine = null;
   if (hasCart) {
     const percentOff = Number(options.cartPercentOff);
     const percentSuffix =
       Number.isFinite(percentOff) && percentOff >= 1 ? ' (-' + Math.round(percentOff) + '%)' : '';
-    lines.push({
+    cartLine = {
       kind: 'cart',
       label: 'Cart',
       amount: formatStackMoney(cartPrice) + (options.cartQty > 1 ? ' ea' : '') + percentSuffix,
       badge: !!options.isMember,
       strike: false,
       bold: true,
-    });
+    };
   }
-  const memberPrice = Number(options.memberPrice);
-  if (Number.isFinite(memberPrice) && options.memberPrice != null) {
-    lines.push({
+  let memberLine = null;
+  if (hasMember) {
+    memberLine = {
       kind: 'member',
       label: 'Member',
       amount: formatStackMoney(memberPrice),
       badge: true,
       strike: !options.isMember,
       bold: true,
-    });
+    };
+  }
+  // The cheaper of cart and member leads: a cart price only earns the top
+  // line by actually beating the member price. Ties go to member.
+  if (cartLine && memberLine) {
+    if (cartPrice < memberPrice) lines.push(cartLine, memberLine);
+    else lines.push(memberLine, cartLine);
+  } else {
+    if (cartLine) lines.push(cartLine);
+    if (memberLine) lines.push(memberLine);
   }
   const listedPrice = Number(options.listedPrice);
   if (Number.isFinite(listedPrice) && options.listedPrice != null) {
