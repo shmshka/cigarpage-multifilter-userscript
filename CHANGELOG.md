@@ -28,6 +28,7 @@ in the script header. Earlier history is in the git log.
   deal pages, so scrolling during the fill no longer races duplicate rows
   into the listing; heavy re-sorting/filtering is deferred until the fill
   settles.
+- The hidden-items tab is now labelled Restore, after what it is for.
 
 ## 4.8.7 — 2026-12-09
 

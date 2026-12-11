@@ -64,7 +64,7 @@ Right-click any product:
   "Oliva Serie G Maduro" hide separately).
 
 Right-click a **brand** in the Brand tab to focus on just that brand, or to
-hide it everywhere. Everything you hide is listed on the **Hidden** tab —
+hide it everywhere. Everything you hide is listed on the **Restore** tab —
 brands, lines and SKUs under collapsible headings — each with a **Restore**
 button.
 
@@ -139,7 +139,7 @@ The two small buttons in the panel header:
   misparsed titles.
 - Right-click hide/focus menus need a mouse or right-click. Long-press works
   on Android Chrome; iOS Safari may not deliver it, in which case use the
-  panel's tabs and Hidden tab instead. The panel targets desktop widths but
+  panel's tabs and Restore tab instead. The panel targets desktop widths but
   fits narrow screens.
 
 ## Troubleshooting
