@@ -1224,6 +1224,15 @@ function parseDealCard(card) {
   const name =
     cleanBrand(card.getAttribute('data-name')) || textOf(card.querySelector('.card-title'));
   const size = parseSize(name);
+  // data-name omits the vitola size the title element carries
+  // ("...Robusto (Box/10)" vs "...Robusto (5.2\"x52) - Box of 10"). Fall back
+  // to the title text for whichever half the name did not parse, or the
+  // Gauge/Length filters starve on pages whose names never carry a size.
+  if (size.sizeGauge == null || size.sizeLength == null) {
+    const fromTitle = parseSize(textOf(card.querySelector('.card-title')));
+    if (size.sizeGauge == null) size.sizeGauge = fromTitle.sizeGauge;
+    if (size.sizeLength == null) size.sizeLength = fromTitle.sizeLength;
+  }
   const priceEl = card.querySelector('.price-section--primary');
   const msrpEl = card.querySelector('.live-price__msrp, .price--rrp');
   const link = card.querySelector('.card-title a') || card.querySelector('a[href]');
@@ -7791,9 +7800,9 @@ function renderMemberSavings(summary) {
   }
   const banner = ensureMemberSavingsBanner();
   const emphasized = summary.savings > MEMBER_SAVINGS_THRESHOLD;
-  banner.className = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
+  const bannerClass = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
   const money = value => '$' + value.toFixed(2);
-  banner.innerHTML = emphasized
+  const html = emphasized
     ? '<strong>Save ' +
       money(summary.savings) +
       ' with Page Plus membership.</strong> Member prices bring this cart from ' +
@@ -7811,6 +7820,14 @@ function renderMemberSavings(summary) {
       ' instead of ' +
       money(summary.listedTotal) +
       ').';
+  // The mutation observer watches this banner's own parent: rewriting
+  // identical HTML would retrigger it forever, re-reading the cart API on
+  // every cycle. Only touch the DOM when the rendered output changes.
+  if (banner.dataset.cpHtml !== html || banner.className !== bannerClass) {
+    banner.className = bannerClass;
+    banner.innerHTML = html;
+    banner.dataset.cpHtml = html;
+  }
   const main = document.querySelector('main') || document.body;
   if (main && banner.parentNode !== main) main.insertBefore(banner, main.firstChild);
 }
