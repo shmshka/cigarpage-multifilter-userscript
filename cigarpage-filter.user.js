@@ -44,6 +44,7 @@ const RANGE_CONFIG = [
     stateKey: 'priceRange',
     step: 0.25,
     format: value => '$' + value.toFixed(2),
+    plausible: [0, Infinity],
   },
   {
     id: 'pricePerStick',
@@ -54,6 +55,7 @@ const RANGE_CONFIG = [
     stateKey: 'pricePerStickRange',
     step: 0.05,
     format: value => '$' + value.toFixed(2),
+    plausible: [0.25, Infinity],
   },
   {
     id: 'gauge',
@@ -64,6 +66,7 @@ const RANGE_CONFIG = [
     stateKey: 'gaugeRange',
     step: 1,
     format: value => String(value),
+    plausible: [20, 100],
   },
   {
     id: 'length',
@@ -74,8 +77,35 @@ const RANGE_CONFIG = [
     stateKey: 'lengthRange',
     step: 0.05,
     format: value => Number(value.toFixed(2)).toString() + '"',
+    plausible: [2, 15],
   },
 ];
+
+// A parsed value inside the plausibility bounds. Sampler and assortment
+// titles defeat the size parser ("MX2" reads as gauge 2, a sampler's first
+// listed stick is not the pack's size), so out-of-bounds values are treated
+// as not parsed at all rather than allowed to set the range.
+function rangeValuePlausible(config, value) {
+  if (!Number.isFinite(value)) return false;
+  const bounds = config && config.plausible;
+  if (!bounds) return true;
+  return value >= bounds[0] && value <= bounds[1];
+}
+
+// A dimension is only offered when at least half the scanned rows carry a
+// plausible value for it. Below that the surviving subset is not a
+// representative sample — on a sampler listing the gauge range would be
+// computed from a handful of misparsed titles — so the filter is greyed
+// out instead of offering a confident-looking wrong range.
+function dimensionAvailable(values, config) {
+  let total = 0;
+  let plausible = 0;
+  for (const value of values || []) {
+    total++;
+    if (rangeValuePlausible(config, value)) plausible++;
+  }
+  return total > 0 && plausible / total >= 0.5;
+}
 
 // Money as displayed, with the site's own whitespace and currency symbol noise
 // removed. Returns NaN rather than 0 so "no price" never looks like "free".
@@ -6019,6 +6049,9 @@ const PANEL_CSS = `
   padding: 6px 10px;
   border-bottom: 1px solid #eee;
 }
+#cp-filter-panel .cp-range-section.cp-range-unavailable {
+  opacity: 0.45;
+}
 #cp-filter-panel .cp-range-title {
   font-weight: 600;
   font-size: 11px;
@@ -6388,6 +6421,10 @@ let detailsExpanded = false;
 // Status updates share one sequence number.
 let probeClock = 0;
 let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
+// Per-dimension availability from the last range recompute: false means the
+// listing carries no representative data for that dimension (see
+// dimensionAvailable), so its filter is greyed out and ignored.
+let rangeAvailability = new Map();
 // Page Plus member prices from the public Brandshopper feed, loaded once and
 // shared by every row. Null until the fetch settles; a failed fetch settles
 // as an empty map so rows render without a member line instead of not at all.
@@ -6683,16 +6720,25 @@ function boundedRange(config, which, value, range, minBound, maxBound) {
 }
 
 function recomputeRanges() {
-  const stats = new Map(RANGE_CONFIG.map(config => [config.id, { min: Infinity, max: -Infinity }]));
+  const stats = new Map(
+    RANGE_CONFIG.map(config => [config.id, { min: Infinity, max: -Infinity, values: [] }])
+  );
   for (const [, entry] of rowData) {
     for (const config of RANGE_CONFIG) {
       const value = rangeValueFor(entry, config);
-      if (!Number.isFinite(value)) continue;
       const bucket = stats.get(config.id);
+      bucket.values.push(value);
+      if (!rangeValuePlausible(config, value)) continue;
       if (value < bucket.min) bucket.min = value;
       if (value > bucket.max) bucket.max = value;
     }
   }
+  rangeAvailability = new Map(
+    RANGE_CONFIG.map(config => [
+      config.id,
+      dimensionAvailable(stats.get(config.id).values, config),
+    ])
+  );
   for (const config of RANGE_CONFIG) {
     const bucket = stats.get(config.id);
     state[config.minKey] =
@@ -6701,6 +6747,7 @@ function recomputeRanges() {
       bucket.max !== -Infinity ? roundRangeValue(bucket.max, config.step, 'up') : null;
     const saved = state.rangeDefaults[config.id];
     if (
+      rangeAvailability.get(config.id) &&
       !appliedRangeDefaults.has(config.id) &&
       saved &&
       Number.isFinite(state[config.minKey]) &&
@@ -6908,9 +6955,12 @@ function rowPassesFilters(entry, skipTabId) {
   if (lineIsPurged(entry)) return false;
 
   for (const config of RANGE_CONFIG) {
+    // A dimension the listing cannot supply (see dimensionAvailable) never
+    // filters, whatever range an earlier page saved as its default.
+    if (rangeAvailability.get(config.id) === false) continue;
     const range = state[config.stateKey];
     const value = rangeValueFor(entry, config);
-    if (!Number.isFinite(value)) continue;
+    if (!rangeValuePlausible(config, value)) continue;
     if (range.min !== null && value < range.min) return false;
     if (range.max !== null && value > range.max) return false;
   }
@@ -8274,6 +8324,15 @@ function renderRangeControl(config) {
   title.className = 'cp-range-title';
   title.textContent = config.label;
   section.appendChild(title);
+
+  if (rangeAvailability.get(config.id) === false) {
+    const msg = document.createElement('div');
+    msg.className = 'cp-no-data';
+    msg.textContent = 'Not available for this listing';
+    section.appendChild(msg);
+    section.classList.add('cp-range-unavailable');
+    return section;
+  }
 
   if (!Number.isFinite(minBound) || !Number.isFinite(maxBound)) {
     const msg = document.createElement('div');
