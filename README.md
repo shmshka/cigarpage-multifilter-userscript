@@ -77,7 +77,8 @@ bulk discounts). Decode Cart Pricing shows the real price:
 2. It reads the true price of each one.
 3. It puts back every item and quantity — nothing is ordered, ever.
 
-Prices always render as a stack, in this order:
+Prices always render as a stack. Cart and member lead, cheaper first —
+whichever of the two is lower renders on top (ties go to member):
 
 - **Cart: $###.##** (purple) — only after that cigar has been measured,
   either by decoding or from the 12-hour cache below. Page Plus members
