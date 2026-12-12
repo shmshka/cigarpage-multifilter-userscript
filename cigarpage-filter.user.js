@@ -2834,15 +2834,17 @@ function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
 
-// The price lines the panel always renders. Cart and member lead, cheaper
-// first; the listed price follows. MSRP is not built here:
-// it lives in its own node beside the price and stays exactly as the site
-// shows it. A line exists only when its price is known — a cart price only
-// once measured, a member price only when the feed carries the SKU — except
-// the listed price, which is the page's own number and is always known when
-// the row parsed one. Measuring the cart strikes and unbolds the listed line,
-// because the cart number supersedes it; a non-member sees the member line
-// struck, because it is a price their account cannot use.
+// The price lines the panel always renders, in ascending order — lowest
+// first, ties keeping cart/member-before-listed order. MSRP is not built
+// here: it lives in its own node beside the price and stays exactly as
+// the site shows it. A line exists only when its price is known — a cart
+// price only once measured, a member price only when the feed carries the
+// SKU — except the listed price, which is the page's own number and is
+// always known when the row parsed one. Measuring the cart strikes and
+// unbolds the listed line, because the cart number supersedes it; a
+// non-member sees the member line struck, because it is a price their
+// account cannot use. The member line carries no "Member" text: the CP+
+// badge says it.
 function buildPriceStack(input) {
   const options = input || {};
   const lines = [];
@@ -2868,15 +2870,15 @@ function buildPriceStack(input) {
   if (hasMember) {
     memberLine = {
       kind: 'member',
-      label: 'Member',
+      label: '',
       amount: formatStackMoney(memberPrice),
       badge: true,
       strike: !options.isMember,
       bold: true,
     };
   }
-  // The cheaper of cart and member leads: a cart price only earns the top
-  // line by actually beating the member price. Ties go to member.
+  // Cheaper of cart/member first, ties to member; the ascending sort
+  // below then interleaves the listed line by amount.
   if (cartLine && memberLine) {
     if (cartPrice < memberPrice) lines.push(cartLine, memberLine);
     else lines.push(memberLine, cartLine);
@@ -2900,7 +2902,14 @@ function buildPriceStack(input) {
       bold: !hasCart,
     });
   }
-  return lines;
+  // Ascending by amount, lowest first. Ties keep the build order above
+  // (cart/member before listed), via the explicit index tiebreak.
+  const valueOf = line =>
+    line.kind === 'cart' ? cartPrice : line.kind === 'member' ? memberPrice : listedPrice;
+  return lines
+    .map((line, index) => ({ line, index, value: valueOf(line) }))
+    .sort((a, b) => a.value - b.value || a.index - b.index)
+    .map(entry => entry.line);
 }
 
   // ---- src/model/price-cache.js ----
@@ -8045,7 +8054,9 @@ const CP_BADGE_HTML =
 
 function priceLineHtml(line, entry) {
   const badge = line.badge ? CP_BADGE_HTML : '';
-  const text = escapeHtml(line.label) + ': ' + escapeHtml(line.amount);
+  const text = line.label
+    ? escapeHtml(line.label) + ': ' + escapeHtml(line.amount)
+    : escapeHtml(line.amount);
   if (line.kind === 'cart') {
     return (
       '<div class="cp-price-line">' +

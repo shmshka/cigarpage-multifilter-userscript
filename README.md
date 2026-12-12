@@ -77,16 +77,16 @@ bulk discounts). Decode Cart Pricing shows the real price:
 2. It reads the true price of each one.
 3. It puts back every item and quantity — nothing is ordered, ever.
 
-Prices always render as a stack. Cart and member lead, cheaper first —
-whichever of the two is lower renders on top (ties go to member):
+Prices always render as a stack in ascending order — lowest first,
+one price per line:
 
 - **Cart: $###.##** (purple) — only after that cigar has been measured,
   either by decoding or from the 12-hour cache below. Page Plus members
   see the red CP+ badge on this line as well.
-- **Member: $###.##** (dark red, CP+ badge) — the Page Plus member price
-  from CigarPage's member-price feed. Shown on every row the feed covers;
-  struck through when your account is not a Page Plus membership, because
-  that price is not available to you.
+- **CP+ $###.##** (dark red, CP+ badge only, no "Member" text) — the Page
+  Plus member price from CigarPage's member-price feed. Shown on every
+  row the feed covers; struck through when your account is not a Page
+  Plus membership, because that price is not available to you.
 - **Special: $###.##** or **Listed: $###.##** (the page's own blue) — the
   price the listing shows. Once the cart price has been measured this line
   is struck through and unbolded, because the cart number supersedes it;

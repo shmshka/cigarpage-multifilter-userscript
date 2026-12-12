@@ -6,10 +6,10 @@ in the script header. Earlier history is in the git log.
 
 ## 4.9.0 — 2026-12-11
 
-- Prices now render as an always-on stack on every row: the cheaper of
-  the measured cart price (purple, only once decoded) and the Page Plus
-  member price (dark red, struck through for non-members) first, then the
-  other, then the listed price
+- Prices now render as an always-on stack on every row, in ascending
+  order (lowest first): the measured cart price (purple, only once
+  decoded), the Page Plus member price (dark red, CP+ badge only, struck
+  through for non-members), and the listed price
   ("Special" or "Listed", struck and unbolded once the cart has been
   measured). MSRP stays exactly as the storefront shows it. Member prices
   come from Brandshopper's public member-price feed; the CP+ badge marks
