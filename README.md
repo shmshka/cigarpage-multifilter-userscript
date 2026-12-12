@@ -73,7 +73,8 @@ button.
 CigarPage often charges less in the cart than on the page (multi-stick and
 bulk discounts). Decode Cart Pricing shows the real price:
 
-1. It adds every visible, in-stock pack to your cart, one each.
+1. It adds every in-stock pack on the page — hidden ones included — to
+   your cart, one each.
 2. It reads the true price of each one.
 3. It puts back every item and quantity — nothing is ordered, ever.
 
@@ -81,7 +82,7 @@ Prices always render as a stack in ascending order — lowest first,
 one price per line:
 
 - **Cart: $###.##** (purple) — only after that cigar has been measured,
-  either by decoding or from the 12-hour cache below. Page Plus members
+  either by decoding or from the 3-day cache below. Page Plus members
   see the red CP+ badge on this line as well.
 - **CP+ $###.##** (dark red, CP+ badge only, no "Member" text) — the Page
   Plus member price from CigarPage's member-price feed. Shown on every
@@ -103,10 +104,12 @@ Two things to know:
 - Decoding rebuilds your cart from a snapshot, so **a coupon code you've
   applied may need to be typed in again afterwards**. The script warns you
   before it starts.
-- A cart holds at most 600 cigars, so on very large sales the first click
-  decodes the first 600 visible cigars and reports how many remain — click
-  again to finish the rest. Prices are remembered per sale page for 12 hours,
-  so revisiting the same sale shows them again with no cart work at all.
+- A cart holds at most 600 cigars, so on very large sales decoding makes
+  several passes until every in-stock pack on the page is measured. Prices
+  are remembered per sale page (by its base URL) for 3 days, so revisiting
+  the same sale shows them again with no cart work at all — and once every
+  pack shows a decoded price, the decode button locks itself until the
+  cache expires or a shown price changes.
 
 If the site rate-limits the cart (it happens after heavy use), decoding stops
 and tells you how long to wait. Your cart is restored first either way.

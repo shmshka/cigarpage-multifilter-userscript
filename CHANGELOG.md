@@ -29,6 +29,11 @@ in the script header. Earlier history is in the git log.
   into the listing; heavy re-sorting/filtering is deferred until the fill
   settles.
 - The hidden-items tab is now labelled Restore, after what it is for.
+- Decoded cart prices are remembered for 3 days per sale page (by base
+  URL, query string ignored), a decode now covers hidden packs too and
+  makes repeat passes on pages larger than the cart limit, and the decode
+  button locks itself ("Cart prices already decoded") once every pack on
+  the page shows a decoded price.
 
 ## 4.8.7 — 2026-12-09
 

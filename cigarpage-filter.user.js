@@ -2927,7 +2927,7 @@ function buildPriceStack(input) {
 const PRICE_CACHE_KEY = 'cigarpage-decoded-prices';
 const PRICE_CACHE_VERSION = 1;
 const PRICE_CACHE_MAX_SALES = 20;
-const PRICE_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+const PRICE_CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
 // Origin plus pathname, or '' when the URL cannot identify a sale. A relative
 // URL has no origin, so it is refused rather than scoped to the wrong site.
@@ -6304,6 +6304,15 @@ const PANEL_CSS = `
   border-radius: 50%;
   animation: cp-decode-spin 0.8s linear infinite;
 }
+#cp-filter-panel .cp-decode-btn.cp-decode-done {
+  background: #9a9a9a;
+  border-color: #777;
+  cursor: default;
+  opacity: 0.75;
+}
+#cp-filter-panel .cp-decode-btn.cp-decode-done::after {
+  content: none;
+}
 @keyframes cp-decode-spin {
   to { transform: rotate(360deg); }
 }
@@ -7486,23 +7495,43 @@ async function probePriceFor(entry, qtyOverride) {
   }
 }
 
-function entryIsVisible(entry) {
-  const target = entry && (entry.hideTarget || entry.row);
-  if (!target) return true;
-  return !(
-    (target.classList && target.classList.contains(HIDDEN_CLASS)) ||
-    target.style.display === 'none'
-  );
+// The decode button locks once every measurable pack on the page has a
+// decoded price shown: there is nothing left for a click to do until the
+// cache expires or a shown price changes under it.
+function decodeButtonState() {
+  if (decodeInProgress) return { disabled: true, text: 'Decoding…' };
+  let measurable = 0;
+  for (const [, entry] of rowData) {
+    if (!canMeasureEntry(entry) || entry.data.soldOut) continue;
+    if (!Number.isFinite(Number(entry.data.price))) continue;
+    measurable++;
+    if (!measuredPriceFor(entry)) return { disabled: false, text: 'Decode Cart Pricing' };
+  }
+  return measurable > 0
+    ? { disabled: true, text: 'Cart prices already decoded' }
+    : { disabled: false, text: 'Decode Cart Pricing' };
 }
 
-function visibleDecodeRequests() {
+function refreshDecodeButton() {
+  const button = panel && panel.querySelector('#cp-decode-prices-btn');
+  if (!button) return;
+  if (adapter && adapter.layout === 'category') return;
+  const state = decodeButtonState();
+  button.disabled = state.disabled;
+  button.textContent = state.text;
+  button.classList.toggle('cp-decode-done', state.disabled && !decodeInProgress);
+}
+
+// Every measurable pack on the page, hidden rows included: a price hidden
+// behind a filter is still worth remembering for the next visit.
+function decodeRequests() {
   const requests = [];
   for (const [, entry] of rowData) {
-    if (!entryIsVisible(entry) || !canMeasureEntry(entry)) continue;
+    if (!canMeasureEntry(entry)) continue;
     if (entry.data.soldOut) continue;
-    // A row that already has a price is measured. Skipping it lets a second
-    // Decode click work through the rows a capped run could not reach instead
-    // of spending the cart's capacity on the same rows again.
+    // A row that already has a price is measured. Skipping it lets a capped
+    // pass continue with the rows it could not reach instead of spending
+    // the cart's capacity on the same rows again.
     if (measuredPriceFor(entry)) continue;
     const pagePrice = Number(entry.data.price);
     if (!Number.isFinite(pagePrice)) continue;
@@ -7516,26 +7545,17 @@ function visibleDecodeRequests() {
   return requests;
 }
 
-async function decodeVisiblePrices() {
+async function decodeAllPrices() {
   if (decodeInProgress) return;
   const button = panel && panel.querySelector('#cp-decode-prices-btn');
-  const requests = visibleDecodeRequests();
-  if (!requests.length) {
-    let measuredVisible = false;
-    for (const [, entry] of rowData) {
-      if (!entryIsVisible(entry) || !canMeasureEntry(entry) || entry.data.soldOut) continue;
-      if (measuredPriceFor(entry)) {
-        measuredVisible = true;
-        break;
-      }
-    }
+  if (!decodeRequests().length) {
+    const state = decodeButtonState();
     setProbeStatus(
       priceProbe,
-      measuredVisible ? 'ready' : 'error',
-      measuredVisible
-        ? 'All visible in-stock packs already have a decoded price'
-        : 'No visible in-stock packs can be decoded'
+      state.disabled ? 'ready' : 'error',
+      state.disabled ? 'Cart prices already decoded' : 'No in-stock packs can be decoded'
     );
+    refreshDecodeButton();
     return;
   }
 
@@ -7550,81 +7570,87 @@ async function decodeVisiblePrices() {
   if (button) {
     button.disabled = true;
     button.textContent = 'Decoding…';
+    button.classList.remove('cp-decode-done');
   }
   if (listingLoad) {
     setProbeStatus(priceProbe, 'loading', 'Waiting for the listing to finish loading…');
     await awaitListingLoad();
   }
-  setProbeStatus(priceProbe, 'loading', 'Decoding ' + requests.length + ' visible cart prices…');
+  const totalRequested = decodeRequests().length;
+  let totalDecoded = 0;
+  let lastError = null;
   try {
-    if (requests.length === 1) {
-      const request = requests[0];
-      const entry = [...rowData.values()].find(
-        candidate => normalizeSku(skuOf(candidate)) === normalizeSku(request.sku)
-      );
-      const result = entry ? await probePriceFor(entry, 1) : null;
-      if (!result || !result.ok) {
-        setProbeStatus(priceProbe, 'error', (result && result.error) || 'Cart decode failed');
-        return;
+    // One pass usually covers a page; a page bigger than the cart limit
+    // takes another pass over whatever is still unmeasured. A pass that
+    // measures nothing stops the loop instead of spinning on refusals.
+    for (let pass = 0; pass < 10; pass++) {
+      const pending = decodeRequests();
+      if (!pending.length) break;
+      setProbeStatus(priceProbe, 'loading', 'Decoding ' + pending.length + ' cart prices…');
+      let decodedNow = 0;
+      if (pending.length === 1) {
+        const request = pending[0];
+        const entry = [...rowData.values()].find(
+          candidate => normalizeSku(skuOf(candidate)) === normalizeSku(request.sku)
+        );
+        const result = entry ? await probePriceFor(entry, 1) : null;
+        if (!result || !result.ok) {
+          lastError = (result && result.error) || 'Cart decode failed';
+          break;
+        }
+        priceProbe.prices.set(
+          request.sku || request.productId,
+          Object.assign({}, result, { bulk: true })
+        );
+        cacheDecodedPrices([request], { [normalizePriceCacheSku(request.sku)]: result.unitPrice });
+        decodedNow = 1;
+      } else {
+        const result = await decodeCartPrices(pending);
+        if (!result || !result.ok) {
+          lastError = (result && result.error) || 'Cart decode failed';
+          break;
+        }
+        for (const request of pending) {
+          const key = normalizeSku(request.sku);
+          const unitPrice = result.prices && result.prices[key];
+          if (!Number.isFinite(unitPrice)) continue;
+          priceProbe.prices.set(request.sku || request.productId, {
+            ok: true,
+            unitPrice,
+            qty: 1,
+            pagePrice: request.pagePrice,
+            measuredAt: Date.now(),
+            bulk: true,
+          });
+          decodedNow++;
+        }
+        cacheDecodedPrices(pending, result.prices);
       }
-      priceProbe.prices.set(
-        request.sku || request.productId,
-        Object.assign({}, result, { bulk: true })
-      );
-      cacheDecodedPrices([request], { [normalizePriceCacheSku(request.sku)]: result.unitPrice });
-      setProbeStatus(priceProbe, 'ready', 'Decoded 1 of 1 visible cart prices');
+      totalDecoded += decodedNow;
       applyDecodedPrices();
       refreshRangeFilters();
-      return;
+      if (!decodedNow) break;
     }
-
-    const result = await decodeCartPrices(requests);
-    if (!result || !result.ok) {
-      setProbeStatus(priceProbe, 'error', (result && result.error) || 'Cart decode failed');
-      return;
+    const remaining = decodeRequests().length;
+    if (totalDecoded === 0 && lastError) {
+      setProbeStatus(priceProbe, 'error', lastError);
+    } else {
+      setProbeStatus(
+        priceProbe,
+        'ready',
+        'Decoded ' +
+          totalDecoded +
+          ' of ' +
+          totalRequested +
+          ' cart prices' +
+          (remaining ? '; ' + remaining + ' could not be decoded' : '')
+      );
     }
-    let decoded = 0;
-    for (const request of requests) {
-      const key = normalizeSku(request.sku);
-      const unitPrice = result.prices && result.prices[key];
-      if (!Number.isFinite(unitPrice)) continue;
-      priceProbe.prices.set(request.sku || request.productId, {
-        ok: true,
-        unitPrice,
-        qty: 1,
-        pagePrice: request.pagePrice,
-        measuredAt: Date.now(),
-        bulk: true,
-      });
-      decoded++;
-    }
-    cacheDecodedPrices(requests, result.prices);
-    const fallback = result.singleAdds
-      ? '; ' + result.singleAdds + ' item(s) retried individually'
-      : '';
-    const remaining = result.skipped
-      ? '; ' + result.skipped + ' left for the next run (' + result.cartLimit + '-item cart limit)'
-      : '';
-    const status =
-      'Decoded ' +
-      decoded +
-      ' of ' +
-      requests.length +
-      ' visible cart prices' +
-      remaining +
-      fallback;
-    setProbeStatus(priceProbe, 'ready', status);
-    applyDecodedPrices();
-    refreshRangeFilters();
   } catch (err) {
     setProbeStatus(priceProbe, 'error', err && err.message ? err.message : String(err));
   } finally {
     decodeInProgress = false;
-    const current = panel && panel.querySelector('#cp-decode-prices-btn');
-    if (current) {
-      current.disabled = false;
-      current.textContent = 'Decode Cart Pricing';
-    }
+    refreshDecodeButton();
   }
 }
 
@@ -7676,6 +7702,7 @@ function applyDecodedPrice(entry) {
 function applyDecodedPrices() {
   ensureMemberPrices();
   for (const [, entry] of rowData) applyDecodedPrice(entry);
+  refreshDecodeButton();
 }
 
 // The member-price feed is fetched once per page, lazily, on the first price
@@ -8705,13 +8732,13 @@ function buildDecodePricesButton() {
   button.className = 'cp-decode-btn';
   button.textContent = 'Decode Cart Pricing';
   button.title =
-    'Add visible in-stock packs to the cart at quantity 1, read their cart prices, then restore the cart';
+    'Add in-stock packs to the cart at quantity 1, read their cart prices, then restore the cart. Hidden packs are included.';
   if (adapter && adapter.layout === 'category') {
     button.disabled = true;
     button.classList.add('cp-unavailable');
     button.title = 'Category cards do not identify a specific pack to decode';
   }
-  button.addEventListener('click', decodeVisiblePrices);
+  button.addEventListener('click', decodeAllPrices);
   return button;
 }
 
