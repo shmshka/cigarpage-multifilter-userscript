@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.5
+// @version      4.9.6
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -7988,18 +7988,18 @@ function renderMemberSavings(summary) {
   const bannerClass = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
   const money = value => '$' + value.toFixed(2);
   const disclaimer =
-    '<span class="cp-savings-disclaimer">Estimate only — may be wrong. No responsibility taken.</span>';
+    '<span class="cp-savings-disclaimer">DISCLAIMER: Estimate only — the maker of this userscript assumes zero liability for inaccuracies.</span>';
   const html = emphasized
     ? 'This cart costs <strong>' +
       money(summary.savings) +
-      ' less</strong> with Page Plus. Membership is $100. The math does itself. ' +
+      ' less</strong> with Page Plus. Membership is $100. You do the math. ' +
       '<a href="' +
       escapeHtml(membershipPageUrl()) +
       '">Join Page Plus</a> ' +
       disclaimer
     : 'This cart costs <strong>' +
       money(summary.savings) +
-      ' less</strong> with Page Plus. Membership is $100. The math does itself. ' +
+      ' less</strong> with Page Plus. Membership is $100. You do the math. ' +
       disclaimer;
   // The mutation observer watches this banner's own parent: rewriting
   // identical HTML would retrigger it forever, re-reading the cart API on
