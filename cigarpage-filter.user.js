@@ -4891,10 +4891,14 @@ async function loadWholeListing(options) {
       // flag there is no query to rebuild, and walking the API would append the
       // entire catalogue to whatever page happened to be open. A text query is a
       // scope in its own right: it is what a search-results page was built from.
+      // The category hierarchy is a background filter on category pages, but it
+      // IS the scope there: without it no plain category page ever fills.
       const scoped =
         !!searchParams.query ||
         searchParams.filters.some(
-          filter => !filter.background && filter.field !== 'ss_exclude_hidden'
+          filter =>
+            filter.field === 'categories_hierarchy' ||
+            (!filter.background && filter.field !== 'ss_exclude_hidden')
         );
       if (!scoped) return { added: 0, skipped: 'unscoped-search' };
       const firstCard = adapter.rows()[0];
