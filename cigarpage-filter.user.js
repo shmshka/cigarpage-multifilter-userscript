@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.4
+// @version      4.9.5
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -7988,21 +7988,18 @@ function renderMemberSavings(summary) {
   const bannerClass = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
   const money = value => '$' + value.toFixed(2);
   const disclaimer =
-    '<span class="cp-savings-disclaimer">DISCLAIMER: This estimate MAY BE WRONG. ' +
-    'We assume NO RESPONSIBILITY if the estimated PagePlus savings are wrong.</span>';
+    '<span class="cp-savings-disclaimer">Estimate only — may be wrong. No responsibility taken.</span>';
   const html = emphasized
-    ? '<strong>Estimated ' +
+    ? 'This cart costs <strong>' +
       money(summary.savings) +
-      ' saved on this purchase ALONE as a PagePlus member.</strong> Membership is $100. ' +
-      'You do the math on whether its worth it. ' +
+      ' less</strong> with Page Plus. Membership is $100. The math does itself. ' +
       '<a href="' +
       escapeHtml(membershipPageUrl()) +
       '">Join Page Plus</a> ' +
       disclaimer
-    : 'Estimated <strong>' +
+    : 'This cart costs <strong>' +
       money(summary.savings) +
-      '</strong> saved on this purchase ALONE as a PagePlus member. Membership is $100. ' +
-      'You do the math on whether its worth it. ' +
+      ' less</strong> with Page Plus. Membership is $100. The math does itself. ' +
       disclaimer;
   // The mutation observer watches this banner's own parent: rewriting
   // identical HTML would retrigger it forever, re-reading the cart API on
