@@ -993,7 +993,7 @@ function stripNameDecorations(text) {
       // "2x54" tail and leave "5 1/" behind.
       .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|”|''|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
-      .replace(/\b\d+\s*[x×]\s*\d+\b/g, ' ')
+      .replace(/\b\d+(?:\.\d+)?\s*[x×]\s*\d+\b/g, ' ')
       // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
       // word only counts when a quantity follows or it ends the name: "Box-Pressed"
       // is a shape, not a pack.
@@ -1018,12 +1018,6 @@ function stripNameDecorations(text) {
   );
 }
 
-// Where the vitola starts in a cleaned name, or -1 when none is recognised.
-//
-// `options.avoidBrandWords` refuses a match that lands inside a leading brand name,
-// which is how a house called "El Titan de Bronze" stops producing a line called
-// "El". The brand list is supplied by the caller (see lineNameFor) because this
-// file must not depend on src/model/brand.js.
 // Where a bare dimension ("6\"x52", "5.5 x 44") starts in a title, or -1.
 // Hyphens normalised like vitolaIndex so offsets stay in original coords.
 function dimensionIndexOf(text) {
@@ -1039,6 +1033,12 @@ function dimensionIndexOf(text) {
   return match.index + separator;
 }
 
+// Where the vitola starts in a cleaned name, or -1 when none is recognised.
+//
+// `options.avoidBrandWords` refuses a match that lands inside a leading brand name,
+// which is how a house called "El Titan de Bronze" stops producing a line called
+// "El". The brand list is supplied by the caller (see lineNameFor) because this
+// file must not depend on src/model/brand.js.
 function vitolaIndex(text, options) {
   const opts = options || {};
   // A hyphen between two letters joins one size name and must not split it:
@@ -1150,21 +1150,15 @@ function vitolaIndex(text, options) {
   const code = /(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower);
   if (code && !insideBrand(code.index)) considerCode(code);
 
-  // A bare dimension is a size designation too, but only as a fallback: a
-  // vitola word or code anywhere in the title outranks it, so
-  // "Nicaraguan Overruns 5 1/2x54 Robusto" still cuts at Robusto.
-  const dimensionAt = dimensionIndexOf(text);
-  const bestDimension = dimensionAt > 0 && !insideBrand(dimensionAt) ? dimensionAt : -1;
-
-  if (best !== -1) return best;
-  if (bestCode !== -1) return bestCode;
-  return bestDimension;
+  return best !== -1 ? best : bestCode;
 }
 
 // The product line a title belongs to: everything before its size qualifier.
 //
 // Returns '' when the title names no recognisable vitola, because a line purge
-// built on a guess would hide products the user never pointed at.
+// built on a guess would hide products the user never pointed at. A bare
+// dimension with only packaging after it is the one exception: the text
+// before it is the line (see the fallback below).
 //
 // A vitola word inside a house's own name is not a size: "El Titan de Bronze"
 // contains "titan", "Room 101" contains "room". Cutting there produced a line
@@ -1179,16 +1173,37 @@ function lineNameFor(rawName) {
   );
   if (!cleaned) return '';
   const index = vitolaIndex(cleaned, { avoidBrandWords: true });
-  if (index <= 0) {
+  if (index === 0) return '';
+  if (index < 0) {
     // No vitola word survived stripping, but the title named its size as a
-    // bare dimension ("Rough Cuts Halfpint Natural (4.7\"x32)"): stripping
-    // already removed the dimension and packaging, so the cleaned text is
-    // the line itself. A dimension inside a leading brand name does not
-    // count.
+    // bare dimension ("Rough Cuts Halfpint Natural (4.7\"x32)"). The line is
+    // the text before that dimension, and only when everything after it is
+    // packaging the stripper removes: a sampler or a trailing edition word
+    // would otherwise publish a guessed line — or worse, the real family's
+    // key — from one bundle row. A dimension inside a leading brand name
+    // does not count, and a candidate that is only the brand is no line.
     const raw = String(rawName == null ? '' : rawName);
     const at = dimensionIndexOf(raw);
+    if (at <= 0) return '';
     const span = brandSpanFor(raw);
-    return at > 0 && !(span > 0 && at < span) ? cleaned : '';
+    if (span > 0 && at < span) return '';
+    if (/\b(samplers?|assorted|flight|megatron|throwdown|collections?)\b/i.test(raw.slice(0, at))) {
+      return '';
+    }
+    const suffix = stripNameDecorations(raw.slice(at))
+      .replace(/^[^a-z0-9]+/i, '')
+      .replace(/[^a-z0-9]+$/i, '');
+    if (suffix) return '';
+    const candidate = stripNameDecorations(raw.slice(0, at))
+      .replace(/[\s\-–—,;:/"'(]+$/, '')
+      .trim();
+    if (!candidate) return '';
+    // A one-word candidate is just a brand (or a lone vitola): no line there.
+    if (!/\s/.test(candidate.trim())) return '';
+    if (VITOLA_WORDS.includes(brandKey(candidate))) return '';
+    return typeof resolveParentLine === 'function'
+      ? resolveParentLine(candidate, false)
+      : candidate;
   }
   return cleaned
     .slice(0, index)
@@ -2808,8 +2823,9 @@ function parseCustomerGroupName(scriptTexts) {
 // The srcset candidate that actually has to load: the smallest one covering
 // the target width (displayed CSS width × devicePixelRatio), or the largest
 // when none covers it. Picking by displayed size keeps a retry from pulling
-// a 2560w original for a 300px thumbnail.
-function pickSrcsetUrl(srcset, targetWidth) {
+// a 2560w original for a 300px thumbnail. A candidate equal to excludeUrl is
+// skipped: a retry must never re-select the resource that just failed.
+function pickSrcsetUrl(srcset, targetWidth, excludeUrl) {
   const target = Number.isFinite(Number(targetWidth)) ? Number(targetWidth) : 0;
   let bestCover = null;
   let bestCoverWidth = Infinity;
@@ -2818,7 +2834,7 @@ function pickSrcsetUrl(srcset, targetWidth) {
   for (const part of String(srcset || '').split(',')) {
     const bits = part.trim().split(/\s+/);
     const url = bits[0];
-    if (!url) continue;
+    if (!url || url === excludeUrl) continue;
     const parsed = parseFloat(bits[1] || '');
     const width = Number.isFinite(parsed) ? parsed : 0;
     if (width > largestWidth) {
@@ -4093,6 +4109,11 @@ function appendableUnit(node) {
 // broken icon.
 function retryBrokenImage(img) {
   if (!img || img.getAttribute('data-cp-img-retry')) return;
+  // An untouched lazy image reports complete with naturalWidth 0 before the
+  // browser has attempted anything (currentSrc empty): nothing failed yet,
+  // and retrying it would strip the responsive set the loader is about to use.
+  const failed = img.currentSrc || '';
+  if (!failed) return;
   img.setAttribute('data-cp-img-retry', '1');
   let targetWidth = 0;
   try {
@@ -4100,15 +4121,18 @@ function retryBrokenImage(img) {
       (img.getBoundingClientRect && img.getBoundingClientRect().width) || img.clientWidth || 0;
     targetWidth = displayed * ((typeof window !== 'undefined' && window.devicePixelRatio) || 1);
   } catch (_) {}
+  // Never re-select the candidate that just failed: after promotion it is
+  // exactly what the size-appropriate pick would return again.
   const fallback =
     pickSrcsetUrl(
       img.getAttribute('data-srcset') || img.getAttribute('srcset') || '',
-      targetWidth
+      targetWidth,
+      failed
     ) ||
     img.getAttribute('data-src') ||
     '';
   const current = img.getAttribute('src') || '';
-  if (fallback && fallback !== current) {
+  if (fallback && fallback !== failed) {
     img.setAttribute('src', fallback);
     // A present srcset outranks src in candidate selection, so leaving a
     // failed srcset in place would keep the broken candidate selected.
@@ -4120,27 +4144,42 @@ function retryBrokenImage(img) {
   }
 }
 
+function srcsetMaxWidth(srcset) {
+  let max = 0;
+  for (const part of String(srcset || '').split(',')) {
+    const match = /(\d+)w\s*$/.exec(part.trim());
+    if (match) max = Math.max(max, parseInt(match[1], 10) || 0);
+  }
+  return max;
+}
+
 function reviveImage(img) {
   // Only a missing/placeholder src needs promotion from data-src.
   const src = img.getAttribute('src') || '';
   const dataSrc = img.getAttribute('data-src');
   if (dataSrc && (!src || src.indexOf('data:') === 0)) img.setAttribute('src', dataSrc);
   // Appended clones are never registered with the theme's lazy loader, so
-  // the placeholder srcset it leaves behind (the smallest candidate) is
+  // the placeholder srcset it leaves behind (the smallest candidates) is
   // never promoted: rows render blurry and the enlarge view has nothing
   // bigger to show. Promote the full responsive set here, at the measured
   // display width when the row is already laid out, and let native lazy
   // loading defer the offscreen fetches. The theme has nothing left to
-  // re-placeholder once data-srcset is consumed.
+  // re-placeholder once data-srcset is consumed. Trade-offs: sizes is a
+  // static snapshot (a later reflow keeps the old candidate), and a row
+  // measured at width 0 gets no sizes, so the browser applies the 100vw
+  // default and may fetch the largest candidate when the row is revealed.
   const dataSrcset = img.getAttribute('data-srcset');
   const srcset = img.getAttribute('srcset') || '';
-  const candidates = srcset.split(',').filter(part => part.trim());
-  if (dataSrcset && candidates.length <= 1) {
+  if (dataSrcset && srcsetMaxWidth(dataSrcset) > srcsetMaxWidth(srcset)) {
     img.setAttribute('srcset', dataSrcset);
-    const displayed =
+    let displayed =
       (img.getBoundingClientRect && img.getBoundingClientRect().width) || img.clientWidth || 0;
+    if (!displayed && img.closest) {
+      const box = img.closest('.card-img-container, figure, li.product');
+      if (box && box.getBoundingClientRect) displayed = box.getBoundingClientRect().width || 0;
+    }
     const dataSizes = img.getAttribute('data-sizes');
-    if (displayed > 0) img.setAttribute('sizes', Math.round(displayed) + 'px');
+    if (displayed > 0) img.setAttribute('sizes', Math.max(1, Math.round(displayed)) + 'px');
     else if (dataSizes && dataSizes !== 'auto') img.setAttribute('sizes', dataSizes);
     img.removeAttribute('data-srcset');
   }
@@ -4168,7 +4207,10 @@ function sweepBrokenImages(root) {
   const scope = root && root.querySelectorAll ? root : document;
   if (!scope.querySelectorAll) return;
   scope.querySelectorAll('article.card img, tr.deals-card img').forEach(img => {
-    if (img.complete && img.naturalWidth === 0) retryBrokenImage(img);
+    // currentSrc empty means the browser has not attempted this lazy image
+    // yet: complete with naturalWidth 0 is its untouched state, not a
+    // failure. Retrying it would strip the promoted srcset mid-fill.
+    if (img.complete && img.naturalWidth === 0 && img.currentSrc) retryBrokenImage(img);
   });
 }
 
@@ -4314,6 +4356,16 @@ function buildCategoryCard(hit, wrapperTemplate) {
     image.removeAttribute('srcset');
     image.removeAttribute('data-srcset');
   }
+  // Any further images (mobile/desktop variants, badges) still carry the
+  // template product's lazy attributes; revival would promote them to the
+  // wrong asset, so strip the lazy identity from them too.
+  card.querySelectorAll('img').forEach((extra, index) => {
+    if (index === 0) return;
+    extra.removeAttribute('src');
+    extra.removeAttribute('data-src');
+    extra.removeAttribute('srcset');
+    extra.removeAttribute('data-srcset');
+  });
 
   const ctaLink = card.querySelector('.card-actions a');
   if (ctaLink && hit.url) {
@@ -6819,6 +6871,8 @@ function forgetSortedRow(node) {
   if (index !== -1) alphabeticalOrder.splice(index, 1);
 }
 
+let scanCompletedOnce = false;
+
 function scanRows() {
   if (!adapter) return false;
   const found = adapter.rows();
@@ -6850,6 +6904,7 @@ function scanRows() {
   const isAttached = row => !!(row && row.parentNode);
 
   const known = new Set(rowData.keys());
+  const freshRevive = [];
   for (const row of found) {
     if (known.has(row)) continue;
     const key = rowKeyOf(row);
@@ -6885,6 +6940,7 @@ function scanRows() {
       nextEntry.listedLabelKind = null;
       nextEntry.originalPriceStyle = null;
       rowData.set(row, nextEntry);
+      freshRevive.push(row);
       replaceSortedRow(carriedUnit, sortedRowUnit(nextEntry, row));
       trackedByKey.set(key, row);
       continue;
@@ -6898,6 +6954,7 @@ function scanRows() {
       key: key || rowKeyOf(wrapper),
     };
     rowData.set(row, entry);
+    freshRevive.push(row);
     rememberSortedRow(sortedRowUnit(entry, row));
     if (key) trackedByKey.set(key, row);
   }
@@ -6915,6 +6972,13 @@ function scanRows() {
   // keeps a fill or a late storefront append sorted even when its caller only
   // scans (the observer's normal onNewRows path also refreshes sorting).
   if (alphabeticalOrder !== null) sortRowsByBrand();
+  // Rows the storefront appended itself were never registered with the
+  // theme's lazy loader either; revive their images like fill appends.
+  // The first scan registers the site-rendered rows, which the loader owns.
+  if (scanCompletedOnce) {
+    for (const row of freshRevive) reviveAppendedImages(row);
+  }
+  scanCompletedOnce = true;
   return rowData.size > 0;
 }
 
