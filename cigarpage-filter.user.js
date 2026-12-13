@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.7
+// @version      4.9.8
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -6631,7 +6631,7 @@ const PANEL_CSS = `
 .cp-savings-disclaimer {
   display: block;
   margin-top: 4px;
-  font-size: 0.82em;
+  font-size: 0.7em;
   opacity: 0.85;
 }
 `;
@@ -7998,9 +7998,9 @@ function renderMemberSavings(summary) {
     ? 'This cart costs <strong>' +
       money(summary.savings) +
       ' less</strong> with Page Plus. Membership is $100. You do the math. ' +
-      '<sup><a href="' +
+      '<sup>(<a href="' +
       escapeHtml(membershipPageUrl()) +
-      '">Join Page Plus</a></sup> ' +
+      '">Join Page Plus</a>)</sup> ' +
       disclaimer
     : 'This cart costs <strong>' +
       money(summary.savings) +
