@@ -4,6 +4,16 @@ All notable changes to CigarPage Multi-Filter. Versions follow semantic
 versioning; userscript managers pick up new releases through the `@updateURL`
 in the script header. Earlier history is in the git log.
 
+## 4.9.1 — 2026-12-13
+
+- Category pages now fill beyond the first 12 rows: the background
+  category filter counts as the fill's scope.
+- Images on rows the fill appends load at full responsive size instead of
+  the theme loader's 80px placeholder, and the broken-image retry never
+  re-selects the candidate that just failed.
+- Titles whose only size marker is a bare dimension ("(6\"x52)") now yield
+  a line name instead of no line; sampler rows still get none.
+
 ## 4.9.0 — 2026-12-11
 
 - Prices now render as an always-on stack on every row, in ascending
