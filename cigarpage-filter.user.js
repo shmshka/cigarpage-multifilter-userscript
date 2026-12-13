@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.2
+// @version      4.9.3
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -9841,11 +9841,24 @@ function onNewRows() {
   // While a fill is appending batches, reveal each batch as it lands:
   // filtering is the cheap half of the completion pass, and holding every
   // appended row pending until the walk ends reads as a hang (the page sits
-  // at its first rows for the whole walk). Sorting and tab rebuilds still
-  // wait for the completion pass, so they do not churn under the scroll
-  // position mid-fill.
+  // at its first rows for the whole walk). Sorting still waits for the
+  // completion pass, so it does not churn under the scroll position
+  // mid-fill; counts track every batch and tab lists rebuild at most every
+  // couple of seconds in between.
   if (listingLoad) {
     applyFilters();
+    const now = Date.now();
+    if (now - lastFillTabRenderAt > 1500) {
+      lastFillTabRenderAt = now;
+      renderAllTabs();
+    }
+    updateAllCheckboxCounts();
+    if (
+      priceProbe.status === 'idle' ||
+      /Loading listing/.test(priceProbe.message || '')
+    ) {
+      setProbeStatus(priceProbe, 'loading', 'Loading listing… ' + rowData.size + ' rows');
+    }
     updateBadgeText();
     return;
   }
@@ -9944,6 +9957,9 @@ async function autoLoadAll() {
   rebindEnlargeListeners();
 
   scanRows();
+  if (priceProbe.status === 'loading' && /Loading listing/.test(priceProbe.message || '')) {
+    setProbeStatus(priceProbe, 'idle', '');
+  }
   if (!panel) return summary;
   refreshSorting();
   renderAllTabs();
@@ -9973,6 +9989,7 @@ function shouldRefillListing(currentRows, report, isBusy) {
 }
 
 let refillTimer = null;
+let lastFillTabRenderAt = 0;
 
 function maybeRefillListing() {
   if (refillTimer !== null || !adapter) return;
