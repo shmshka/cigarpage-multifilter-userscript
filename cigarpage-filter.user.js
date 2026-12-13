@@ -1024,6 +1024,21 @@ function stripNameDecorations(text) {
 // which is how a house called "El Titan de Bronze" stops producing a line called
 // "El". The brand list is supplied by the caller (see lineNameFor) because this
 // file must not depend on src/model/brand.js.
+// Where a bare dimension ("6\"x52", "5.5 x 44") starts in a title, or -1.
+// Hyphens normalised like vitolaIndex so offsets stay in original coords.
+function dimensionIndexOf(text) {
+  const lower = String(text || '')
+    .toLowerCase()
+    .replace(/([a-z])-([a-z])/g, '$1 $2');
+  const match =
+    /(?:^|[\s\-/(])\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)?\s*(?:x|×)\s*\d{2,3}(?=$|[\s\-/,)])/i.exec(
+      lower
+    );
+  if (!match) return -1;
+  const separator = match[0].length - match[0].replace(/^[\s\-/(["']/, '').length;
+  return match.index + separator;
+}
+
 function vitolaIndex(text, options) {
   const opts = options || {};
   // A hyphen between two letters joins one size name and must not split it:
@@ -1135,7 +1150,15 @@ function vitolaIndex(text, options) {
   const code = /(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower);
   if (code && !insideBrand(code.index)) considerCode(code);
 
-  return best !== -1 ? best : bestCode;
+  // A bare dimension is a size designation too, but only as a fallback: a
+  // vitola word or code anywhere in the title outranks it, so
+  // "Nicaraguan Overruns 5 1/2x54 Robusto" still cuts at Robusto.
+  const dimensionAt = dimensionIndexOf(text);
+  const bestDimension = dimensionAt > 0 && !insideBrand(dimensionAt) ? dimensionAt : -1;
+
+  if (best !== -1) return best;
+  if (bestCode !== -1) return bestCode;
+  return bestDimension;
 }
 
 // The product line a title belongs to: everything before its size qualifier.
@@ -1156,7 +1179,17 @@ function lineNameFor(rawName) {
   );
   if (!cleaned) return '';
   const index = vitolaIndex(cleaned, { avoidBrandWords: true });
-  if (index <= 0) return '';
+  if (index <= 0) {
+    // No vitola word survived stripping, but the title named its size as a
+    // bare dimension ("Rough Cuts Halfpint Natural (4.7\"x32)"): stripping
+    // already removed the dimension and packaging, so the cleaned text is
+    // the line itself. A dimension inside a leading brand name does not
+    // count.
+    const raw = String(rawName == null ? '' : rawName);
+    const at = dimensionIndexOf(raw);
+    const span = brandSpanFor(raw);
+    return at > 0 && !(span > 0 && at < span) ? cleaned : '';
+  }
   return cleaned
     .slice(0, index)
     .replace(/[\s\-–—,;:/"']+$/g, '')
@@ -4088,13 +4121,30 @@ function retryBrokenImage(img) {
 }
 
 function reviveImage(img) {
-  // Only a missing/placeholder src needs promotion. Responsive selection
-  // stays with the theme's lazy loader: copying data-srcset to srcset here
-  // would make the browser fetch every appended image immediately instead
-  // of as it approaches the viewport.
+  // Only a missing/placeholder src needs promotion from data-src.
   const src = img.getAttribute('src') || '';
   const dataSrc = img.getAttribute('data-src');
   if (dataSrc && (!src || src.indexOf('data:') === 0)) img.setAttribute('src', dataSrc);
+  // Appended clones are never registered with the theme's lazy loader, so
+  // the placeholder srcset it leaves behind (the smallest candidate) is
+  // never promoted: rows render blurry and the enlarge view has nothing
+  // bigger to show. Promote the full responsive set here, at the measured
+  // display width when the row is already laid out, and let native lazy
+  // loading defer the offscreen fetches. The theme has nothing left to
+  // re-placeholder once data-srcset is consumed.
+  const dataSrcset = img.getAttribute('data-srcset');
+  const srcset = img.getAttribute('srcset') || '';
+  const candidates = srcset.split(',').filter(part => part.trim());
+  if (dataSrcset && candidates.length <= 1) {
+    img.setAttribute('srcset', dataSrcset);
+    const displayed =
+      (img.getBoundingClientRect && img.getBoundingClientRect().width) || img.clientWidth || 0;
+    const dataSizes = img.getAttribute('data-sizes');
+    if (displayed > 0) img.setAttribute('sizes', Math.round(displayed) + 'px');
+    else if (dataSizes && dataSizes !== 'auto') img.setAttribute('sizes', dataSizes);
+    img.removeAttribute('data-srcset');
+  }
+  if (!img.getAttribute('loading')) img.setAttribute('loading', 'lazy');
   if (img.getAttribute('data-cp-img-revive')) return;
   img.setAttribute('data-cp-img-revive', '1');
   img.addEventListener('error', () => retryBrokenImage(img), { once: true });
@@ -7013,7 +7063,16 @@ function lineOf(entry) {
   // purge named "El". Wait for the guard instead of publishing a false line.
   const canReadTitle =
     brandIndex && brandIndex.size > 0 && typeof brandIndex.leadingBrandSpan === 'function';
-  const lineName = parent ? lineForParentName(parent) : canReadTitle ? lineNameFor(name) : '';
+  let lineName = parent ? lineForParentName(parent) : canReadTitle ? lineNameFor(name) : '';
+  if (!lineName && !parent && canReadTitle) {
+    // The row name can omit the size the card title carries ("Rough Cuts
+    // Halfpint Natural [mazo/20]" over "(4.7\"x32) - 20 Cigars"); the title
+    // is the last evidence for a line.
+    const host = entry.hideTarget || entry.row;
+    const titleEl = host && host.querySelector ? host.querySelector('.card-title') : null;
+    const domTitle = titleEl ? String(titleEl.textContent || '') : '';
+    if (domTitle && domTitle !== name) lineName = lineNameFor(domTitle);
+  }
   entry.lineName = lineName;
   entry.line = lineName ? lineKey(lineName) : '';
   // The pre-split folded key, kept only so a line purge saved before wrapper
