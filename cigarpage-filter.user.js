@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.6
+// @version      4.9.7
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -6623,6 +6623,11 @@ const PANEL_CSS = `
   color: #8c1d16;
   font-weight: 800;
 }
+.cp-savings-banner sup {
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+}
 .cp-savings-disclaimer {
   display: block;
   margin-top: 4px;
@@ -7988,14 +7993,14 @@ function renderMemberSavings(summary) {
   const bannerClass = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
   const money = value => '$' + value.toFixed(2);
   const disclaimer =
-    '<span class="cp-savings-disclaimer">DISCLAIMER: Estimate only — the maker of this userscript assumes zero liability for inaccuracies.</span>';
+    '<span class="cp-savings-disclaimer">DISCLAIMER: Estimate only — the maker of this userscript assumes <u>zero liability for inaccuracies</u>.</span>';
   const html = emphasized
     ? 'This cart costs <strong>' +
       money(summary.savings) +
       ' less</strong> with Page Plus. Membership is $100. You do the math. ' +
-      '<a href="' +
+      '<sup><a href="' +
       escapeHtml(membershipPageUrl()) +
-      '">Join Page Plus</a> ' +
+      '">Join Page Plus</a></sup> ' +
       disclaimer
     : 'This cart costs <strong>' +
       money(summary.savings) +
