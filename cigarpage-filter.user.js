@@ -3615,7 +3615,9 @@ async function loadCatalogue(index, options) {
 async function fetchJson(url) {
   const response = await fetch(url, {
     credentials: 'omit',
-    headers: { Accept: 'application/json' },
+    // The panel marker exempts these paginated fetches from the site-pager
+    // block, so the index can load alongside (or after) an armed fill.
+    headers: { Accept: 'application/json', 'X-CP-Panel': '1' },
     cache: 'no-store',
   });
   if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -9836,11 +9838,14 @@ function onNewRows() {
     bootstrapPanel();
     return;
   }
-  // While a fill is appending batches, re-sorting and re-filtering the whole
-  // list per batch churns hundreds of nodes under the user's scroll position.
-  // Scan-and-count only, here; the fill's own completion pass (autoLoadAll)
-  // applies sorting, tabs, filters and prices once, when the walk settles.
+  // While a fill is appending batches, reveal each batch as it lands:
+  // filtering is the cheap half of the completion pass, and holding every
+  // appended row pending until the walk ends reads as a hang (the page sits
+  // at its first rows for the whole walk). Sorting and tab rebuilds still
+  // wait for the completion pass, so they do not churn under the scroll
+  // position mid-fill.
   if (listingLoad) {
+    applyFilters();
     updateBadgeText();
     return;
   }
@@ -10046,21 +10051,24 @@ async function startSession() {
     updateBadgeText();
   }
 
-  // The catalog index is loaded before the fill on deal pages: filling can add
-  // products the pages never render, and those rows are labelled from the index.
-  if (adapter.layout !== 'category') {
-    await loadEnrichmentIndex();
-    if (panel) {
+  // The catalog index loads alongside the fill, never ahead of it: making
+  // the fill wait out a 27-page index walk strands the page at its first
+  // rows for ~25s, which reads as a hang. Rows label from DOM/feed facts
+  // first and are corrected when the index lands (refreshResolvedBrands
+  // inside the loader, re-rendered here). The index fetches carry the panel
+  // marker, so the pager block armed for the fill lets them through.
+  const indexLoad = loadEnrichmentIndex()
+    .then(() => {
+      if (!panel) return;
       renderAllTabs();
       applyFilters();
       updateAllCheckboxCounts();
       updateBadgeText();
       applyDecodedPrices();
-    }
-  }
+    })
+    .catch(() => {});
 
-  // Fill the listing. On a category page this runs before enrichment, because
-  // the index is only consulted for rows that actually exist.
+  // Fill the listing.
   let fillSummary = null;
   listingLoad = autoLoadAll();
   try {
@@ -10069,11 +10077,10 @@ async function startSession() {
     listingLoad = null;
   }
 
+  await indexLoad;
   if (adapter.layout === 'category') {
-    await loadEnrichmentIndex();
-    // The index uses the same paginated search endpoint as the site's loader, so
-    // the scroll-load block is armed only after it has finished — and only when
-    // the fill itself actually ran.
+    // The scroll-load block is armed only after the index has finished —
+    // and only when the fill itself actually ran.
     if (shouldDisableSitePaging(fillSummary, adapter.layout)) disableSiteInfiniteScroll();
   }
   if (panel) {
