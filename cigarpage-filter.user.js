@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.17
+// @version      4.9.18
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1265,6 +1265,7 @@ function lineNameFor(rawName) {
   // vitola ("Ashton VSG Sampler Robusto") is trailing once cut.
   const cut = stripNameDecorations(cleaned.slice(0, index))
     .replace(/[\s\-–—,;:/"']+$/g, '')
+    .replace(/\s+\d+(?:-\d+)?\+?\s+rated\b.*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
   return stripTrailingShape(cut);
@@ -2704,6 +2705,13 @@ function resolveParentLine(parentName, keepWrapperWords) {
           // "Oliva Serie O Maduro BOX-PRESSED" it is redundant.
           let cleanedLine = name
             .replace(/\b(?:sampler|samplers|flight|tubo|tubos|gift(?:\s+set)?|combo)\s*$/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          // A trailing retailer rating ("90+ Rated", "92-95 Rated") is not
+          // part of the line. Reviewed entries above keep theirs
+          // ('La Palina 90+ Rated 2nds').
+          cleanedLine = cleanedLine
+            .replace(/\s+\d+(?:-\d+)?\+?\s+rated\b.*$/i, '')
             .replace(/\s+/g, ' ')
             .trim();
           const shapeStripped = cleanedLine
