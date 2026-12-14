@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.11
+// @version      4.9.12
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -991,6 +991,10 @@ function stripNameDecorations(text) {
     String(text == null ? '' : text)
       // Leading deal decoration ("~ Romeo 1875") is not part of the name.
       .replace(/^\s*[~:]\s*/, '')
+      // Gift appendages joined onto sampler names ("… Sampler - + Cutter",
+      // "… Series + Torch") describe the bundle, not the line.
+      .replace(/\s*-\s*\+.*$/, ' ')
+      .replace(/\s+\+\s+(?:torch|cutter|punch|lighter).*$/i, ' ')
       .replace(/\([^)]*\)/g, ' ')
       .replace(/\[[^\]]*\]/g, ' ')
       // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
@@ -1012,12 +1016,15 @@ function stripNameDecorations(text) {
       .replace(/\b\d+\s*[- ]?\s*(?:cigars?)\b/gi, ' ')
       // "Fresh Packs" describes the packaging, not the line.
       .replace(/\bfresh\s*packs?\b/gi, ' ')
+      .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+      // Trailing dash first: a dangling "-" would shield the word before it
+      // from the end-anchored strip below ("Sampler - Box/6" leaves
+      // "Sampler" once the pack count is gone).
+      .replace(/\s*[-–—]\s*$/g, ' ')
       .replace(
-        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|fiver|fivers|sampler|samplers)\s*$/gi,
+        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\s*$/gi,
         ' '
       )
-      .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
-      .replace(/\s*[-–—]\s*$/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
   );
@@ -1210,8 +1217,9 @@ function lineNameFor(rawName) {
       ? resolveParentLine(candidate, false)
       : candidate;
   }
-  return cleaned
-    .slice(0, index)
+  // Re-strip the cut prefix: a packaging word that sat mid-title before the
+  // vitola ("Ashton VSG Sampler Robusto") is trailing once cut.
+  return stripNameDecorations(cleaned.slice(0, index))
     .replace(/[\s\-–—,;:/"']+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -2641,7 +2649,29 @@ function resolveParentLine(parentName, keepWrapperWords) {
       ? direct
       : (() => {
           const override = LINE_OVERRIDE_BY_KEY.get(brandKey(name));
-          return override === undefined ? name : override;
+          if (override !== undefined) return override;
+          // No reviewed decision: trailing packaging words on the family
+          // name itself describe the pack, not the line. Reviewed entries
+          // above keep their exact values. A trailing shape word
+          // ("Box-Pressed", "BP") is stripped only when a wrapper word
+          // already differentiates the line: in "Cain Nub Box-Pressed"
+          // (reviewed passthrough) the shape IS the distinguisher, in
+          // "Oliva Serie O Maduro BOX-PRESSED" it is redundant.
+          let cleanedLine = name
+            .replace(/\b(?:sampler|samplers|flight|tubo|tubos|gift(?:\s+set)?|combo)\s*$/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const shapeStripped = cleanedLine
+            .replace(/\s*\b(?:bp|box[-\s]?pressed)\s*$/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (
+            shapeStripped &&
+            nameTokens(shapeStripped).some(token => WRAPPER_TOKEN_SET.has(token.toLowerCase()))
+          ) {
+            cleanedLine = shapeStripped;
+          }
+          return cleanedLine;
         })();
   return keepWrapperWords ? withWrapperWords(name, line) : line;
 }
