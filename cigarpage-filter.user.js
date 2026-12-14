@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.24
+// @version      4.9.25
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -3608,33 +3608,37 @@ function createEnrichmentIndex() {
   // "Oliva Serie V Melanio" — which is what a shopper calls the line. A row's own
   // title carries the size and packaging on top of it, so the family name is the
   // better authority when the catalogue knows the pack.
+  // Choose among shared-SKU candidate parents by how much of the row title
+  // each name accounts for. An ambiguous SKU with no matching title is not
+  // evidence for any parent.
+  function pickCandidateByTitle(candidates, title) {
+    const titleKey = brandKey(title);
+    if (!titleKey) return '';
+    let best = null;
+    let bestScore = 0;
+    for (const candidate of candidates) {
+      const nameKey = brandKey(candidate.name);
+      if (!nameKey) continue;
+      const score =
+        titleKey === nameKey
+          ? nameKey.length + 1
+          : titleKey.startsWith(nameKey + ' ')
+            ? nameKey.length
+            : 0;
+      if (score > bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+    return best && best.name ? best.name : '';
+  }
+
   function productNameForSku(sku, title) {
     const key = normalizeSku(sku);
     if (!key) return '';
     const candidates = productNamesBySku.get(key) || [];
     if (candidates.length === 1) return candidates[0].name || '';
-    if (candidates.length > 1) {
-      const titleKey = brandKey(title);
-      if (!titleKey) return '';
-      let best = null;
-      let bestScore = 0;
-      for (const candidate of candidates) {
-        const nameKey = brandKey(candidate.name);
-        if (!nameKey) continue;
-        const score =
-          titleKey === nameKey
-            ? nameKey.length + 1
-            : titleKey.startsWith(nameKey + ' ')
-              ? nameKey.length
-              : 0;
-        if (score > bestScore) {
-          best = candidate;
-          bestScore = score;
-        }
-      }
-      // An ambiguous SKU with no matching title is not evidence for any parent.
-      return best && best.name ? best.name : '';
-    }
+    if (candidates.length > 1) return pickCandidateByTitle(candidates, title);
     const variant = variantsBySku.get(key);
     if (variant && variant.name) return variant.name;
     const product = productsBySku.get(key);
@@ -3642,6 +3646,13 @@ function createEnrichmentIndex() {
     for (const alias of singlesAliases(key)) {
       const aliasCandidates = productNamesBySku.get(alias) || [];
       if (aliasCandidates.length === 1) return aliasCandidates[0].name || '';
+      if (aliasCandidates.length > 1) {
+        // Shared alias SKU: the title chooses, as on the exact path. Falling
+        // back to the last-loaded variant here picks whichever product was
+        // indexed last, which can be a different family entirely.
+        const picked = pickCandidateByTitle(aliasCandidates, title);
+        if (picked) return picked;
+      }
       const aliasVariant = variantsBySku.get(alias);
       if (aliasVariant && aliasVariant.name) return aliasVariant.name;
       const aliasProduct = productsBySku.get(alias);
