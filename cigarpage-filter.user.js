@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.21
+// @version      4.9.22
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1253,6 +1253,29 @@ function canonicalBrandPrefix(text) {
   }
 }
 
+// Whether any directory brand appears in the text, through the panel's
+// brand index when one exists. A title-derived candidate with no brand in
+// it is a retailer series name ("30-Rack Stacked Pack"), not a line.
+// Without an index the question cannot be asked, so the text passes.
+function hasDirectoryBrand(text) {
+  try {
+    const index = typeof brandIndex !== 'undefined' ? brandIndex : null;
+    if (!index || typeof index.resolveTitle !== 'function') return true;
+    if (index.resolveTitle(text)) return true;
+    // Punctuation variants ("EP Carrillo" for "E.P. Carrillo") miss the
+    // padded match above; a squashed prefix match still names the house.
+    if (typeof index.names === 'function') {
+      const squashedText = brandKey(text).replace(/ /g, '');
+      return index
+        .names()
+        .some(name => squashedText.startsWith(brandKey(name).replace(/ /g, '')));
+    }
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
+
 function lineNameFor(rawName) {
   const cleaned = stripNameDecorations(
     String(rawName == null ? '' : rawName)
@@ -1290,6 +1313,7 @@ function lineNameFor(rawName) {
     // A one-word candidate is just a brand (or a lone vitola): no line there.
     if (!/\s/.test(candidate.trim())) return '';
     if (VITOLA_WORDS.includes(brandKey(candidate))) return '';
+    if (!hasDirectoryBrand(candidate)) return '';
     return typeof resolveParentLine === 'function'
       ? resolveParentLine(candidate, false)
       : candidate;
@@ -1301,7 +1325,8 @@ function lineNameFor(rawName) {
     .replace(/\s+\d+(?:-\d+)?\+?\s+rated\b.*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return expandTrailingWrapperAbbrev(stripTrailingShape(cut));
+  const result = expandTrailingWrapperAbbrev(stripTrailingShape(cut));
+  return hasDirectoryBrand(result) ? result : '';
 }
 
 // Identity for a line, compared the same way brand names are.
