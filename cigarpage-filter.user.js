@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.16
+// @version      4.9.17
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -936,7 +936,7 @@ const BRAND_VITOLA_ENTRIES = [
   // Nickname vitolas observed on live sale pages (2026-12 audit): the word
   // is the size's marketing name, so it must not ride into the line.
   { brand: 'Rocky Patel', vitola: 'fifty five', size: '5.5x55', evidence: 'catalogue label KB-RP25555-20-B' },
-  { brand: 'Drew Estate', vitola: 'grand templar', size: '6.0x50', evidence: 'catalogue label KB-DER6050-20-B' },
+  { brand: 'Drew Estate', vitola: 'gran templar', size: '6.0x50', evidence: 'catalogue label KB-DER6050-20-B' },
   { brand: 'Romeo y Julieta', vitola: 'exhibicion', size: '6.0x50', evidence: 'catalogue label KB-ROA6050-10-QA1' },
   { brand: 'Crowned Heads', vitola: 'topes', size: '4.8x56', evidence: 'catalogue label KB-CHI4856-21-QA1' },
   { brand: 'Crowned Heads', vitola: 'edmundo', size: '5.3x52', evidence: 'catalogue label KB-CHO5352-21-QA1' },
