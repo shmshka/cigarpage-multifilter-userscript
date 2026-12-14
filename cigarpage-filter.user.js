@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.9
+// @version      4.9.10
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -6977,12 +6977,16 @@ function lineOf(entry) {
     const domTitle = titleEl ? String(titleEl.textContent || '') : '';
     if (domTitle && domTitle !== name) lineName = lineNameFor(domTitle);
   }
+  // A two-blend bundle ("Alpha vs Beta") has no single line: naming the pair
+  // would hide exactly one SKU under a "line" label. Offer no line at all.
+  if (/\b(vs\.?|versus)\b/i.test(lineName)) lineName = '';
   entry.lineName = lineName;
   entry.line = lineName ? lineKey(lineName) : '';
   // The pre-split folded key, kept only so a line purge saved before wrapper
   // variants became discrete lines still hides its variants.
   const foldedName = parent ? foldedLineForParentName(parent) : lineName;
-  entry.foldedLine = foldedName ? lineKey(foldedName) : entry.line;
+  entry.foldedLine =
+    foldedName && !/\b(vs\.?|versus)\b/i.test(foldedName) ? lineKey(foldedName) : entry.line;
   return entry.line;
 }
 
