@@ -166,5 +166,4 @@ the cigars) coming:
 [![Donate](https://img.shields.io/badge/Donate-PayPal-00457C?logo=paypal&logoColor=white&style=for-the-badge)](https://www.paypal.me/shmshka)
 <sub>[paypal.me/shmshka](https://www.paypal.me/shmshka)</sub>
 
-Changes are listed in [CHANGELOG.md](CHANGELOG.md). Released under the
-[MIT License](LICENSE).
+Released under the [MIT License](LICENSE).

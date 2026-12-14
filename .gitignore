@@ -22,6 +22,7 @@ skills/
 infographic/build/
 infographic/out/
 PLAN.md
+CHANGELOG.md
 POST_*.md
 cigarpage-diagnostic.user.js
 package.json
