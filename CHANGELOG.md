@@ -16,6 +16,18 @@ in the script header. Earlier history is in the git log.
   re-selects the candidate that just failed.
 - Titles whose only size marker is a bare dimension ("(6\"x52)") now yield
   a line name instead of no line; sampler rows still get none.
+- The fill starts immediately (the catalog index loads alongside it) and
+  rows reveal batch by batch; panel counts and tab lists track the fill
+  live instead of updating only when it completes.
+- Line identification pass across every current sale: two-blend "vs"
+  bundles and retailer series prefixes ("30-Rack Stacked Pack") get no
+  line; trailing sampler/format words, retailer ratings and leading deal
+  decoration ("~") no longer ride into line names; brand-only and
+  shape-only lines gain the wrapper word the title states; nickname
+  vitolas (Fifty-Five, Exhibicion, 942, Delicado…) cut on both derivation
+  paths; abbreviated brands ("Penn Std", "Hab.") canonicalize to their
+  spelled-out siblings; single-line samplers ("Oliva Serie V Sampler")
+  resolve to their line; shared-SKU alias parents are chosen by title.
 
 ## 4.9.0 — 2026-12-11
 
