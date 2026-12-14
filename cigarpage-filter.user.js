@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.13
+// @version      4.9.14
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -6962,9 +6962,10 @@ function roundRangeValue(value, step, direction) {
 // the product title is the only evidence of the marque.
 function brandOf(entry) {
   if (entry.brand !== undefined) return entry.brand;
-  const resolved = enrichment
-    ? enrichment.resolve(entry.data)
-    : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
+  const resolved =
+    enrichment && typeof enrichment.resolve === 'function'
+      ? enrichment.resolve(entry.data)
+      : { brand: entry.data.brand, sku: entry.data.sku, source: entry.data.brand ? 'dom' : 'none' };
 
   const title = entry.data && entry.data.name ? entry.data.name : '';
   let canonical = resolved.brand
@@ -7014,6 +7015,47 @@ function skuOf(entry) {
 // category card is itself a product family, so its own name is the answer. Only
 // when neither is available does it fall back to reading the title, which is what
 // a sale advertises for a product the catalogue does not list.
+// The brand plus the first wrapper word the row's title states, for rows
+// whose derived line is only the brand. Wrapper variants are discrete
+// lines in this panel, so "Nicaraguan Overruns" + title "…Robusto Maduro…"
+// is "Nicaraguan Overruns Maduro", matching its catalogued siblings.
+// Returns '' when the title states no wrapper word.
+const WRAPPER_ABBREV_DISPLAY = { hab: 'Habano', mad: 'Maduro', nat: 'Natural' };
+
+function wrapperAppendedLine(entry, brand) {
+  const wrapperSet = new Set(
+    (typeof WRAPPER_WORDS !== 'undefined' ? WRAPPER_WORDS : []).map(word =>
+      String(word)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+    )
+  );
+  const brandTokens = new Set(lineKey(brand).split(' ').filter(Boolean));
+  const texts = [entry.data && entry.data.name ? String(entry.data.name) : ''];
+  try {
+    const host = entry.hideTarget || entry.row;
+    const titleEl = host && host.querySelector ? host.querySelector('.card-title') : null;
+    if (titleEl && titleEl.textContent) texts.push(String(titleEl.textContent));
+  } catch (_) {}
+  const displayFor = core =>
+    WRAPPER_ABBREV_DISPLAY[core] || core.charAt(0).toUpperCase() + core.slice(1);
+  for (const text of texts) {
+    const tokens = text
+      .split(/[^A-Za-z0-9.]+/)
+      .map(token => token.toLowerCase().replace(/[^a-z0-9]/g, ''))
+      .filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const pair = tokens[i] + ' ' + (tokens[i + 1] || '');
+      if (pair === 'shade grown' || pair === 'sun grown') {
+        return brand + ' ' + displayFor(tokens[i]) + ' Grown';
+      }
+      if (brandTokens.has(tokens[i])) continue;
+      if (wrapperSet.has(tokens[i])) return brand + ' ' + displayFor(tokens[i]);
+    }
+  }
+  return '';
+}
+
 function lineOf(entry) {
   if (entry.line !== undefined) return entry.line;
   const row = entry.data || {};
@@ -7037,13 +7079,35 @@ function lineOf(entry) {
   // A two-blend bundle ("Alpha vs Beta") has no single line: naming the pair
   // would hide exactly one SKU under a "line" label. Offer no line at all.
   if (/\b(vs\.?|versus)\b/i.test(lineName)) lineName = '';
-  entry.lineName = lineName;
-  entry.line = lineName ? lineKey(lineName) : '';
   // The pre-split folded key, kept only so a line purge saved before wrapper
   // variants became discrete lines still hides its variants.
-  const foldedName = parent ? foldedLineForParentName(parent) : lineName;
-  entry.foldedLine =
-    foldedName && !/\b(vs\.?|versus)\b/i.test(foldedName) ? lineKey(foldedName) : entry.line;
+  let foldedName = parent ? foldedLineForParentName(parent) : lineName;
+  if (/\b(vs\.?|versus)\b/i.test(foldedName)) foldedName = '';
+  // A candidate that is only the brand would split a wrapper family when
+  // siblings carry the wrapper ("Nicaraguan Overruns" beside "…Maduro"):
+  // prepend the brand to the wrapper word the title states so the row
+  // joins its siblings. With no wrapper stated the brand-only line stands
+  // (it is the reviewed purge key for "Montecristo Robusto" &c).
+  if (brandIndex) {
+    let brand = '';
+    try {
+      brand = brandOf(entry);
+    } catch (_) {}
+    if (brand && brand !== 'Unknown') {
+      const brandKeyVal = lineKey(brand);
+      const brandOnly = value => !!value && lineKey(value) === brandKeyVal;
+      if (brandOnly(lineName) || brandOnly(foldedName)) {
+        const wrapped = wrapperAppendedLine(entry, brand);
+        if (wrapped) {
+          if (brandOnly(lineName)) lineName = wrapped;
+          if (brandOnly(foldedName)) foldedName = wrapped;
+        }
+      }
+    }
+  }
+  entry.lineName = lineName;
+  entry.line = lineName ? lineKey(lineName) : '';
+  entry.foldedLine = foldedName ? lineKey(foldedName) : entry.line;
   return entry.line;
 }
 
