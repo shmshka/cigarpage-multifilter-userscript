@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.23
+// @version      4.9.24
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -333,6 +333,7 @@ const VITOLA_WORDS = [
   'armadas',
   'gigantor',
   'salamone',
+  'magnum',
   // Shapes the catalogue sells under their own name, confirmed against SKU size
   // codes rather than guessed: "pig" is 4.2"x60 (Under 5 / Flying Pig),
   // "mandible" 4.5"x60 (Asylum Insidious), "bully" 5"x50 (Drew Estate),
@@ -948,6 +949,7 @@ const BRAND_VITOLA_ENTRIES = [
   { brand: 'Joya de Nicaragua', vitola: 'la niveladora', size: '6.0x52', evidence: 'catalogue label KB-JDA6052' },
   { brand: 'Penn Standard', vitola: 'delicado', size: '5.6x46', evidence: 'catalogue label KB-PNG5646' },
   { brand: 'Penn Standard', vitola: '942', size: '9.0x42', evidence: 'catalogue label KB-PNS9042-20-B (9x42)' },
+  { brand: 'Romeo y Julieta', vitola: 'clemenceau', size: '6.0x50', evidence: 'catalogue label KB-ROA6050-T-10-QA1' },
 ];
 
 // Brand-scoped vitolas by brandKey, split into single words and phrases. Built
@@ -1015,8 +1017,8 @@ function stripNameDecorations(text) {
       // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
       // to go before the plain NxN rule, which would otherwise consume the
       // "2x54" tail and leave "5 1/" behind.
-      .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|”|''|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
-      .replace(/\b\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
+      .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|“|”|'|‘|’|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
+      .replace(/\b\d+(?:\.\d+)?\s*(?:"|“|”|'|‘|’|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
       .replace(/\b\d+(?:\.\d+)?\s*[x×]\s*\d+\b/g, ' ')
       // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
       // word only counts when a quantity follows or it ends the name: "Box-Pressed"
@@ -1037,7 +1039,7 @@ function stripNameDecorations(text) {
       // "Sampler" once the pack count is gone).
       .replace(/\s*[-–—]\s*$/g, ' ')
       .replace(
-        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\s*$/gi,
+        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers|grip)\s*$/gi,
         ' '
       )
       .replace(/\s+/g, ' ')
@@ -1052,7 +1054,7 @@ function dimensionIndexOf(text) {
     .toLowerCase()
     .replace(/([a-z])-([a-z])/g, '$1 $2');
   const match =
-    /(?:^|[\s\-/(])\d+(?:\.\d+)?\s*(?:"|”|''|in(?:ches)?)?\s*(?:x|×)\s*\d{2,3}(?=$|[\s\-/,)])/i.exec(
+    /(?:^|[\s\-/(])\d+(?:\.\d+)?\s*(?:"|“|”|'|‘|’|in(?:ches)?)?\s*(?:x|×)\s*\d{2,3}(?=$|[\s\-/,)])/i.exec(
       lower
     );
   if (!match) return -1;
@@ -1300,36 +1302,107 @@ function lineNameFor(rawName) {
   const index = vitolaIndex(canonicalCleaned, { avoidBrandWords: true });
   if (index === 0) return '';
   if (index < 0) {
-    // No vitola word survived stripping, but the title named its size as a
-    // bare dimension ("Rough Cuts Halfpint Natural (4.7\"x32)"). The line is
-    // the text before that dimension, and only when everything after it is
-    // packaging the stripper removes: a sampler or a trailing edition word
-    // would otherwise publish a guessed line — or worse, the real family's
-    // key — from one bundle row. A dimension inside a leading brand name
-    // does not count, and a candidate that is only the brand is no line.
+    // No vitola word survived stripping. Two narrower evidences can still
+    // name the line, in order:
+    //
+    // 1. The title named its size as a bare dimension ("Rough Cuts
+    //    Halfpint Natural (4.7\"x32)"): the text before it is the line,
+    //    only when everything after it is packaging the stripper removes.
+    //    A sampler or trailing edition word would otherwise publish a
+    //    guessed line — or worse, the real family's key — from one bundle
+    //    row. A dimension inside a leading brand name does not count, and
+    //    a candidate that is only the brand is no line.
+    // 2. The cleaned text itself ("Oliva Serie V Sampler" → "Oliva Serie
+    //    V"): a directory brand leads it, more than the brand alone
+    //    remains, no bundle wording survives stripping, and no second
+    //    house is named. A mixed sampler keeps no line rather than
+    //    minting one from its longest name.
     const raw = String(rawName == null ? '' : rawName);
+    const bundleWord = /\b(samplers?|assorted|flight|megatron|throwdown|collections?)\b/i;
     const at = dimensionIndexOf(raw);
-    if (at <= 0) return '';
     const span = brandSpanFor(raw);
-    if (span > 0 && at < span) return '';
-    if (/\b(samplers?|assorted|flight|megatron|throwdown|collections?)\b/i.test(raw.slice(0, at))) {
-      return '';
+    let dimensionLine = '';
+    if (at > 0 && !(span > 0 && at < span) && !bundleWord.test(raw.slice(0, at))) {
+      const suffix = stripNameDecorations(raw.slice(at))
+        .replace(/^[^a-z0-9]+/i, '')
+        .replace(/[^a-z0-9]+$/i, '');
+      if (!suffix) {
+        const candidate = stripNameDecorations(raw.slice(0, at))
+          .replace(/[\s\-–—,;:/"'(]+$/, '')
+          .trim();
+        if (
+          candidate &&
+          /\s/.test(candidate.trim()) &&
+          !VITOLA_WORDS.includes(brandKey(candidate)) &&
+          !isBrandlessSeriesCandidate(candidate)
+        ) {
+          dimensionLine =
+            typeof resolveParentLine === 'function'
+              ? resolveParentLine(candidate, false)
+              : candidate;
+        }
+      }
     }
-    const suffix = stripNameDecorations(raw.slice(at))
-      .replace(/^[^a-z0-9]+/i, '')
-      .replace(/[^a-z0-9]+$/i, '');
-    if (suffix) return '';
-    const candidate = stripNameDecorations(raw.slice(0, at))
-      .replace(/[\s\-–—,;:/"'(]+$/, '')
-      .trim();
-    if (!candidate) return '';
-    // A one-word candidate is just a brand (or a lone vitola): no line there.
-    if (!/\s/.test(candidate.trim())) return '';
-    if (VITOLA_WORDS.includes(brandKey(candidate))) return '';
-    if (isBrandlessSeriesCandidate(candidate)) return '';
-    return typeof resolveParentLine === 'function'
-      ? resolveParentLine(candidate, false)
-      : candidate;
+    if (dimensionLine) return dimensionLine;
+    // The cleaned-text fallback inherits the dimension suffix rule: when the
+    // raw title states a dimension, text after it must clean to packaging
+    // only, or the cleaned name still carries post-size words.
+    const suffixClean =
+      at <= 0 ||
+      !stripNameDecorations(raw.slice(at))
+        .replace(/^[^a-z0-9]+/i, '')
+        .replace(/[^a-z0-9]+$/i, '');
+    const cspan = brandSpanFor(canonicalCleaned);
+    if (suffixClean && cspan > 0 && cspan < canonicalCleaned.length) {
+      const rest = canonicalCleaned.slice(cspan).trim();
+      const restTokens = rest
+        .split(/[^A-Za-z0-9.]+/)
+        .map(token => token.toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .filter(Boolean);
+      // Origin words describe leaf, not line ("El Titan de Bronze
+      // Nicaragua" is the brand alone); a remainder of only those is none.
+      const originWords = new Set([
+        'nicaragua',
+        'nicaraguan',
+        'dominican',
+        'honduras',
+        'honduran',
+        'cuba',
+        'cuban',
+        'mexico',
+        'mexican',
+        'peru',
+        'brazil',
+        'indonesia',
+        'philippines',
+      ]);
+      const onlyWrapperWords =
+        restTokens.length > 0 &&
+        restTokens.every(
+          token => WRAPPER_TOKEN_SET_FOR_SHAPE.has(token) || originWords.has(token)
+        );
+      if (
+        rest &&
+        !onlyWrapperWords &&
+        !bundleWord.test(rest) &&
+        !/\b(vs\.?|versus)\b/i.test(canonicalCleaned)
+      ) {
+        let multi = false;
+        try {
+          const idx = typeof brandIndex !== 'undefined' ? brandIndex : null;
+          if (idx && typeof idx.brandsInTitle === 'function' && typeof idx.resolve === 'function') {
+            const primary = idx.resolve(canonicalCleaned.slice(0, cspan), '');
+            multi = idx.brandsInTitle(canonicalCleaned, primary).length > 0;
+          }
+        } catch (_) {}
+        if (!multi) {
+          return typeof resolveParentLine === 'function'
+            ? resolveParentLine(canonicalCleaned, false)
+            : canonicalCleaned;
+        }
+      }
+    }
+    return '';
   }
   // Re-strip the cut prefix: a packaging word that sat mid-title before the
   // vitola ("Ashton VSG Sampler Robusto") is trailing once cut.
