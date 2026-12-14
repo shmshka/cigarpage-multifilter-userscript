@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.10
+// @version      4.9.11
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -226,6 +226,9 @@ function cleanBrand(raw) {
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/\s+/g, ' ')
+    // Deal decoration ("~ Romeo 1875", ": Catchin' Deers") is not part of
+    // the name; left in place it leaks into line labels and keys.
+    .replace(/^\s*[~:]\s*/, '')
     .trim();
 }
 
@@ -986,6 +989,8 @@ const VITOLA_PHRASES = [
 function stripNameDecorations(text) {
   return (
     String(text == null ? '' : text)
+      // Leading deal decoration ("~ Romeo 1875") is not part of the name.
+      .replace(/^\s*[~:]\s*/, '')
       .replace(/\([^)]*\)/g, ' ')
       .replace(/\[[^\]]*\]/g, ' ')
       // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
