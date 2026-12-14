@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.12
+// @version      4.9.13
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1177,6 +1177,27 @@ function vitolaIndex(text, options) {
 // called "El" and a button offering to hide every El Titan de Bronze cigar as
 // "El". The guard is a fact rather than a heuristic — the word is one the brand
 // directory uses — so it needs no brand detection in the title.
+// A trailing shape word ("Box-Pressed", "BP") comes off a derived line only
+// when a wrapper word already differentiates it: in "Cain Nub Box-Pressed"
+// the shape IS the distinguisher (reviewed), in "Oliva Serie O Maduro
+// BOX-PRESSED" it is redundant. Mirrors resolveParentLine in lines.js.
+const WRAPPER_TOKEN_SET_FOR_SHAPE = new Set(
+  WRAPPER_WORDS.map(word => String(word).toLowerCase().replace(/[^a-z0-9]/g, ''))
+);
+
+function stripTrailingShape(text) {
+  const stripped = String(text || '')
+    .replace(/\s*\b(?:bp|box[-\s]?pressed)\s*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return text;
+  const hasWrapper = stripped
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .some(token => WRAPPER_TOKEN_SET_FOR_SHAPE.has(token.toLowerCase()));
+  return hasWrapper ? stripped : text;
+}
+
 function lineNameFor(rawName) {
   const cleaned = stripNameDecorations(
     String(rawName == null ? '' : rawName)
@@ -1219,10 +1240,11 @@ function lineNameFor(rawName) {
   }
   // Re-strip the cut prefix: a packaging word that sat mid-title before the
   // vitola ("Ashton VSG Sampler Robusto") is trailing once cut.
-  return stripNameDecorations(cleaned.slice(0, index))
+  const cut = stripNameDecorations(cleaned.slice(0, index))
     .replace(/[\s\-–—,;:/"']+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  return stripTrailingShape(cut);
 }
 
 // Identity for a line, compared the same way brand names are.
