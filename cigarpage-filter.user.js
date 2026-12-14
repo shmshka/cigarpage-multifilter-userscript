@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.25
+// @version      4.9.26
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -950,6 +950,8 @@ const BRAND_VITOLA_ENTRIES = [
   { brand: 'Penn Standard', vitola: 'delicado', size: '5.6x46', evidence: 'catalogue label KB-PNG5646' },
   { brand: 'Penn Standard', vitola: '942', size: '9.0x42', evidence: 'catalogue label KB-PNS9042-20-B (9x42)' },
   { brand: 'Romeo y Julieta', vitola: 'clemenceau', size: '6.0x50', evidence: 'catalogue label KB-ROA6050-T-10-QA1' },
+  { brand: 'Aging Room', vitola: 'rapido', size: '5.0x48', evidence: 'catalogue label KB-BBS5048 (sale census)' },
+  { brand: 'Romeo by Romeo y Julieta', vitola: 'piramides', size: '6.1x52', evidence: 'catalogue label KB-ROY6152-QA1 (sale census)' },
 ];
 
 // Brand-scoped vitolas by brandKey, split into single words and phrases. Built
@@ -1004,14 +1006,19 @@ const VITOLA_PHRASES = [
 // Packaging and size decorations that sit after the line and must not become part
 // of it: '(5.5"x44)', '[Mazo/25]', '- 5 Cigars', '5pk', 'Box of 10'.
 function stripNameDecorations(text) {
-  return (
-    String(text == null ? '' : text)
+  let result = String(text == null ? '' : text)
       // Leading deal decoration ("~ Romeo 1875") is not part of the name.
       .replace(/^\s*[~:]\s*/, '')
       // Gift appendages joined onto sampler names ("… Sampler - + Cutter",
-      // "… Series + Torch") describe the bundle, not the line.
+      // "… Series + Torch", "… Sampler and Wine Key", "… & Flask",
+      // "… w/ Gift Box") describe the bundle, not the line.
       .replace(/\s*-\s*\+.*$/, ' ')
-      .replace(/\s+\+\s+(?:torch|cutter|punch|lighter).*$/i, ' ')
+      .replace(/\s+\+\s+.*\b(?:torch|cutter|punch|lighter)\b.*$/i, ' ')
+      .replace(/\s+(?:and|&|with|w\/)\s+(?:a\s+)?(?:free\s+)?.*\b(?:wine\s*key|flask)\b.*$/i, ' ')
+      .replace(/\s+(?:w\/|with)\s+gift\s+box\s*$/i, ' ')
+      .replace(/\s+gift\s+box\s*$/i, ' ')
+      .replace(/\s+assorted\s+(?:ashtray|torch|cutter|lighter)\b.*$/i, ' ')
+      .replace(/\s+treasure\s+box\s*$/i, ' ')
       .replace(/\([^)]*\)/g, ' ')
       .replace(/\[[^\]]*\]/g, ' ')
       // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
@@ -1027,24 +1034,55 @@ function stripNameDecorations(text) {
         /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
         ' '
       )
+      .replace(/\bset\s+of\s+\d+\b/gi, ' ')
+      // "Collection II" at the end is the pack's edition number, not name.
+      // This runs before the quantity rule below, which would eat the
+      // word "Collection" and leave the numeral stranded.
+      .replace(/\s+collections?\s+(?:i{1,3}|iv|2|3|4)\s*$/gi, ' ')
+      // Quantity-led pack phrases sit mid-title ("Perdomo Connoisseur
+      // 12-Cigar Sampler Collection Connecticut"): the whole phrase is
+      // packaging, whatever wrapper word follows it.
+      .replace(
+        /\b\d+\s*[- ]?\s*cigars?\s+(?:(?:samplers?|flights?|collections?|assortments?|combos?|grips?|stackers?|sixers?)\s+)+/gi,
+        ' '
+      )
+      .replace(/\b(?:samplers?|flights?)\s+(?:collections?|assortments?|combos?)\b/gi, ' ')
+      .replace(/\bflights?\s+samplers?\b/gi, ' ')
+      .replace(/\b(?:dime|quarter)\s+packs?\b/gi, ' ')
+      .replace(/\bstacked\s+packs?\b/gi, ' ')
       // "5pk", "10-pack", "20ct" and "12-Cigar" put the quantity first. This
       // runs before the trailing-word rule, or "5-Pack" loses only "Pack".
       .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
       .replace(/\b\d+\s*[- ]?\s*(?:cigars?)\b/gi, ' ')
+      // A digit-star rating ("5-Star", "15-Star") is not part of the line.
+      .replace(/\s*\b\d+\s*-\s*star\b/gi, ' ')
       // "Fresh Packs" describes the packaging, not the line.
       .replace(/\bfresh\s*packs?\b/gi, ' ')
       .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
       // Trailing dash first: a dangling "-" would shield the word before it
       // from the end-anchored strip below ("Sampler - Box/6" leaves
       // "Sampler" once the pack count is gone).
-      .replace(/\s*[-–—]\s*$/g, ' ')
-      .replace(
-        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers|grip)\s*$/gi,
-        ' '
-      )
+      .replace(/\s*[-–—]\s*$/g, ' ');
+  // Trailing pack phrases repeat ("Tubos Grip", "Sampler Collection",
+  // "… Dime"), and a strip can leave a dangling connector or separator
+  // behind ("… w/"), so peel until the name stops changing. "Selection"
+  // is deliberately absent: it ends real lines ("Premium Selection").
+  const trailingPack =
+    /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|packs?|pk|fivers?|samplers?|grip|gift|flights?|dime|collections?|assortments?|combos?|stackers?|sixers?|tubos?|deluxe|ultimate|treasure)\s*$/i;
+  for (;;) {
+    const next = result
+      .replace(/\s*#\d+\s*$/, ' ')
+      .replace(trailingPack, ' ')
+      .replace(/\s+(?:w\/|and|&|with|\+)\s*$/i, ' ')
+      .replace(/[\s\-–—,;:/"']+$/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim()
-  );
+      .trim();
+    if (next === result) break;
+    result = next;
+  }
+  // A quantity pack stripped from the front can leave its colon behind
+  // ("3-Pack: …"), which is not part of the name either.
+  return result.replace(/^[~:\-–—,;\/\s]+/, '').trim();
 }
 
 // Where a bare dimension ("6\"x52", "5.5 x 44") starts in a title, or -1.
@@ -1318,7 +1356,13 @@ function lineNameFor(rawName) {
     //    house is named. A mixed sampler keeps no line rather than
     //    minting one from its longest name.
     const raw = String(rawName == null ? '' : rawName);
-    const bundleWord = /\b(samplers?|assorted|flight|megatron|throwdown|collections?)\b/i;
+    // "Collection" is absent on purpose: after stripping it survives only
+    // as a name word ("Summer Collection"), never as packaging.
+    const bundleWord = /\b(samplers?|assorted|flights?|megatron|throwdown)\b/i;
+    const packEvidence =
+      /\b(samplers?|flights?|collections?|assortments?|combos?|grips?|dime|stackers?|sixers?|fivers?|gift\s*box|tubos?)\b|\bbox\s+of\s+\d+|\d+\s*[- ]?\s*cigars?\b/i.test(
+        raw
+      );
     const at = dimensionIndexOf(raw);
     const span = brandSpanFor(raw);
     let dimensionLine = '';
@@ -1353,7 +1397,29 @@ function lineNameFor(rawName) {
         .replace(/^[^a-z0-9]+/i, '')
         .replace(/[^a-z0-9]+$/i, '');
     const cspan = brandSpanFor(canonicalCleaned);
-    if (suffixClean && cspan > 0 && cspan < canonicalCleaned.length) {
+    // A pack name that cleans down to the brand alone ("Oscar Valladares
+    // Collection - Box of 12") still names its line: the raw title's pack
+    // wording is the evidence, so the brand-only remainder is allowed.
+    const brandOnlyPack = cspan > 0 && cspan === canonicalCleaned.length && packEvidence;
+    // No directory brand leads the cleaned name ("Full & Fulsome … Grip",
+    // "Hammersmith Combo Pack"): the pack wording in the raw title is the
+    // evidence instead. Retailer series titles (digit-led "30-Rack …",
+    // "… Stacked Pack") and curated bundles ("Best of …", "Build Your
+    // Own …") name no single line, a stated dimension belongs to the
+    // dimension fallback above, and a lone vitola word is a size.
+    const cleanedTokens = canonicalCleaned.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    const spanlessPack =
+      cspan === 0 &&
+      at <= 0 &&
+      packEvidence &&
+      !/^\s*\d+\s*[- ]?\s*(?:rack|pack|ct|count|cigars?)\b/i.test(raw) &&
+      !/\bstacked\s+pack\b/i.test(raw) &&
+      !/^\s*(?:best\s+of|build\s+your\s+own|pick\s+your\s+own)\b/i.test(raw) &&
+      (cleanedTokens.length > 1 || !VITOLA_WORDS.includes(brandKey(canonicalCleaned)));
+    if (
+      suffixClean &&
+      ((cspan > 0 && (cspan < canonicalCleaned.length || brandOnlyPack)) || spanlessPack)
+    ) {
       const rest = canonicalCleaned.slice(cspan).trim();
       const restTokens = rest
         .split(/[^A-Za-z0-9.]+/)
@@ -1382,7 +1448,7 @@ function lineNameFor(rawName) {
           token => WRAPPER_TOKEN_SET_FOR_SHAPE.has(token) || originWords.has(token)
         );
       if (
-        rest &&
+        (rest || brandOnlyPack) &&
         !onlyWrapperWords &&
         !bundleWord.test(rest) &&
         !/\b(vs\.?|versus)\b/i.test(canonicalCleaned)
@@ -1390,7 +1456,7 @@ function lineNameFor(rawName) {
         let multi = false;
         try {
           const idx = typeof brandIndex !== 'undefined' ? brandIndex : null;
-          if (idx && typeof idx.brandsInTitle === 'function' && typeof idx.resolve === 'function') {
+          if (cspan > 0 && idx && typeof idx.brandsInTitle === 'function' && typeof idx.resolve === 'function') {
             const primary = idx.resolve(canonicalCleaned.slice(0, cspan), '');
             multi = idx.brandsInTitle(canonicalCleaned, primary).length > 0;
           }
@@ -1411,7 +1477,14 @@ function lineNameFor(rawName) {
     .replace(/\s+\d+(?:-\d+)?\+?\s+rated\b.*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const result = expandTrailingWrapperAbbrev(stripTrailingShape(cut));
+  // A shape word mid-name ("Florida Man Box Pressed Casa Antigua") is
+  // packaging once more name follows it; a trailing shape stays for
+  // stripTrailingShape to judge by the wrapper-word rule.
+  const midShape = cut
+    .replace(/\b(?:bp|box[-\s]?pressed)\b(?=\s+\S)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const result = expandTrailingWrapperAbbrev(stripTrailingShape(midShape));
   return isBrandlessSeriesCandidate(result) ? '' : result;
 }
 
@@ -2605,6 +2678,7 @@ const LINE_OVERRIDES = {
   'Flor de Oliva Gigante': 'Flor de Oliva',
   'Fugazi Cigar of the Year - Compare to Cuban Cohiba Behike': 'Fugazi Cigar of the Year',
   'Game by Garcia y Vega Cigarillos': 'Game by Garcia y Vega',
+  'Gold Standard': 'Penn Standard Gold Standard',
   'Grande y Gordo Nicaragua Connecticut': 'Grande y Gordo Nicaragua',
   'Grande y Gordo Nicaragua Habano': 'Grande y Gordo Nicaragua',
   'Grande y Gordo Nicaragua Maduro': 'Grande y Gordo Nicaragua',
@@ -2887,10 +2961,21 @@ function resolveParentLine(parentName, keepWrapperWords) {
           // already differentiates the line: in "Cain Nub Box-Pressed"
           // (reviewed passthrough) the shape IS the distinguisher, in
           // "Oliva Serie O Maduro BOX-PRESSED" it is redundant.
-          let cleanedLine = expandedName
-            .replace(/\b(?:sampler|samplers|flight|tubo|tubos|gift(?:\s+set)?|combo)\s*$/gi, '')
-            .replace(/\s+/g, ' ')
-            .trim();
+          let cleanedLine = expandedName;
+          // Trailing pack phrases repeat ("Flight Sampler", "Tubo
+          // Sampler"); stripNameDecorations already took most, this
+          // catches the rest (and "Gift", which only this path strips).
+          const packTail =
+            /\b(?:samplers?|flights?|tubos?|gift(?:\s+set)?|combos?|assortments?|collections?|dime|stackers?|sixers?)\s*$/i;
+          while (packTail.test(cleanedLine)) {
+            const next = cleanedLine
+              .replace(packTail, '')
+              .replace(/[\s\-–—,;:/"']+$/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (next === cleanedLine) break;
+            cleanedLine = next;
+          }
           // Canonicalize an abbreviated leading brand ("Penn Std …") before
           // the cuts below, so brand-scoped vitola lookup and the published
           // key agree with the spelled-out siblings.
@@ -2936,6 +3021,50 @@ function resolveParentLine(parentName, keepWrapperWords) {
                 cleanedLine = prefix;
               }
             }
+          }
+          // A plain size word baked into the family name ("Camacho Corojo
+          // Robusto", "… BOX-PRESSED Toro") is a size, not line. Only the
+          // trailing word cuts, and only when at least two name tokens
+          // remain, so a brand-plus-size name ("Rocky Patel Fifty-Five")
+          // stands. Reviewed entries above already returned, never cut,
+          // and neither does a numbered limited edition ("… LE #2 …
+          // Toro"), which reviewers kept as its own line.
+          if (
+            typeof VITOLA_WORDS !== 'undefined' &&
+            typeof VITOLA_PHRASES !== 'undefined' &&
+            !/#\d/.test(cleanedLine)
+          ) {
+            for (;;) {
+              const tokens = cleanedLine.split(/\s+/).filter(Boolean);
+              let cut = 0;
+              for (const phrase of VITOLA_PHRASES) {
+                const words = phrase.split(' ');
+                if (
+                  tokens.length - words.length >= 2 &&
+                  tokens.slice(-words.length).join(' ').toLowerCase() === phrase
+                ) {
+                  cut = words.length;
+                  break;
+                }
+              }
+              if (!cut && tokens.length > 2) {
+                const last = tokens[tokens.length - 1].toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (VITOLA_WORDS.includes(last)) cut = 1;
+              }
+              if (!cut) break;
+              cleanedLine = tokens.slice(0, tokens.length - cut).join(' ');
+            }
+            // Cutting the size can expose a trailing pack or shape word
+            // ("… Sampler Robusto", "… Maduro BOX-PRESSED Toro"), and a
+            // shape word mid-name ("Florida Man Box Pressed Casa
+            // Antigua") is packaging once more name follows it. A
+            // trailing shape stays for stripTrailingShape to judge.
+            cleanedLine = stripNameDecorations(cleanedLine);
+            cleanedLine = cleanedLine
+              .replace(/\b(?:bp|box[-\s]?pressed)\b(?=\s+\S)/gi, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
+            cleanedLine = stripTrailingShape(cleanedLine);
           }
           return cleanedLine;
         })();
