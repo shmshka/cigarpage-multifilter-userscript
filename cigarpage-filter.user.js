@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.15
+// @version      4.9.16
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -933,6 +933,21 @@ const BRAND_VITOLA_ENTRIES = [
     size: '6.2x60',
     evidence: 'catalogue label (Brick House Mighty Mighty)',
   },
+  // Nickname vitolas observed on live sale pages (2026-12 audit): the word
+  // is the size's marketing name, so it must not ride into the line.
+  { brand: 'Rocky Patel', vitola: 'fifty five', size: '5.5x55', evidence: 'catalogue label KB-RP25555-20-B' },
+  { brand: 'Drew Estate', vitola: 'grand templar', size: '6.0x50', evidence: 'catalogue label KB-DER6050-20-B' },
+  { brand: 'Romeo y Julieta', vitola: 'exhibicion', size: '6.0x50', evidence: 'catalogue label KB-ROA6050-10-QA1' },
+  { brand: 'Crowned Heads', vitola: 'topes', size: '4.8x56', evidence: 'catalogue label KB-CHI4856-21-QA1' },
+  { brand: 'Crowned Heads', vitola: 'edmundo', size: '5.3x52', evidence: 'catalogue label KB-CHO5352-21-QA1' },
+  { brand: 'Crowned Heads', vitola: 'magicos', size: '4.5x52', evidence: 'catalogue label KB-CHL4552-21-QA1' },
+  { brand: 'Crowned Heads', vitola: 'dukes', size: '5.5x54', evidence: 'catalogue label KB-CHL5554-21-QA1' },
+  { brand: 'Don Diego', vitola: 'babies', size: '5.2x33', evidence: 'catalogue label KB-DDO5233-QA1' },
+  { brand: 'Zino Platinum', vitola: 'grand master', size: '5.5x52', evidence: 'catalogue label KB-ZPS5552-20-B' },
+  { brand: 'Ferio Tego', vitola: 'epicure', size: '5.0x50', evidence: 'catalogue label KB-FMP5050-20-B' },
+  { brand: 'Joya de Nicaragua', vitola: 'la niveladora', size: '6.0x52', evidence: 'catalogue label KB-JDA6052' },
+  { brand: 'Penn Standard', vitola: 'delicado', size: '5.6x46', evidence: 'catalogue label KB-PNG5646' },
+  { brand: 'Penn Standard', vitola: '942', size: '9.0x42', evidence: 'catalogue label KB-PNS9042-20-B (9x42)' },
 ];
 
 // Brand-scoped vitolas by brandKey, split into single words and phrases. Built
@@ -1051,6 +1066,10 @@ function dimensionIndexOf(text) {
 // which is how a house called "El Titan de Bronze" stops producing a line called
 // "El". The brand list is supplied by the caller (see lineNameFor) because this
 // file must not depend on src/model/brand.js.
+// `options.onlyBrandScoped` skips the global tiers and considers only the
+// brand-scoped quirky sizes: the catalogue-path cut in resolveParentLine
+// must not saw a reviewed family name at an ordinary vitola word that
+// happens to sit inside a sub-brand name ("Scratch Blends El Titan…").
 function vitolaIndex(text, options) {
   const opts = options || {};
   // A hyphen between two letters joins one size name and must not split it:
@@ -1079,27 +1098,29 @@ function vitolaIndex(text, options) {
     return span > 0 && index < span;
   };
 
-  for (const phrase of VITOLA_PHRASES) {
-    const pattern = new RegExp(
-      '(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])',
-      'i'
-    );
-    const match = pattern.exec(lower);
-    if (match && !insideBrand(match.index)) consider(match);
-  }
+  if (!opts.onlyBrandScoped) {
+    for (const phrase of VITOLA_PHRASES) {
+      const pattern = new RegExp(
+        '(?:^|[\\s\\-/(])' + phrase.replace(/ /g, '\\s+') + '(?:$|[\\s\\-/,)])',
+        'i'
+      );
+      const match = pattern.exec(lower);
+      if (match && !insideBrand(match.index)) consider(match);
+    }
 
-  for (const word of VITOLA_WORDS) {
-    const pattern = new RegExp('(?:^|[\\s\\-/(])' + word + '(?:$|[\\s\\-/,)])', 'i');
-    const match = pattern.exec(lower);
-    if (match && !insideBrand(match.index)) consider(match);
-  }
+    for (const word of VITOLA_WORDS) {
+      const pattern = new RegExp('(?:^|[\\s\\-/(])' + word + '(?:$|[\\s\\-/,)])', 'i');
+      const match = pattern.exec(lower);
+      if (match && !insideBrand(match.index)) consider(match);
+    }
 
-  // A recorded bespoke size name. Same word-boundary treatment as a vitola word,
-  // because that is exactly what it is: the storefront's own label for a size.
-  for (const alias of Object.keys(VITOLA_ALIASES)) {
-    const pattern = new RegExp('(?:^|[\\s\\-/(])' + alias + '(?:$|[\\s\\-/,)])', 'i');
-    const match = pattern.exec(lower);
-    if (match && !insideBrand(match.index)) consider(match);
+    // A recorded bespoke size name. Same word-boundary treatment as a vitola word,
+    // because that is exactly what it is: the storefront's own label for a size.
+    for (const alias of Object.keys(VITOLA_ALIASES)) {
+      const pattern = new RegExp('(?:^|[\\s\\-/(])' + alias + '(?:$|[\\s\\-/,)])', 'i');
+      const match = pattern.exec(lower);
+      if (match && !insideBrand(match.index)) consider(match);
+    }
   }
 
   // Brand-scoped quirky sizes ("Ashton Classic Majesty"). The house is the
@@ -1144,8 +1165,10 @@ function vitolaIndex(text, options) {
   }
 
   // Cuban numbering ("No. 3", "No 2") is itself a size designation.
-  const numbered = /(?:^|[\s\-/(])no\.?\s*\d+(?=$|[\s\-/,)])/i.exec(lower);
-  if (numbered && !insideBrand(numbered.index)) consider(numbered);
+  if (!opts.onlyBrandScoped) {
+    const numbered = /(?:^|[\s\-/(])no\.?\s*\d+(?=$|[\s\-/,)])/i.exec(lower);
+    if (numbered && !insideBrand(numbered.index)) consider(numbered);
+  }
 
   // Three-digit vitola codes ("Nub 460", "Flathead 660"). Four-digit years in a
   // line name ("Vintage 1990") are deliberately not treated as sizes. A bare
@@ -1160,7 +1183,7 @@ function vitolaIndex(text, options) {
     if (bestCode === -1 || index < bestCode) bestCode = index;
   };
   const code = /(?:^|[\s\-/(])[1-9]\d{2}(?=$|[\s\-/,)])/i.exec(lower);
-  if (code && !insideBrand(code.index)) considerCode(code);
+  if (!opts.onlyBrandScoped && code && !insideBrand(code.index)) considerCode(code);
 
   return best !== -1 ? best : bestCode;
 }
@@ -2692,6 +2715,31 @@ function resolveParentLine(parentName, keepWrapperWords) {
             nameTokens(shapeStripped).some(token => WRAPPER_TOKEN_SET.has(token.toLowerCase()))
           ) {
             cleanedLine = shapeStripped;
+          }
+          // A vitola nickname the catalogue baked into the family name
+          // ("…Fifty-Five", "…Exhibicion", "…942") is a size, not line:
+          // cut there, mirroring the title path. Reviewed entries above
+          // are never cut (a line can legitimately end in "Magnum"), and
+          // neither is a name whose remainder is only the brand plus the
+          // vitola ("Rocky Patel Fifty-Five" is its own reviewed line).
+          cleanedLine = cleanedLine
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (typeof vitolaIndex === 'function') {
+            const at = vitolaIndex(cleanedLine, {
+              avoidBrandWords: true,
+              onlyBrandScoped: true,
+            });
+            if (at > 0) {
+              const prefix = cleanedLine
+                .slice(0, at)
+                .replace(/[\s\-–—,;:/"']+$/g, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (prefix.split(' ').filter(Boolean).length >= 3) {
+                cleanedLine = prefix;
+              }
+            }
           }
           return cleanedLine;
         })();
