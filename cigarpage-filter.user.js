@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.22
+// @version      4.9.23
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1276,6 +1276,19 @@ function hasDirectoryBrand(text) {
   }
 }
 
+// Whether a title-derived candidate is a retailer series prefix rather
+// than a product line: no directory brand in it, and it wears the series
+// shape (a digit-led pack phrase, or "… Stacked Pack"). A real brand the
+// directory has not caught up with ("The Griffin's Classic") passes: its
+// name is a proper-name sequence, not a pack phrase.
+function isBrandlessSeriesCandidate(text) {
+  if (hasDirectoryBrand(text)) return false;
+  const t = String(text || '');
+  return (
+    /^\d+\s*[- ]?\s*(?:rack|pack|ct|count|cigars?)\b/i.test(t) || /\bstacked pack\b/i.test(t)
+  );
+}
+
 function lineNameFor(rawName) {
   const cleaned = stripNameDecorations(
     String(rawName == null ? '' : rawName)
@@ -1313,7 +1326,7 @@ function lineNameFor(rawName) {
     // A one-word candidate is just a brand (or a lone vitola): no line there.
     if (!/\s/.test(candidate.trim())) return '';
     if (VITOLA_WORDS.includes(brandKey(candidate))) return '';
-    if (!hasDirectoryBrand(candidate)) return '';
+    if (isBrandlessSeriesCandidate(candidate)) return '';
     return typeof resolveParentLine === 'function'
       ? resolveParentLine(candidate, false)
       : candidate;
@@ -1326,7 +1339,7 @@ function lineNameFor(rawName) {
     .replace(/\s+/g, ' ')
     .trim();
   const result = expandTrailingWrapperAbbrev(stripTrailingShape(cut));
-  return hasDirectoryBrand(result) ? result : '';
+  return isBrandlessSeriesCandidate(result) ? '' : result;
 }
 
 // Identity for a line, compared the same way brand names are.
