@@ -6,6 +6,9 @@ in the script header. Earlier history is in the git log.
 
 ## 4.9.1 — 2026-12-13
 
+- Removed the Page Plus member price line and the cart/checkout savings
+  banner: the Brandshopper feed behind them does not match the pricing
+  CigarPage applies at checkout, so the values were wrong.
 - Category pages now fill beyond the first 12 rows: the background
   category filter counts as the fill's scope.
 - Images on rows the fill appends load at full responsive size instead of
@@ -18,15 +21,9 @@ in the script header. Earlier history is in the git log.
 
 - Prices now render as an always-on stack on every row, in ascending
   order (lowest first): the measured cart price (purple, only once
-  decoded), the Page Plus member price (dark red, CP+ badge only, struck
-  through for non-members), and the listed price
-  ("Special" or "Listed", struck and unbolded once the cart has been
-  measured). MSRP stays exactly as the storefront shows it. Member prices
-  come from Brandshopper's public member-price feed; the CP+ badge marks
-  member pricing, and the cart line carries it too for Page Plus accounts.
-- On cart and checkout pages, non-members now see an estimate of what Page
-  Plus membership would save on the cart as it stands, emphasized with a
-  membership link once the saving passes $100.
+  decoded) and the listed price ("Special" or "Listed", struck and
+  unbolded once the cart has been measured). MSRP stays exactly as the
+  storefront shows it.
 - Range filters whose data a listing does not really carry (Gauge and Length
   on sampler listings) are greyed out as unavailable instead of offering a
   range computed from a handful of misparsed titles; implausible parsed

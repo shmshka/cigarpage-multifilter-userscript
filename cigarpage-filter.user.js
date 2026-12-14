@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.8
+// @version      4.9.9
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -2761,65 +2761,6 @@ function cartProbeIsTrustworthy(before, after) {
   return count(after) > count(before);
 }
 
-// --- member (Page Plus) prices ----------------------------------------------
-//
-// Brandshopper serves the CP+ member prices as public JSON
-// (GET /pub/member-prices/{id} on deals.brandshopper.com): a flat list of
-// {sku, member_price}. It needs no credentials — the storefront simply never
-// shows a non-member the values. Every SKU appears twice, once plain and once
-// with a leading underscore, at the same price; normalising collapses them.
-
-function parseMemberPriceFeed(body) {
-  const prices = new Map();
-  const rows = body && Array.isArray(body.data) ? body.data : [];
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') continue;
-    const sku = normalizeSku(row.sku);
-    const price = Number(row.member_price);
-    if (!sku || !Number.isFinite(price) || price < 0) continue;
-    if (!prices.has(sku)) prices.set(sku, price);
-  }
-  return prices;
-}
-
-// Singles rows carry K1-/KX- pack SKUs for catalogue K5-/KB- sticks (the same
-// aliases singlesAliases resolves for branding); the feed keys on the
-// catalogue form, so the lookup has to follow the alias too.
-function memberSkuCandidates(sku) {
-  const key = normalizeSku(sku);
-  if (!key) return [];
-  const candidates = [key];
-  const match = /^K(?:1|X)-(.+)$/i.exec(key);
-  if (match) {
-    const rest = match[1].replace(/-5-B$/i, '');
-    candidates.push('K5-' + rest, 'KB-' + rest);
-  }
-  return candidates.filter((candidate, index) => candidates.indexOf(candidate) === index);
-}
-
-function memberPriceFor(prices, sku) {
-  if (!prices || typeof prices.get !== 'function') return null;
-  for (const candidate of memberSkuCandidates(sku)) {
-    const price = prices.get(candidate);
-    if (Number.isFinite(price)) return price;
-  }
-  return null;
-}
-
-// The theme's inline settings carry the account's customer group as escaped
-// JSON inside a script string. Page Plus membership is exactly one group
-// name (the theme compares against it verbatim), so extraction is a string
-// search over script texts with the escapes normalised away. Returns null
-// when no script carries the key, which callers treat as "unknown".
-function parseCustomerGroupName(scriptTexts) {
-  for (const text of scriptTexts || []) {
-    if (!text || !String(text).includes('customerGroupName')) continue;
-    const match = /"customerGroupName"\s*:\s*"([^"]*)"/.exec(String(text).replace(/\\"/g, '"'));
-    if (match) return match[1];
-  }
-  return null;
-}
-
 // The srcset candidate that actually has to load: the smallest one covering
 // the target width (displayed CSS width × devicePixelRatio), or the largest
 // when none covers it. Picking by displayed size keeps a retry from pulling
@@ -2849,91 +2790,33 @@ function pickSrcsetUrl(srcset, targetWidth, excludeUrl) {
   return bestCover || largest;
 }
 
-// Member savings for a set of cart lines against the feed. Only lines the
-// feed makes cheaper count: an unknown SKU contributes nothing, and a line
-// whose member price is not below what the cart charges can hardly be sold
-// as a saving, so it stays out of both totals rather than netting against
-// the others. Totals cover the counted lines only.
-function computeMemberSavings(lines, prices) {
-  let savings = 0;
-  let listedTotal = 0;
-  let memberTotal = 0;
-  let matched = 0;
-  for (const line of lines || []) {
-    if (!line) continue;
-    const qty = Number(line.qty);
-    const unitPrice = Number(line.unitPrice);
-    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice)) continue;
-    const memberPrice = memberPriceFor(prices, line.sku);
-    if (memberPrice == null || memberPrice >= unitPrice) continue;
-    savings += roundMoney(unitPrice - memberPrice) * qty;
-    listedTotal += unitPrice * qty;
-    memberTotal += memberPrice * qty;
-    matched++;
-  }
-  return {
-    savings: roundMoney(savings),
-    listedTotal: roundMoney(listedTotal),
-    memberTotal: roundMoney(memberTotal),
-    matched,
-  };
-}
-
 function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
 
 // The price lines the panel always renders, in ascending order — lowest
-// first, ties keeping cart/member-before-listed order. MSRP is not built
-// here: it lives in its own node beside the price and stays exactly as
-// the site shows it. A line exists only when its price is known — a cart
-// price only once measured, a member price only when the feed carries the
-// SKU — except the listed price, which is the page's own number and is
-// always known when the row parsed one. Measuring the cart strikes and
-// unbolds the listed line, because the cart number supersedes it; a
-// non-member sees the member line struck, because it is a price their
-// account cannot use. The member line carries no "Member" text: the CP+
-// badge says it.
+// first, ties keeping cart-before-listed order. MSRP is not built here:
+// it lives in its own node beside the price and stays exactly as the site
+// shows it. A line exists only when its price is known — a cart price only
+// once measured — except the listed price, which is the page's own number
+// and is always known when the row parsed one. Measuring the cart strikes
+// and unbolds the listed line, because the cart number supersedes it.
 function buildPriceStack(input) {
   const options = input || {};
   const lines = [];
   const cartPrice = Number(options.cartPrice);
   const hasCart = Number.isFinite(cartPrice) && options.cartPrice != null;
-  const memberPrice = Number(options.memberPrice);
-  const hasMember = Number.isFinite(memberPrice) && options.memberPrice != null;
-  let cartLine = null;
   if (hasCart) {
     const percentOff = Number(options.cartPercentOff);
     const percentSuffix =
       Number.isFinite(percentOff) && percentOff >= 1 ? ' (-' + Math.round(percentOff) + '%)' : '';
-    cartLine = {
+    lines.push({
       kind: 'cart',
       label: 'Cart',
       amount: formatStackMoney(cartPrice) + (options.cartQty > 1 ? ' ea' : '') + percentSuffix,
-      badge: !!options.isMember,
       strike: false,
       bold: true,
-    };
-  }
-  let memberLine = null;
-  if (hasMember) {
-    memberLine = {
-      kind: 'member',
-      label: '',
-      amount: formatStackMoney(memberPrice),
-      badge: true,
-      strike: !options.isMember,
-      bold: true,
-    };
-  }
-  // Cheaper of cart/member first, ties to member; the ascending sort
-  // below then interleaves the listed line by amount.
-  if (cartLine && memberLine) {
-    if (cartPrice < memberPrice) lines.push(cartLine, memberLine);
-    else lines.push(memberLine, cartLine);
-  } else {
-    if (cartLine) lines.push(cartLine);
-    if (memberLine) lines.push(memberLine);
+    });
   }
   const listedPrice = Number(options.listedPrice);
   if (Number.isFinite(listedPrice) && options.listedPrice != null) {
@@ -2946,15 +2829,13 @@ function buildPriceStack(input) {
             ? 'Special'
             : 'Listed',
       amount: formatStackMoney(listedPrice),
-      badge: false,
       strike: hasCart,
       bold: !hasCart,
     });
   }
   // Ascending by amount, lowest first. Ties keep the build order above
-  // (cart/member before listed), via the explicit index tiebreak.
-  const valueOf = line =>
-    line.kind === 'cart' ? cartPrice : line.kind === 'member' ? memberPrice : listedPrice;
+  // (cart before listed), via the explicit index tiebreak.
+  const valueOf = line => (line.kind === 'cart' ? cartPrice : listedPrice);
   return lines
     .map((line, index) => ({ line, index, value: valueOf(line) }))
     .sort((a, b) => a.value - b.value || a.index - b.index)
@@ -6586,53 +6467,9 @@ const PANEL_CSS = `
 .cp-price-patched {
   color: #6A1B9A;
 }
-.cp-plus-badge {
-  display: inline-block;
-  background: #8c1d16;
-  color: #fff;
-  font-size: 0.72em;
-  font-weight: 800;
-  line-height: 1.4;
-  padding: 1px 5px;
-  border-radius: 2px;
-  margin-right: 5px;
-  vertical-align: 2px;
-  letter-spacing: 0.02em;
-}
 .cp-price-line {
   display: block;
   white-space: nowrap;
-}
-.cp-savings-banner {
-  margin: 16px auto;
-  max-width: 900px;
-  padding: 12px 16px;
-  background: #fdf6e3;
-  border: 1px solid #c9a227;
-  color: #17130c;
-  font-size: 15px;
-  line-height: 1.45;
-  text-align: center;
-}
-.cp-savings-banner.cp-savings-emphasis {
-  background: #fbeae8;
-  border: 2px solid #8c1d16;
-  font-size: 17px;
-}
-.cp-savings-banner a {
-  color: #8c1d16;
-  font-weight: 800;
-}
-.cp-savings-banner sup {
-  font-size: 0.72em;
-  line-height: 0;
-  vertical-align: super;
-}
-.cp-savings-disclaimer {
-  display: block;
-  margin-top: 4px;
-  font-size: 0.7em;
-  opacity: 0.85;
 }
 `;
 
@@ -6708,15 +6545,6 @@ let priceProbe = { status: 'idle', message: '', prices: new Map(), seq: 0 };
 // listing carries no representative data for that dimension (see
 // dimensionAvailable), so its filter is greyed out and ignored.
 let rangeAvailability = new Map();
-// Page Plus member prices from the public Brandshopper feed, loaded once and
-// shared by every row. Null until the fetch settles; a failed fetch settles
-// as an empty map so rows render without a member line instead of not at all.
-let memberPricesPromise = null;
-let memberPrices = null;
-// True once the account is known to be a Page Plus member. A false from the
-// theme config is definitive and cached; the DOM fallback only ever caches
-// true, because the theme applies member labels asynchronously.
-let pagePlusMember = null;
 let decodeInProgress = false;
 // Set while the background listing fetch is running. A cart measurement waits for
 // it, because the storefront's own cart handlers run during that window and can
@@ -7826,8 +7654,8 @@ function setProbeStatus(probe, status, message) {
 }
 
 // Render the always-on price stack into a row's price node: cart price
-// (only once measured), member price (when the feed carries the SKU), then
-// the listed page price. MSRP lives in a sibling node and is never touched.
+// (only once measured), then the listed page price, lowest first. MSRP
+// lives in a sibling node and is never touched.
 // The node's original HTML is remembered so a reset restores the storefront
 // markup exactly, and so re-rendering never stacks on a previous patch.
 function applyDecodedPrice(entry) {
@@ -7835,187 +7663,8 @@ function applyDecodedPrice(entry) {
 }
 
 function applyDecodedPrices() {
-  ensureMemberPrices();
   for (const [, entry] of rowData) applyDecodedPrice(entry);
   refreshDecodeButton();
-}
-
-// The member-price feed is fetched once per page, lazily, on the first price
-// render. Settling re-renders every row so member lines appear without
-// waiting for the next decode or scroll. Failure is silent and final for the
-// page: rows simply render without a member line.
-function ensureMemberPrices() {
-  if (memberPricesPromise) return memberPricesPromise;
-  memberPricesPromise = loadMemberPrices()
-    .then(prices => {
-      memberPrices = prices;
-      applyDecodedPrices();
-    })
-    .catch(() => {
-      memberPrices = new Map();
-      // A transient failure must not mute member lines for the whole session:
-      // forget the settled promise after a minute so the next price render
-      // retries the fetch (at most once a minute, never a hammer loop).
-      setTimeout(() => {
-        memberPricesPromise = null;
-      }, 60000);
-    });
-  return memberPricesPromise;
-}
-
-async function loadMemberPrices() {
-  const response = await fetch(DEALS_BASE + '/pub/member-prices/' + DEALS_ID, {
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) throw new Error('member price feed failed: HTTP ' + response.status);
-  return parseMemberPriceFeed(await response.json());
-}
-
-// The theme gates member pricing on customerGroupName === 'Cigar Page Plus'
-// in its inline settings. Reading the same signal keeps the badge and the
-// strike-through in agreement with what the storefront itself would show.
-function detectPagePlusMember() {
-  if (pagePlusMember === true) return true;
-  const group = customerGroupName();
-  if (group != null) {
-    pagePlusMember = group === 'Cigar Page Plus';
-    return pagePlusMember;
-  }
-  try {
-    const labels = document.querySelectorAll('.member-price-label');
-    for (const label of labels) {
-      if (!label.hasAttribute('hidden') && nodeHasBox(label)) {
-        pagePlusMember = true;
-        return true;
-      }
-    }
-  } catch (_) {}
-  return false;
-}
-
-function customerGroupName() {
-  try {
-    const texts = [];
-    const scripts = document.scripts || [];
-    for (const script of scripts) texts.push(script.textContent || '');
-    return parseCustomerGroupName(texts);
-  } catch (_) {
-    return null;
-  }
-}
-
-// --- member savings on cart and checkout ------------------------------------
-//
-// On the cart and checkout pages a non-member sees what Page Plus membership
-// would save on the contents as they stand: the member feed price against
-// the cart's own unit price, per line. Nothing here touches the cart — the
-// read is the storefront cart API the decode already uses read-only.
-
-const PAGE_PLUS_MEMBERSHIP_URL = 'https://www.cigarpage.com/page-plus-membership.html';
-const MEMBER_SAVINGS_THRESHOLD = 100;
-
-function isCartOrCheckoutPage() {
-  const path = location.pathname || '';
-  return path === '/cart.php' || path.indexOf('/checkout') === 0;
-}
-
-function membershipPageUrl() {
-  try {
-    const anchor = document.querySelector('a[href*="page-plus-membership"]');
-    if (anchor && anchor.href) return anchor.href;
-  } catch (_) {}
-  return PAGE_PLUS_MEMBERSHIP_URL;
-}
-
-let savingsBannerEl = null;
-let savingsRefreshInFlight = false;
-let savingsTimer = null;
-
-function startMemberSavingsBanner() {
-  if (detectPagePlusMember()) return;
-  ensureMemberPrices().then(() => refreshMemberSavings());
-  refreshMemberSavings();
-  try {
-    const observer = new MutationObserver(() => {
-      if (savingsTimer !== null) return;
-      savingsTimer = setTimeout(() => {
-        savingsTimer = null;
-        refreshMemberSavings();
-      }, 700);
-    });
-    observer.observe(document.body || document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
-  } catch (_) {}
-}
-
-async function refreshMemberSavings() {
-  if (savingsRefreshInFlight) return;
-  savingsRefreshInFlight = true;
-  try {
-    if (detectPagePlusMember()) {
-      hideMemberSavingsBanner();
-      return;
-    }
-    const cart = await readCart().catch(() => null);
-    const lines = cartLines(cart).map(line => ({
-      sku: line.sku,
-      qty: line.quantity,
-      unitPrice: Number(line.salePrice),
-    }));
-    renderMemberSavings(computeMemberSavings(lines, memberPrices));
-  } catch (_) {
-    hideMemberSavingsBanner();
-  } finally {
-    savingsRefreshInFlight = false;
-  }
-}
-
-function ensureMemberSavingsBanner() {
-  if (savingsBannerEl && savingsBannerEl.isConnected) return savingsBannerEl;
-  savingsBannerEl = document.createElement('div');
-  savingsBannerEl.id = 'cp-member-savings';
-  return savingsBannerEl;
-}
-
-function hideMemberSavingsBanner() {
-  if (savingsBannerEl && savingsBannerEl.parentNode) savingsBannerEl.remove();
-}
-
-function renderMemberSavings(summary) {
-  if (!summary || !(summary.savings > 0)) {
-    hideMemberSavingsBanner();
-    return;
-  }
-  const banner = ensureMemberSavingsBanner();
-  const emphasized = summary.savings > MEMBER_SAVINGS_THRESHOLD;
-  const bannerClass = 'cp-savings-banner' + (emphasized ? ' cp-savings-emphasis' : '');
-  const money = value => '$' + value.toFixed(2);
-  const disclaimer =
-    '<span class="cp-savings-disclaimer">DISCLAIMER: Estimate only — the maker of this userscript assumes <u>zero liability for inaccuracies</u>.</span>';
-  const html = emphasized
-    ? 'This cart costs <strong>' +
-      money(summary.savings) +
-      ' less</strong> with Page Plus. Membership is $100. You do the math. ' +
-      '<sup>(<a href="' +
-      escapeHtml(membershipPageUrl()) +
-      '">Join Page Plus</a>)</sup> ' +
-      disclaimer
-    : 'This cart costs <strong>' +
-      money(summary.savings) +
-      ' less</strong> with Page Plus. Membership is $100. You do the math. ' +
-      disclaimer;
-  // The mutation observer watches this banner's own parent: rewriting
-  // identical HTML would retrigger it forever, re-reading the cart API on
-  // every cycle. Only touch the DOM when the rendered output changes.
-  if (banner.dataset.cpHtml !== html || banner.className !== bannerClass) {
-    banner.className = bannerClass;
-    banner.innerHTML = html;
-    banner.dataset.cpHtml = html;
-  }
-  const main = document.querySelector('main') || document.body;
-  if (main && banner.parentNode !== main) main.insertBefore(banner, main.firstChild);
 }
 
 // Decoded prices belong to the sale URL that produced them. The same SKU can
@@ -8208,31 +7857,12 @@ function captureOriginalPrice(entry, node) {
   }
 }
 
-const CP_BADGE_HTML =
-  '<span class="cp-plus-badge" role="img" aria-label="Cigar Page Plus member" title="Cigar Page Plus member price">CP+</span>';
-
 function priceLineHtml(line, entry) {
-  const badge = line.badge ? CP_BADGE_HTML : '';
-  const text = line.label
-    ? escapeHtml(line.label) + ': ' + escapeHtml(line.amount)
-    : escapeHtml(line.amount);
+  const text = escapeHtml(line.label) + ': ' + escapeHtml(line.amount);
   if (line.kind === 'cart') {
     return (
       '<div class="cp-price-line">' +
-      badge +
       '<strong style="color:#6A1B9A" title="Measured in cart">' +
-      text +
-      '</strong></div>'
-    );
-  }
-  if (line.kind === 'member') {
-    const strikeStyle = line.strike ? ' style="text-decoration:line-through;opacity:.65"' : '';
-    return (
-      '<div class="cp-price-line"' +
-      strikeStyle +
-      '>' +
-      badge +
-      '<strong style="color:#8c1d16">' +
       text +
       '</strong></div>'
     );
@@ -8254,9 +7884,7 @@ function renderPriceStack(entry) {
     cartPrice: cart ? cart.unitPrice : null,
     cartQty: cart ? cart.qty : 1,
     cartPercentOff: cart ? cart.percentOff : null,
-    memberPrice: memberPrices ? memberPriceFor(memberPrices, entry.data.sku) : null,
     listedPrice: Number.isFinite(Number(entry.data.price)) ? Number(entry.data.price) : null,
-    isMember: detectPagePlusMember(),
     listedIsSpecial: !!entry.listedIsSpecial,
     listedLabel:
       entry.listedLabelKind === 'starting'
@@ -10122,12 +9750,6 @@ async function init() {
   sessionStarted = true;
   injectStyles();
 
-  // Cart and checkout carry no listing to filter; instead they get the
-  // member-savings estimate for non-members.
-  if (isCartOrCheckoutPage()) {
-    startMemberSavingsBanner();
-    return;
-  }
 
   adapter = detectPage();
   if (!adapter) {

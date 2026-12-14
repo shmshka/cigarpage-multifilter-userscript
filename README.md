@@ -82,22 +82,12 @@ Prices always render as a stack in ascending order — lowest first,
 one price per line:
 
 - **Cart: $###.##** (purple) — only after that cigar has been measured,
-  either by decoding or from the 3-day cache below. Page Plus members
-  see the red CP+ badge on this line as well.
-- **CP+ $###.##** (dark red, CP+ badge only, no "Member" text) — the Page
-  Plus member price from CigarPage's member-price feed. Shown on every
-  row the feed covers; struck through when your account is not a Page
-  Plus membership, because that price is not available to you.
+  either by decoding or from the 3-day cache below.
 - **Special: $###.##** or **Listed: $###.##** (the page's own blue) — the
   price the listing shows. Once the cart price has been measured this line
   is struck through and unbolded, because the cart number supersedes it;
   until then it renders exactly as the site shows it.
 - **MSRP** — unchanged, exactly as the site shows it.
-
-On the cart and checkout pages, non-members also see an estimate of what
-Page Plus membership would save on the cart as it stands, with a disclaimer
-that the estimate may be wrong. When that saving passes $100 — a year of
-membership — the banner is emphasized and links to the membership page.
 
 Two things to know:
 
@@ -160,11 +150,11 @@ is restored first, so nothing is lost.
 
 ## Screenshots
 
-![CigarPage Multi-Filter — every cigar on one page, with real cart and member prices](infographic/infographic.png)
+![CigarPage Multi-Filter — every cigar on one page, with real cart prices](infographic/infographic.png)
 
 The whole feature set on one sheet: the full listing loaded behind the panel,
-filtering, the decoded cart/member/listed price stack, hide/copy/details, the
-cart savings flag for non-members, and the three-step install.
+filtering, the decoded cart/listed price stack, hide/copy/details, and the
+three-step install.
 
 ## Support
 
