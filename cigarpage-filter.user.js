@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.14
+// @version      4.9.15
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -7087,7 +7087,9 @@ function lineOf(entry) {
   // siblings carry the wrapper ("Nicaraguan Overruns" beside "…Maduro"):
   // prepend the brand to the wrapper word the title states so the row
   // joins its siblings. With no wrapper stated the brand-only line stands
-  // (it is the reviewed purge key for "Montecristo Robusto" &c).
+  // (it is the reviewed purge key for "Montecristo Robusto" &c). A
+  // brand-plus-shape candidate ("… Box-Pressed" with the wrapper dropped)
+  // is the same defect one word longer and gets the same treatment.
   if (brandIndex) {
     let brand = '';
     try {
@@ -7096,11 +7098,21 @@ function lineOf(entry) {
     if (brand && brand !== 'Unknown') {
       const brandKeyVal = lineKey(brand);
       const brandOnly = value => !!value && lineKey(value) === brandKeyVal;
-      if (brandOnly(lineName) || brandOnly(foldedName)) {
+      const brandPlusShapeOnly = value => {
+        if (!value) return false;
+        const key = lineKey(value);
+        if (!key.startsWith(brandKeyVal + ' ')) return false;
+        const rest = key.slice(brandKeyVal.length + 1).split(' ').filter(Boolean);
+        return (
+          rest.length > 0 && rest.every(token => token === 'bp' || token === 'box' || token === 'pressed')
+        );
+      };
+      const needsWrapper = value => brandOnly(value) || brandPlusShapeOnly(value);
+      if (needsWrapper(lineName) || needsWrapper(foldedName)) {
         const wrapped = wrapperAppendedLine(entry, brand);
         if (wrapped) {
-          if (brandOnly(lineName)) lineName = wrapped;
-          if (brandOnly(foldedName)) foldedName = wrapped;
+          if (needsWrapper(lineName)) lineName = wrapped;
+          if (needsWrapper(foldedName)) foldedName = wrapped;
         }
       }
     }
