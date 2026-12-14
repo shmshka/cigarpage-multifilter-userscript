@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.20
+// @version      4.9.21
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1212,7 +1212,7 @@ const WRAPPER_TOKEN_SET_FOR_SHAPE = new Set(
 // siblings carry ("Kristoff Hab." → "Kristoff Habano"), so the same line
 // cannot split across two keys by spelling. Shared by both derivation
 // paths (lines.js resolveParentLine and lineNameFor below).
-const WRAPPER_ABBREV_DISPLAY = {
+const WRAPPER_ABBREV_EXPANSION = {
   hab: 'Habano',
   mad: 'Maduro',
   nat: 'Natural',
@@ -1222,7 +1222,7 @@ const WRAPPER_ABBREV_DISPLAY = {
 function expandTrailingWrapperAbbrev(text) {
   return String(text || '').replace(
     /\b(hab|mad|nat|conn)\.?$/i,
-    (match, token) => WRAPPER_ABBREV_DISPLAY[token.toLowerCase()] || match
+    (match, token) => WRAPPER_ABBREV_EXPANSION[token.toLowerCase()] || match
   );
 }
 
