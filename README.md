@@ -9,6 +9,14 @@ really costs in your cart, not just the price on the page.
 Everything runs in your browser. There is no account, nothing is sent anywhere,
 and the script never buys anything.
 
+## Screenshots
+
+![CigarPage Multi-Filter — every cigar on one page, with real cart prices](infographic/infographic.png)
+
+The whole feature set on one sheet: the full listing loaded behind the panel,
+filtering, the decoded cart/listed price stack, hide/copy/details, and the
+three-step install.
+
 ## Install
 
 1. Install a userscript manager: [Violentmonkey](https://violentmonkey.github.io/),
@@ -147,14 +155,6 @@ with what they say and your browser + manager versions.
 **A decode stops with a rate-limit message.** The storefront rate-limits bulk
 cart work per visitor. The message states how long to wait; your cart snapshot
 is restored first, so nothing is lost.
-
-## Screenshots
-
-![CigarPage Multi-Filter — every cigar on one page, with real cart prices](infographic/infographic.png)
-
-The whole feature set on one sheet: the full listing loaded behind the panel,
-filtering, the decoded cart/listed price stack, hide/copy/details, and the
-three-step install.
 
 ## Support
 
