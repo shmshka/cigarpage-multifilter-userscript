@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.19
+// @version      4.9.20
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1208,6 +1208,24 @@ const WRAPPER_TOKEN_SET_FOR_SHAPE = new Set(
   WRAPPER_WORDS.map(word => String(word).toLowerCase().replace(/[^a-z0-9]/g, ''))
 );
 
+// A trailing wrapper abbreviation expands to the word its spelled-out
+// siblings carry ("Kristoff Hab." → "Kristoff Habano"), so the same line
+// cannot split across two keys by spelling. Shared by both derivation
+// paths (lines.js resolveParentLine and lineNameFor below).
+const WRAPPER_ABBREV_DISPLAY = {
+  hab: 'Habano',
+  mad: 'Maduro',
+  nat: 'Natural',
+  conn: 'Connecticut',
+};
+
+function expandTrailingWrapperAbbrev(text) {
+  return String(text || '').replace(
+    /\b(hab|mad|nat|conn)\.?$/i,
+    (match, token) => WRAPPER_ABBREV_DISPLAY[token.toLowerCase()] || match
+  );
+}
+
 function stripTrailingShape(text) {
   const stripped = String(text || '')
     .replace(/\s*\b(?:bp|box[-\s]?pressed)\s*$/gi, '')
@@ -1283,7 +1301,7 @@ function lineNameFor(rawName) {
     .replace(/\s+\d+(?:-\d+)?\+?\s+rated\b.*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return stripTrailingShape(cut);
+  return expandTrailingWrapperAbbrev(stripTrailingShape(cut));
 }
 
 // Identity for a line, compared the same way brand names are.
@@ -2743,13 +2761,7 @@ function resolveParentLine(parentName, keepWrapperWords) {
   // A trailing wrapper abbreviation expands to the word its spelled-out
   // siblings carry ("Kristoff Hab." → "Kristoff Habano"). Applied to the
   // name itself so wrapper re-append below sees the expanded token.
-  const expandedName = name.replace(
-    /\b(hab|mad|nat|conn|ct)\.?$/i,
-    (match, token) =>
-      ({ hab: 'Habano', mad: 'Maduro', nat: 'Natural', conn: 'Connecticut', ct: 'Connecticut' })[
-        token.toLowerCase()
-      ] || match
-  );
+  const expandedName = expandTrailingWrapperAbbrev(name);
   const direct = LINE_OVERRIDE_BY_KEY.get(brandKey(raw));
   const line =
     direct !== undefined
