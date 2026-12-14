@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.9.18
+// @version      4.9.19
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -1221,6 +1221,20 @@ function stripTrailingShape(text) {
   return hasWrapper ? stripped : text;
 }
 
+// The same abbreviation replacement for a name's leading brand, through the
+// panel's brand index when one exists ("Penn Std Gold Standard" → "Penn
+// Standard Gold Standard"). Without an index the text passes through.
+function canonicalBrandPrefix(text) {
+  try {
+    const index = typeof brandIndex !== 'undefined' ? brandIndex : null;
+    return index && typeof index.canonicalizeLeadingBrand === 'function'
+      ? index.canonicalizeLeadingBrand(text)
+      : text;
+  } catch (_) {
+    return text;
+  }
+}
+
 function lineNameFor(rawName) {
   const cleaned = stripNameDecorations(
     String(rawName == null ? '' : rawName)
@@ -1228,7 +1242,8 @@ function lineNameFor(rawName) {
       .trim()
   );
   if (!cleaned) return '';
-  const index = vitolaIndex(cleaned, { avoidBrandWords: true });
+  const canonicalCleaned = canonicalBrandPrefix(cleaned);
+  const index = vitolaIndex(canonicalCleaned, { avoidBrandWords: true });
   if (index === 0) return '';
   if (index < 0) {
     // No vitola word survived stripping, but the title named its size as a
@@ -1263,7 +1278,7 @@ function lineNameFor(rawName) {
   }
   // Re-strip the cut prefix: a packaging word that sat mid-title before the
   // vitola ("Ashton VSG Sampler Robusto") is trailing once cut.
-  const cut = stripNameDecorations(cleaned.slice(0, index))
+  const cut = stripNameDecorations(canonicalCleaned.slice(0, index))
     .replace(/[\s\-–—,;:/"']+$/g, '')
     .replace(/\s+\d+(?:-\d+)?\+?\s+rated\b.*$/i, '')
     .replace(/\s+/g, ' ')
@@ -1735,6 +1750,8 @@ const BRAND_CANONICAL = {
   'el rey del mundo': 'El Rey del Mundo',
   'oscar valladares': 'Oscar Valladares',
   'west tampa tobacco co': 'West Tampa Tobacco Co.',
+  'penn std': 'Penn Standard',
+  'penn standard': 'Penn Standard',
 
   'drew estate': 'Drew Estate',
   espinosa: 'Espinosa',
@@ -2211,6 +2228,39 @@ function createBrandIndex(entries) {
     return 0;
   }
 
+  // Replace an abbreviated leading brand ("Penn Std Gold Standard") with
+  // its declared spelling, so the same house cannot split a line family
+  // across two keys. Already-canonical prefixes pass through unchanged,
+  // as do punctuation variants ("JC Newman" for "J.C. Newman"): only a
+  // genuinely different word sequence (an abbreviation) is rewritten.
+  function canonicalizeLeadingBrand(text) {
+    const str = String(text || '');
+    if (!str) return str;
+    const squashed = value => brandKey(value).replace(/ /g, '');
+    const span = leadingBrandSpan(str);
+    if (span > 0) {
+      const resolved = resolve(str.slice(0, span), '');
+      if (
+        resolved &&
+        resolved !== 'Unknown' &&
+        squashed(str.slice(0, span)) !== squashed(resolved)
+      ) {
+        return resolved + str.slice(span);
+      }
+      return str;
+    }
+    const words = str.trim().split(/\s+/);
+    for (let i = 1; i <= words.length; i++) {
+      const declared = houseDisplay.get(houseKey(words.slice(0, i).join(' ')));
+      if (!declared) continue;
+      const consumed = words.slice(0, i).join(' ');
+      if (squashed(consumed) === squashed(declared)) return str;
+      const at = str.indexOf(consumed);
+      return at === 0 ? declared + str.slice(consumed.length) : str;
+    }
+    return str;
+  }
+
   // The other houses a title names, for the mixed-pack rule. This is the only
   // place the rule matters: hiding a brand must not hide a bundle that merely
   // contains it.
@@ -2257,6 +2307,7 @@ function createBrandIndex(entries) {
     resolve,
     resolveTitle,
     leadingBrandSpan,
+    canonicalizeLeadingBrand,
     brandsInTitle,
     // Directory membership only. A fold target the directory does not publish
     // (Undercrown, Cigar Page) is a valid label but not a directory brand.
@@ -2689,6 +2740,16 @@ function resolveParentLine(parentName, keepWrapperWords) {
   // "no line" precisely because the name says "Samplers" or "Tins".
   const name = stripNameDecorations(raw);
   if (!name) return '';
+  // A trailing wrapper abbreviation expands to the word its spelled-out
+  // siblings carry ("Kristoff Hab." → "Kristoff Habano"). Applied to the
+  // name itself so wrapper re-append below sees the expanded token.
+  const expandedName = name.replace(
+    /\b(hab|mad|nat|conn|ct)\.?$/i,
+    (match, token) =>
+      ({ hab: 'Habano', mad: 'Maduro', nat: 'Natural', conn: 'Connecticut', ct: 'Connecticut' })[
+        token.toLowerCase()
+      ] || match
+  );
   const direct = LINE_OVERRIDE_BY_KEY.get(brandKey(raw));
   const line =
     direct !== undefined
@@ -2703,10 +2764,14 @@ function resolveParentLine(parentName, keepWrapperWords) {
           // already differentiates the line: in "Cain Nub Box-Pressed"
           // (reviewed passthrough) the shape IS the distinguisher, in
           // "Oliva Serie O Maduro BOX-PRESSED" it is redundant.
-          let cleanedLine = name
+          let cleanedLine = expandedName
             .replace(/\b(?:sampler|samplers|flight|tubo|tubos|gift(?:\s+set)?|combo)\s*$/gi, '')
             .replace(/\s+/g, ' ')
             .trim();
+          // Canonicalize an abbreviated leading brand ("Penn Std …") before
+          // the cuts below, so brand-scoped vitola lookup and the published
+          // key agree with the spelled-out siblings.
+          cleanedLine = canonicalBrandPrefix(cleanedLine);
           // A trailing retailer rating ("90+ Rated", "92-95 Rated") is not
           // part of the line. Reviewed entries above keep theirs
           // ('La Palina 90+ Rated 2nds').
@@ -2751,7 +2816,7 @@ function resolveParentLine(parentName, keepWrapperWords) {
           }
           return cleanedLine;
         })();
-  return keepWrapperWords ? withWrapperWords(name, line) : line;
+  return keepWrapperWords ? withWrapperWords(expandedName, line) : line;
 }
 
 // The line for a parent product name: the reviewed correction when there is one,
