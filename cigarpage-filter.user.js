@@ -31146,28 +31146,65 @@ function referenceSkuAliases(sku) {
     .filter(alias => alias && alias !== key);
 }
 
-function chooseReferenceProduct(value, title) {
+const REFERENCE_TOKEN_STOPWORDS = new Set([
+  'the',
+  'and',
+  'by',
+  'of',
+  'for',
+  'with',
+  'from',
+  'line',
+  'cigar',
+  'cigars',
+  'estate',
+  'company',
+  'collection',
+  'selection',
+  'series',
+]);
+
+function referenceTitleTokens(value) {
+  return brandKey(value)
+    .split(' ')
+    .filter(token => token.length >= 3 && !REFERENCE_TOKEN_STOPWORDS.has(token));
+}
+
+function chooseReferenceProduct(value, title, rawBrand) {
   const indices = value === undefined ? [] : Array.isArray(value) ? value : [value];
   if (indices.length === 0) return -1;
   if (indices.length === 1) return indices[0];
   const titleKey = brandKey(title);
-  if (!titleKey) return -1;
+  const titleTokens = referenceTitleTokens(title);
+  const brandKeyValue = rawBrand ? brandKey(rawBrand) : '';
   let best = -1;
   let bestScore = 0;
+  let tied = false;
   for (const index of indices) {
-    const name = REFERENCE_INDEX.products[index] && REFERENCE_INDEX.products[index][2];
+    const row = REFERENCE_INDEX.products[index];
+    const name = row && row[2];
     const nameKey = brandKey(name);
     if (!nameKey) continue;
     let score = 0;
-    if (titleKey === nameKey) score = nameKey.length + 1;
-    else if (titleKey.startsWith(nameKey + ' ')) score = nameKey.length;
-    else if (nameKey.startsWith(titleKey + ' ')) score = titleKey.length;
+    if (titleKey && titleKey === nameKey) score = 10000 + nameKey.length;
+    else if (titleKey && titleKey.startsWith(nameKey + ' ')) score = 5000 + nameKey.length;
+    else if (titleKey && nameKey.startsWith(titleKey + ' ')) score = 3000 + titleKey.length;
+    if (titleTokens.length) {
+      const candidateTokens = new Set(referenceTitleTokens(name));
+      let overlap = 0;
+      for (const token of titleTokens) if (candidateTokens.has(token)) overlap++;
+      score += overlap * 100;
+    }
+    if (brandKeyValue && row && brandKey(row[5]) === brandKeyValue) score += 25;
     if (score > bestScore) {
       best = index;
       bestScore = score;
+      tied = false;
+    } else if (score === bestScore && score > 0) {
+      tied = true;
     }
   }
-  return bestScore > 0 ? best : -1;
+  return bestScore > 0 && !tied ? best : -1;
 }
 
 // Resolve a row from the bundled snapshot. Returns null on a miss so callers
@@ -31178,20 +31215,23 @@ function referenceLookup(row) {
   if (!row) return null;
   let index = -1;
   const sku = normalizeSku(row.sku);
-  if (sku) {
+  // An explicit product ID is the strongest identity when the parser has one.
+  // A shared variant SKU can belong to two parent products (for example the
+  // Limited Edition and standard Last of My Kind share one SKU).
+  if (row.productId != null && row.productId !== '') {
+    const byId = REFERENCE_INDEX.byProductId.get(String(row.productId));
+    if (byId !== undefined) index = byId;
+  }
+  if (index < 0 && sku) {
     const direct = REFERENCE_INDEX.bySku.get(sku);
-    index = chooseReferenceProduct(direct, row.name || '');
+    index = chooseReferenceProduct(direct, row.name || '', row.brand || '');
     if (index < 0) {
       for (const alias of referenceSkuAliases(sku)) {
         const candidate = REFERENCE_INDEX.bySku.get(alias);
-        index = chooseReferenceProduct(candidate, row.name || '');
+        index = chooseReferenceProduct(candidate, row.name || '', row.brand || '');
         if (index >= 0) break;
       }
     }
-  }
-  if (index < 0 && row.productId != null && row.productId !== '') {
-    const byId = REFERENCE_INDEX.byProductId.get(String(row.productId));
-    if (byId !== undefined) index = byId;
   }
   if (index < 0 && row.name) {
     const byName = REFERENCE_INDEX.byParentKey.get(brandKey(row.name));
