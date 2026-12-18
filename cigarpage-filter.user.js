@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.10.1
+// @version      4.10.2
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -3092,7 +3092,7 @@ function foldedLineForParentName(parentName) {
 // line was uncertain) and independently verified by a second reviewer. The key
 // is the storefront product ID; the value is the final user-facing line, with
 // '' meaning no line. Products not listed here carry the generated reference
-// line unchanged (1070 reviewed overrides).
+// line unchanged (1069 reviewed overrides).
 //
 // Regenerate the bundled snapshot with scripts/build-reference.mjs after
 // changing this table; scripts/reference-audit.mjs checks snapshot drift.
@@ -3568,7 +3568,6 @@ const REFERENCE_LINE_OVERRIDES = {
   1157179: '',
   1157191: '',
   1157225: '',
-  1157281: 'Record Bond Original',
   1157417: '',
   1157521: '',
   1157531: '',
@@ -4181,10 +4180,10 @@ function curatedReferenceLine(productId, fallback) {
 // Reviewed decisions belong in LINE_OVERRIDES / the brand tables; regenerate
 // the snapshot after changing them and review the diff before committing.
 //
-// Captured: 2026-12-18T21:31:17.552Z
+// Captured: 2026-12-18T21:50:07.747Z
 // Source: SearchSpring search.json (site h6158n) + brands.html snapshot
 const REFERENCE_META = {
-  capturedAt: '2026-12-18T21:31:17.552Z',
+  capturedAt: '2026-12-18T21:50:07.747Z',
   source: 'SearchSpring search.json + brands.html snapshot',
   products: 2650,
   variants: 7800,
