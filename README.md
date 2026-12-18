@@ -129,6 +129,9 @@ The two small buttons in the panel header:
   listing itself, so rows never arrive twice or shuffle under you.
 - Sorting (Alphabetize) orders by brand, then title, using the same brand
   names the panel shows.
+- Brands and product lines resolve from a reference snapshot bundled with the
+  script for products listed at release time; a live catalogue lookup and title
+  parser fill in brands or products added later.
 - Brands are read from CigarPage's own data, so each cigar counts under
   exactly one brand. Sub-brands like ACID group under their parent house
   (Drew Estate), while lines that are brands in their own right — Undercrown,
