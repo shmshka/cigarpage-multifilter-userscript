@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.10.2
+// @version      4.10.3
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -166,6 +166,19 @@ function packCountFromPack(raw) {
   return match ? parseInt(match[0], 10) : null;
 }
 
+// The Packaging tab sorts by the number in the pack ("5 Cigars", "10 Cigars",
+// "Box of 20"), not alphabetically, where "10" would come before "2".
+function comparePackValues(a, b) {
+  const countA = packCountFromPack(a);
+  const countB = packCountFromPack(b);
+  if (countA !== null && countB !== null) {
+    return countA - countB || String(a).localeCompare(String(b));
+  }
+  if (countA !== null) return -1;
+  if (countB !== null) return 1;
+  return String(a).localeCompare(String(b));
+}
+
 // "Size: (6 x 60)" and "5.5\"x52" both yield length + ring gauge. A mixed
 // fraction ("5 1/2x54") is one length, so it is converted before matching;
 // otherwise the length regex reads the "2" before the x.
@@ -220,16 +233,18 @@ function readCustomFields(root) {
 }
 
 function cleanBrand(raw) {
-  return String(raw == null ? '' : raw)
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;|&apos;/g, "'")
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/\s+/g, ' ')
-    // Deal decoration ("~ Romeo 1875", ": Catchin' Deers") is not part of
-    // the name; left in place it leaks into line labels and keys.
-    .replace(/^\s*[~:]\s*/, '')
-    .trim();
+  return (
+    String(raw == null ? '' : raw)
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#0?39;|&apos;/g, "'")
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\s+/g, ' ')
+      // Deal decoration ("~ Romeo 1875", ": Catchin' Deers") is not part of
+      // the name; left in place it leaks into line labels and keys.
+      .replace(/^\s*[~:]\s*/, '')
+      .trim()
+  );
 }
 
 // The brands a row belongs to are decided by the brand index (see
@@ -936,22 +951,102 @@ const BRAND_VITOLA_ENTRIES = [
   },
   // Nickname vitolas observed on live sale pages (2026-12 audit): the word
   // is the size's marketing name, so it must not ride into the line.
-  { brand: 'Rocky Patel', vitola: 'fifty five', size: '5.5x55', evidence: 'catalogue label KB-RP25555-20-B' },
-  { brand: 'Drew Estate', vitola: 'gran templar', size: '6.0x50', evidence: 'catalogue label KB-DER6050-20-B' },
-  { brand: 'Romeo y Julieta', vitola: 'exhibicion', size: '6.0x50', evidence: 'catalogue label KB-ROA6050-10-QA1' },
-  { brand: 'Crowned Heads', vitola: 'topes', size: '4.8x56', evidence: 'catalogue label KB-CHI4856-21-QA1' },
-  { brand: 'Crowned Heads', vitola: 'edmundo', size: '5.3x52', evidence: 'catalogue label KB-CHO5352-21-QA1' },
-  { brand: 'Crowned Heads', vitola: 'magicos', size: '4.5x52', evidence: 'catalogue label KB-CHL4552-21-QA1' },
-  { brand: 'Crowned Heads', vitola: 'dukes', size: '5.5x54', evidence: 'catalogue label KB-CHL5554-21-QA1' },
-  { brand: 'Don Diego', vitola: 'babies', size: '5.2x33', evidence: 'catalogue label KB-DDO5233-QA1' },
-  { brand: 'Zino Platinum', vitola: 'grand master', size: '5.5x52', evidence: 'catalogue label KB-ZPS5552-20-B' },
-  { brand: 'Ferio Tego', vitola: 'epicure', size: '5.0x50', evidence: 'catalogue label KB-FMP5050-20-B' },
-  { brand: 'Joya de Nicaragua', vitola: 'la niveladora', size: '6.0x52', evidence: 'catalogue label KB-JDA6052' },
-  { brand: 'Penn Standard', vitola: 'delicado', size: '5.6x46', evidence: 'catalogue label KB-PNG5646' },
-  { brand: 'Penn Standard', vitola: '942', size: '9.0x42', evidence: 'catalogue label KB-PNS9042-20-B (9x42)' },
-  { brand: 'Romeo y Julieta', vitola: 'clemenceau', size: '6.0x50', evidence: 'catalogue label KB-ROA6050-T-10-QA1' },
-  { brand: 'Aging Room', vitola: 'rapido', size: '5.0x48', evidence: 'catalogue label KB-BBS5048 (sale census)' },
-  { brand: 'Romeo by Romeo y Julieta', vitola: 'piramides', size: '6.1x52', evidence: 'catalogue label KB-ROY6152-QA1 (sale census)' },
+  {
+    brand: 'Rocky Patel',
+    vitola: 'fifty five',
+    size: '5.5x55',
+    evidence: 'catalogue label KB-RP25555-20-B',
+  },
+  {
+    brand: 'Drew Estate',
+    vitola: 'gran templar',
+    size: '6.0x50',
+    evidence: 'catalogue label KB-DER6050-20-B',
+  },
+  {
+    brand: 'Romeo y Julieta',
+    vitola: 'exhibicion',
+    size: '6.0x50',
+    evidence: 'catalogue label KB-ROA6050-10-QA1',
+  },
+  {
+    brand: 'Crowned Heads',
+    vitola: 'topes',
+    size: '4.8x56',
+    evidence: 'catalogue label KB-CHI4856-21-QA1',
+  },
+  {
+    brand: 'Crowned Heads',
+    vitola: 'edmundo',
+    size: '5.3x52',
+    evidence: 'catalogue label KB-CHO5352-21-QA1',
+  },
+  {
+    brand: 'Crowned Heads',
+    vitola: 'magicos',
+    size: '4.5x52',
+    evidence: 'catalogue label KB-CHL4552-21-QA1',
+  },
+  {
+    brand: 'Crowned Heads',
+    vitola: 'dukes',
+    size: '5.5x54',
+    evidence: 'catalogue label KB-CHL5554-21-QA1',
+  },
+  {
+    brand: 'Don Diego',
+    vitola: 'babies',
+    size: '5.2x33',
+    evidence: 'catalogue label KB-DDO5233-QA1',
+  },
+  {
+    brand: 'Zino Platinum',
+    vitola: 'grand master',
+    size: '5.5x52',
+    evidence: 'catalogue label KB-ZPS5552-20-B',
+  },
+  {
+    brand: 'Ferio Tego',
+    vitola: 'epicure',
+    size: '5.0x50',
+    evidence: 'catalogue label KB-FMP5050-20-B',
+  },
+  {
+    brand: 'Joya de Nicaragua',
+    vitola: 'la niveladora',
+    size: '6.0x52',
+    evidence: 'catalogue label KB-JDA6052',
+  },
+  {
+    brand: 'Penn Standard',
+    vitola: 'delicado',
+    size: '5.6x46',
+    evidence: 'catalogue label KB-PNG5646',
+  },
+  {
+    brand: 'Penn Standard',
+    vitola: '942',
+    size: '9.0x42',
+    evidence: 'catalogue label KB-PNS9042-20-B (9x42)',
+  },
+  {
+    brand: 'Romeo y Julieta',
+    vitola: 'clemenceau',
+    size: '6.0x50',
+    evidence: 'catalogue label KB-ROA6050-T-10-QA1',
+  },
+  {
+    brand: 'Aging Room',
+    vitola: 'rapido',
+    size: '5.0x48',
+    evidence: 'catalogue label KB-BBS5048 (sale census)',
+  },
+  {
+    brand: 'Romeo by Romeo y Julieta',
+    vitola: 'piramides',
+    size: '6.1x52',
+    evidence: 'catalogue label KB-ROY6152-QA1 (sale census)',
+  },
 ];
 
 // Brand-scoped vitolas by brandKey, split into single words and phrases. Built
@@ -1007,62 +1102,62 @@ const VITOLA_PHRASES = [
 // of it: '(5.5"x44)', '[Mazo/25]', '- 5 Cigars', '5pk', 'Box of 10'.
 function stripNameDecorations(text) {
   let result = String(text == null ? '' : text)
-      // Leading deal decoration ("~ Romeo 1875") is not part of the name.
-      .replace(/^\s*[~:]\s*/, '')
-      // Gift appendages joined onto sampler names ("… Sampler - + Cutter",
-      // "… Series + Torch", "… Sampler and Wine Key", "… & Flask",
-      // "… w/ Gift Box") describe the bundle, not the line.
-      .replace(/\s*-\s*\+.*$/, ' ')
-      .replace(/\s+\+\s+.*\b(?:torch|cutter|punch|lighter)\b.*$/i, ' ')
-      .replace(/\s+(?:and|&|with|w\/)\s+(?:a\s+)?(?:free\s+)?.*\b(?:wine\s*key|flask)\b.*$/i, ' ')
-      .replace(/\s+(?:w\/|with)\s+gift\s+box\s*$/i, ' ')
-      .replace(/\s+gift\s+box\s*$/i, ' ')
-      .replace(/\s+assorted\s+(?:ashtray|torch|cutter|lighter)\b.*$/i, ' ')
-      .replace(/\s+treasure\s+box\s*$/i, ' ')
-      .replace(/\([^)]*\)/g, ' ')
-      .replace(/\[[^\]]*\]/g, ' ')
-      // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
-      // to go before the plain NxN rule, which would otherwise consume the
-      // "2x54" tail and leave "5 1/" behind.
-      .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|“|”|'|‘|’|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
-      .replace(/\b\d+(?:\.\d+)?\s*(?:"|“|”|'|‘|’|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
-      .replace(/\b\d+(?:\.\d+)?\s*[x×]\s*\d+\b/g, ' ')
-      // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
-      // word only counts when a quantity follows or it ends the name: "Box-Pressed"
-      // is a shape, not a pack.
-      .replace(
-        /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
-        ' '
-      )
-      .replace(/\bset\s+of\s+\d+\b/gi, ' ')
-      // "Collection II" at the end is the pack's edition number, not name.
-      // This runs before the quantity rule below, which would eat the
-      // word "Collection" and leave the numeral stranded.
-      .replace(/\s+collections?\s+(?:i{1,3}|iv|2|3|4)\s*$/gi, ' ')
-      // Quantity-led pack phrases sit mid-title ("Perdomo Connoisseur
-      // 12-Cigar Sampler Collection Connecticut"): the whole phrase is
-      // packaging, whatever wrapper word follows it.
-      .replace(
-        /\b\d+\s*[- ]?\s*cigars?\s+(?:(?:samplers?|flights?|collections?|assortments?|combos?|grips?|stackers?|sixers?)\s+)+/gi,
-        ' '
-      )
-      .replace(/\b(?:samplers?|flights?)\s+(?:collections?|assortments?|combos?)\b/gi, ' ')
-      .replace(/\bflights?\s+samplers?\b/gi, ' ')
-      .replace(/\b(?:dime|quarter)\s+packs?\b/gi, ' ')
-      .replace(/\bstacked\s+packs?\b/gi, ' ')
-      // "5pk", "10-pack", "20ct" and "12-Cigar" put the quantity first. This
-      // runs before the trailing-word rule, or "5-Pack" loses only "Pack".
-      .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
-      .replace(/\b\d+\s*[- ]?\s*(?:cigars?)\b/gi, ' ')
-      // A digit-star rating ("5-Star", "15-Star") is not part of the line.
-      .replace(/\s*\b\d+\s*-\s*star\b/gi, ' ')
-      // "Fresh Packs" describes the packaging, not the line.
-      .replace(/\bfresh\s*packs?\b/gi, ' ')
-      .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
-      // Trailing dash first: a dangling "-" would shield the word before it
-      // from the end-anchored strip below ("Sampler - Box/6" leaves
-      // "Sampler" once the pack count is gone).
-      .replace(/\s*[-–—]\s*$/g, ' ');
+    // Leading deal decoration ("~ Romeo 1875") is not part of the name.
+    .replace(/^\s*[~:]\s*/, '')
+    // Gift appendages joined onto sampler names ("… Sampler - + Cutter",
+    // "… Series + Torch", "… Sampler and Wine Key", "… & Flask",
+    // "… w/ Gift Box") describe the bundle, not the line.
+    .replace(/\s*-\s*\+.*$/, ' ')
+    .replace(/\s+\+\s+.*\b(?:torch|cutter|punch|lighter)\b.*$/i, ' ')
+    .replace(/\s+(?:and|&|with|w\/)\s+(?:a\s+)?(?:free\s+)?.*\b(?:wine\s*key|flask)\b.*$/i, ' ')
+    .replace(/\s+(?:w\/|with)\s+gift\s+box\s*$/i, ' ')
+    .replace(/\s+gift\s+box\s*$/i, ' ')
+    .replace(/\s+assorted\s+(?:ashtray|torch|cutter|lighter)\b.*$/i, ' ')
+    .replace(/\s+treasure\s+box\s*$/i, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    // A mixed fraction is one dimension ("5 1/2x54", "7 1/2\" x 52"). It has
+    // to go before the plain NxN rule, which would otherwise consume the
+    // "2x54" tail and leave "5 1/" behind.
+    .replace(/\b\d+(?:\s+|-\s*)\d+\s*\/\s*\d+\s*(?:"|“|”|'|‘|’|in(?:ches)?)?\s*[x×]\s*\d+\b/gi, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:"|“|”|'|‘|’|in(?:ches)?)\s*[x×]\s*\d+\b/gi, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*[x×]\s*\d+\b/g, ' ')
+    // Packaging counts ("[Mazo/25]", "5pk", "20 Cigars", "Box of 10"). A packaging
+    // word only counts when a quantity follows or it ends the name: "Box-Pressed"
+    // is a shape, not a pack.
+    .replace(
+      /\b(?:box|mazo|mazos|tin|tins|bundle|bundles|wheel|wheels|pack|packs|pk|fiver|fivers|sampler|samplers)\b(?:\s*(?:of|\/)\s*\d+|\s+\d+)/gi,
+      ' '
+    )
+    .replace(/\bset\s+of\s+\d+\b/gi, ' ')
+    // "Collection II" at the end is the pack's edition number, not name.
+    // This runs before the quantity rule below, which would eat the
+    // word "Collection" and leave the numeral stranded.
+    .replace(/\s+collections?\s+(?:i{1,3}|iv|2|3|4)\s*$/gi, ' ')
+    // Quantity-led pack phrases sit mid-title ("Perdomo Connoisseur
+    // 12-Cigar Sampler Collection Connecticut"): the whole phrase is
+    // packaging, whatever wrapper word follows it.
+    .replace(
+      /\b\d+\s*[- ]?\s*cigars?\s+(?:(?:samplers?|flights?|collections?|assortments?|combos?|grips?|stackers?|sixers?)\s+)+/gi,
+      ' '
+    )
+    .replace(/\b(?:samplers?|flights?)\s+(?:collections?|assortments?|combos?)\b/gi, ' ')
+    .replace(/\bflights?\s+samplers?\b/gi, ' ')
+    .replace(/\b(?:dime|quarter)\s+packs?\b/gi, ' ')
+    .replace(/\bstacked\s+packs?\b/gi, ' ')
+    // "5pk", "10-pack", "20ct" and "12-Cigar" put the quantity first. This
+    // runs before the trailing-word rule, or "5-Pack" loses only "Pack".
+    .replace(/\b\d+\s*[- ]?\s*(?:pk|packs?|ct|count)\b/gi, ' ')
+    .replace(/\b\d+\s*[- ]?\s*(?:cigars?)\b/gi, ' ')
+    // A digit-star rating ("5-Star", "15-Star") is not part of the line.
+    .replace(/\s*\b\d+\s*-\s*star\b/gi, ' ')
+    // "Fresh Packs" describes the packaging, not the line.
+    .replace(/\bfresh\s*packs?\b/gi, ' ')
+    .replace(/\b\d+\s*\/\s*\d+\b/g, ' ')
+    // Trailing dash first: a dangling "-" would shield the word before it
+    // from the end-anchored strip below ("Sampler - Box/6" leaves
+    // "Sampler" once the pack count is gone).
+    .replace(/\s*[-–—]\s*$/g, ' ');
   // Trailing pack phrases repeat ("Tubos Grip", "Sampler Collection",
   // "… Dime"), and a strip can leave a dangling connector or separator
   // behind ("… w/"), so peel until the name stops changing. "Selection"
@@ -1245,7 +1340,11 @@ function vitolaIndex(text, options) {
 // the shape IS the distinguisher (reviewed), in "Oliva Serie O Maduro
 // BOX-PRESSED" it is redundant. Mirrors resolveParentLine in lines.js.
 const WRAPPER_TOKEN_SET_FOR_SHAPE = new Set(
-  WRAPPER_WORDS.map(word => String(word).toLowerCase().replace(/[^a-z0-9]/g, ''))
+  WRAPPER_WORDS.map(word =>
+    String(word)
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+  )
 );
 
 // A trailing wrapper abbreviation expands to the word its spelled-out
@@ -1306,9 +1405,7 @@ function hasDirectoryBrand(text) {
     // padded match above; a squashed prefix match still names the house.
     if (typeof index.names === 'function') {
       const squashedText = brandKey(text).replace(/ /g, '');
-      return index
-        .names()
-        .some(name => squashedText.startsWith(brandKey(name).replace(/ /g, '')));
+      return index.names().some(name => squashedText.startsWith(brandKey(name).replace(/ /g, '')));
     }
     return false;
   } catch (_) {
@@ -1324,9 +1421,7 @@ function hasDirectoryBrand(text) {
 function isBrandlessSeriesCandidate(text) {
   if (hasDirectoryBrand(text)) return false;
   const t = String(text || '');
-  return (
-    /^\d+\s*[- ]?\s*(?:rack|pack|ct|count|cigars?)\b/i.test(t) || /\bstacked pack\b/i.test(t)
-  );
+  return /^\d+\s*[- ]?\s*(?:rack|pack|ct|count|cigars?)\b/i.test(t) || /\bstacked pack\b/i.test(t);
 }
 
 function lineNameFor(rawName) {
@@ -1444,9 +1539,7 @@ function lineNameFor(rawName) {
       ]);
       const onlyWrapperWords =
         restTokens.length > 0 &&
-        restTokens.every(
-          token => WRAPPER_TOKEN_SET_FOR_SHAPE.has(token) || originWords.has(token)
-        );
+        restTokens.every(token => WRAPPER_TOKEN_SET_FOR_SHAPE.has(token) || originWords.has(token));
       if (
         (rest || brandOnlyPack) &&
         !onlyWrapperWords &&
@@ -1456,7 +1549,12 @@ function lineNameFor(rawName) {
         let multi = false;
         try {
           const idx = typeof brandIndex !== 'undefined' ? brandIndex : null;
-          if (cspan > 0 && idx && typeof idx.brandsInTitle === 'function' && typeof idx.resolve === 'function') {
+          if (
+            cspan > 0 &&
+            idx &&
+            typeof idx.brandsInTitle === 'function' &&
+            typeof idx.resolve === 'function'
+          ) {
             const primary = idx.resolve(canonicalCleaned.slice(0, cspan), '');
             multi = idx.brandsInTitle(canonicalCleaned, primary).length > 0;
           }
@@ -34152,7 +34250,9 @@ function getUniqueValues(tabId) {
     const v = entry.data[tabId];
     if (v !== undefined && v !== null && v !== '') values.add(v);
   }
-  return [...values].sort((a, b) => String(a).localeCompare(String(b)));
+  const list = [...values];
+  if (tabId === 'pack') return list.sort(comparePackValues);
+  return list.sort((a, b) => String(a).localeCompare(String(b)));
 }
 
 function isTabValueUnchecked(tabId, entry) {
