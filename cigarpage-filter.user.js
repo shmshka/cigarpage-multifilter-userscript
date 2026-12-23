@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.10.3
+// @version      4.10.4
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -29869,18 +29869,23 @@ function formatStackMoney(value) {
   return '$' + roundMoney(value).toFixed(2);
 }
 
-// The price lines the panel always renders, in ascending order — lowest
+// The price lines the panel always renders, in ascending order - lowest
 // first, ties keeping cart-before-listed order. MSRP is not built here:
 // it lives in its own node beside the price and stays exactly as the site
-// shows it. A line exists only when its price is known — a cart price only
-// once measured — except the listed price, which is the page's own number
+// shows it. A line exists only when its price is known - a cart price only
+// once measured - except the listed price, which is the page's own number
 // and is always known when the row parsed one. Measuring the cart strikes
-// and unbolds the listed line, because the cart number supersedes it.
+// and unboldens the listed line. The cart line is highlighted (bold/purple
+// in the panel) only when it is lower than the listed price; otherwise it
+// renders in normal weight while still being shown.
 function buildPriceStack(input) {
   const options = input || {};
   const lines = [];
   const cartPrice = Number(options.cartPrice);
   const hasCart = Number.isFinite(cartPrice) && options.cartPrice != null;
+  const listedPrice = Number(options.listedPrice);
+  const hasListed = Number.isFinite(listedPrice) && options.listedPrice != null;
+  const cartBeatsListed = hasCart && hasListed && roundMoney(cartPrice) < roundMoney(listedPrice);
   if (hasCart) {
     const percentOff = Number(options.cartPercentOff);
     const percentSuffix =
@@ -29890,11 +29895,10 @@ function buildPriceStack(input) {
       label: 'Cart',
       amount: formatStackMoney(cartPrice) + (options.cartQty > 1 ? ' ea' : '') + percentSuffix,
       strike: false,
-      bold: true,
+      bold: cartBeatsListed,
     });
   }
-  const listedPrice = Number(options.listedPrice);
-  if (Number.isFinite(listedPrice) && options.listedPrice != null) {
+  if (hasListed) {
     lines.push({
       kind: 'listed',
       label:
@@ -33549,10 +33553,6 @@ const PANEL_CSS = `
 #cp-context-menu .cp-context-disabled:hover {
   background: none;
 }
-#cp-filter-panel .cp-price-patched,
-.cp-price-patched {
-  color: #6A1B9A;
-}
 .cp-price-line {
   display: block;
   white-space: nowrap;
@@ -35063,11 +35063,18 @@ function captureOriginalPrice(entry, node) {
 function priceLineHtml(line, entry) {
   const text = escapeHtml(line.label) + ': ' + escapeHtml(line.amount);
   if (line.kind === 'cart') {
+    if (line.bold) {
+      return (
+        '<div class="cp-price-line">' +
+        '<strong style="color:#6A1B9A" title="Measured in cart">' +
+        text +
+        '</strong></div>'
+      );
+    }
     return (
-      '<div class="cp-price-line">' +
-      '<strong style="color:#6A1B9A" title="Measured in cart">' +
+      '<div class="cp-price-line" style="font-weight:400;" title="Measured in cart">' +
       text +
-      '</strong></div>'
+      '</div>'
     );
   }
   const original = entry.originalPriceStyle || {};

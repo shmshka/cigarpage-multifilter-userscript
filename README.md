@@ -89,8 +89,10 @@ bulk discounts). Decode Cart Pricing shows the real price:
 Prices always render as a stack in ascending order — lowest first,
 one price per line:
 
-- **Cart: $###.##** (purple) — only after that cigar has been measured,
-  either by decoding or from the 3-day cache below.
+- **Cart: $###.##** — only after that cigar has been measured, either by
+  decoding or from the 3-day cache below. It renders purple and bold only
+  when it is lower than the card's displayed Special/Listed price; otherwise
+  it renders in normal weight and colour.
 - **Special: $###.##** or **Listed: $###.##** (the page's own blue) — the
   price the listing shows. Once the cart price has been measured this line
   is struck through and unbolded, because the cart number supersedes it;

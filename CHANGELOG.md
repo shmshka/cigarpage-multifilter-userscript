@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.10.4 — 2026-12-23
+
+- Cart prices are purple and bold only when lower than the card's displayed Special/Listed price; otherwise they show in normal weight and colour while Special remains struck through.
+
 ## 4.10.3 — 2026-12-18
 
 ### Highlights
