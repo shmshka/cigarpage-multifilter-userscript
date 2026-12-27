@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CigarPage Multi-Filter
 // @namespace    cigarpage-filter
-// @version      4.10.4
+// @version      4.10.5
 // @description  Floating filter panel for cigarpage.com — filter by price, gauge, length, brand and pack; loads the whole listing in the background; hide products by pack, line or brand; decode the cart's real prices onto the page in bulk (your cart is restored afterwards, and the script never checks out)
 // @author       Shmshka
 // @match        https://www.cigarpage.com/*
@@ -32894,20 +32894,17 @@ async function restoreBulkProbe(state) {
   // request. Removing 70 lines one at a time is what triggers the storefront's
   // Cloudflare rate limit and can leave a decode unable to clean up after itself.
   const currentLines = cartLines(current);
-  const isProbeLine = line =>
-    state.records.some(
-      record =>
-        (record.lineId != null && String(record.lineId) === String(line.id)) ||
-        (record.item &&
-          record.item.sku &&
-          normalizeSku(line.sku) === normalizeSku(record.item.sku)) ||
-        (record.item && String(line.productId) === String(record.item.productId))
-    );
-  if (
-    (state.primed || state.before.length === 0) &&
-    currentLines.length &&
-    currentLines.every(isProbeLine)
-  ) {
+  // An empty cart restores to empty by deleting the cart wholesale, even when
+  // the storefront injected a promotion free gift while the probe ran. That
+  // gift is a transient line created by the probe's own add; treating it as a
+  // customer line forced the per-line delete fallback over a full 600-line
+  // cart, which took tens of minutes and made a decode look stalled.
+  const startedEmpty =
+    state.primed ||
+    (state.before.length === 0 &&
+      Array.isArray(state.restoreLines) &&
+      state.restoreLines.length === 0);
+  if (startedEmpty && currentLines.length) {
     await deleteCart(state.cartId);
     return;
   }
@@ -34752,7 +34749,19 @@ async function decodeAllPrices() {
     for (let pass = 0; pass < 10; pass++) {
       const pending = decodeRequests();
       if (!pending.length) break;
-      setProbeStatus(priceProbe, 'loading', 'Decoding ' + pending.length + ' cart prices…');
+      setProbeStatus(
+        priceProbe,
+        'loading',
+        totalDecoded > 0
+          ? 'Decoded ' +
+              totalDecoded +
+              ' of ' +
+              totalRequested +
+              '; decoding ' +
+              pending.length +
+              ' more…'
+          : 'Decoding ' + pending.length + ' cart prices…'
+      );
       let decodedNow = 0;
       if (pending.length === 1) {
         const request = pending[0];
